@@ -1,0 +1,27 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python *)",
+      "Bash(pip *)",
+      "Bash(where *)",
+      "Bash(ls *)",
+      "Bash(docker *)",
+      "Bash(curl *)",
+      "Bash(unzip *)",
+      "Bash(echo *)",
+      "Bash(git *)",
+      "Bash(taskkill //F //IM *)",
+      "Bash(rg *)",
+      "Bash(gh repo *)",
+      "WebSearch",
+      "WebFetch(domain:github.com)",
+      "WebFetch(domain:raw.githubusercontent.com)",
+      "WebFetch(domain:deepwiki.com)",
+      "Bash(gh api *)",
+      "WebFetch(domain:gist.github.com)",
+      "WebFetch(domain:gist.githubusercontent.com)",
+      "Bash(claude --version)",
+      "Bash(npm view *)"
+    ]
+  }
+}

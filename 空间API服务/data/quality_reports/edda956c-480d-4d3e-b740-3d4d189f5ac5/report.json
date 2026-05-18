@@ -1,0 +1,68 @@
+{
+  "file_name": "test1.geojson",
+  "detected_format": "GeoJSON",
+  "total_features": 2,
+  "total_fields": 2,
+  "completeness_score": 0.625,
+  "missing_fields": [
+    {
+      "field": "YWBH",
+      "null_count": 1,
+      "null_rate": 0.5
+    },
+    {
+      "field": "FEATURECODE",
+      "null_count": 1,
+      "null_rate": 0.5
+    }
+  ],
+  "null_value_counts": {
+    "YWBH": 1,
+    "FEATURECODE": 1
+  },
+  "critical_fields_status": {
+    "YWBH": {
+      "present": true,
+      "complete": false,
+      "null_count": 1,
+      "field_name": "YWBH"
+    },
+    "FEATURECODE": {
+      "present": true,
+      "complete": false,
+      "null_count": 1,
+      "field_name": "FEATURECODE"
+    }
+  },
+  "issues": [
+    {
+      "severity": "critical",
+      "field": "YWBH",
+      "issue_type": "null_values",
+      "message": "关键字段 YWBH 有 1 条空值",
+      "affected_count": 1
+    },
+    {
+      "severity": "critical",
+      "field": "FEATURECODE",
+      "issue_type": "null_values",
+      "message": "关键字段 FEATURECODE 有 1 条空值",
+      "affected_count": 1
+    },
+    {
+      "severity": "warning",
+      "field": "YWBH",
+      "issue_type": "low_completeness",
+      "message": "字段 YWBH 空值率 50.0%",
+      "affected_count": 1
+    },
+    {
+      "severity": "warning",
+      "field": "FEATURECODE",
+      "issue_type": "low_completeness",
+      "message": "字段 FEATURECODE 空值率 50.0%",
+      "affected_count": 1
+    }
+  ],
+  "generated_at": "2026-05-08T10:38:28.526985+00:00"
+}

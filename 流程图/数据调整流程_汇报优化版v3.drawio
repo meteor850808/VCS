@@ -1,0 +1,456 @@
+<mxfile host="Electron">
+  <diagram name="数据调整工作流程（优化版）" id="data-adjustment-v3-optimized">
+    <mxGraphModel dx="1200" dy="900" grid="1" gridSize="10" guides="1" tooltips="1"
+      connect="1" arrows="1" fold="1" page="1" pageScale="1"
+      pageWidth="1654" pageHeight="1169" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- ======================== 标题 ======================== -->
+        <mxCell id="title" vertex="1" parent="1"
+          value="&lt;b&gt;数据调整工作流程&lt;/b&gt;&lt;br&gt;&lt;small&gt;汇报优化版 · A3 横版 · 涵盖完整决策分支与时限标注&lt;/small&gt;"
+          style="text;whiteSpace=wrap;html=1;fillColor=#1a3a5c;strokeColor=none;align=center;fontSize=22;fontColor=#ffffff;rounded=1;arcSize=8;">
+          <mxGeometry x="527" y="14" width="600" height="52" as="geometry" />
+        </mxCell>
+
+        <!-- ======================== 图例 ======================== -->
+        <mxCell id="legend_box" vertex="1" parent="1"
+          value="&lt;b&gt;图 例&lt;/b&gt;&lt;hr size=&quot;1&quot;&gt;&amp;nbsp;&amp;nbsp;□ 圆角矩形 = 流程节点&amp;nbsp; ◇ 菱形 = 判断决策&lt;br&gt;&amp;nbsp;&amp;nbsp;─ 实线 = 流程推进&amp;nbsp;&amp;nbsp; ╌╌ 虚线 = 反馈/条件触发&lt;br&gt;&amp;nbsp;&amp;nbsp;─ 红色虚线 = 退回重新处理"
+          style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FAFAFA;strokeColor=#CCCCCC;fontSize=10;fontColor=#444444;align=left;verticalAlign=top;spacingLeft=6;spacingTop=4;">
+          <mxGeometry x="1310" y="14" width="310" height="80" as="geometry" />
+        </mxCell>
+
+        <!-- ======================== 泳道 ======================== -->
+        <!-- 业务部门泳道 -->
+        <mxCell id="lane_biz" vertex="1" parent="1"
+          value="&lt;b&gt;业务部门&lt;/b&gt;"
+          style="swimlane;startSize=38;fillColor=#EBF2FB;strokeColor=#4a86c8;fontStyle=1;fontSize=14;fontColor=#1a3a5c;swimlaneLine=1;pointerEvents=0;">
+          <mxGeometry x="30" y="110" width="470" height="1020" as="geometry" />
+        </mxCell>
+        <!-- 数据管理部门泳道 -->
+        <mxCell id="lane_mgmt" vertex="1" parent="1"
+          value="&lt;b&gt;数据管理部门&lt;/b&gt;"
+          style="swimlane;startSize=38;fillColor=#FFF8EE;strokeColor=#c8882a;fontStyle=1;fontSize=14;fontColor=#4a2e08;swimlaneLine=1;pointerEvents=0;">
+          <mxGeometry x="510" y="110" width="490" height="1020" as="geometry" />
+        </mxCell>
+        <!-- 技术支撑泳道 -->
+        <mxCell id="lane_tech" vertex="1" parent="1"
+          value="&lt;b&gt;技术支撑&lt;/b&gt;"
+          style="swimlane;startSize=38;fillColor=#F0F8F0;strokeColor=#3a9660;fontStyle=1;fontSize=14;fontColor=#1a4a2a;swimlaneLine=1;pointerEvents=0;">
+          <mxGeometry x="1010" y="110" width="590" height="1020" as="geometry" />
+        </mxCell>
+
+        <!-- ======================== 阶段背景与分隔线 ======================== -->
+        <!-- 阶段一：需求发起 -->
+        <mxCell id="ph1_bg" vertex="1" parent="1"
+          value=""
+          style="fillColor=#F4F8FD;strokeColor=none;rounded=1;pointerEvents=0;">
+          <mxGeometry x="35" y="156" width="1560" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="ph1_lbl" vertex="1" parent="1"
+          value="&lt;b&gt;阶段一：需求发起&lt;/b&gt;"
+          style="text;html=1;fontSize=11;fontStyle=1;fontColor=#2e6da8;fillColor=#D6E6F5;strokeColor=none;align=center;verticalAlign=middle;rounded=1;spacingLeft=10;spacingRight=10;">
+          <mxGeometry x="38" y="156" width="140" height="22" as="geometry" />
+        </mxCell>
+        <mxCell id="pdiv1" vertex="1" parent="1"
+          value=""
+          style="line;html=1;strokeColor=#aaaaaa;fillColor=none;strokeWidth=1;dashed=1;pointerEvents=0;">
+          <mxGeometry x="30" y="300" width="1590" height="10" as="geometry" />
+        </mxCell>
+
+        <!-- 阶段二：审批评估 -->
+        <mxCell id="ph2_bg" vertex="1" parent="1"
+          value=""
+          style="fillColor=#FFFDF8;strokeColor=none;rounded=1;pointerEvents=0;">
+          <mxGeometry x="35" y="305" width="1560" height="210" as="geometry" />
+        </mxCell>
+        <mxCell id="ph2_lbl" vertex="1" parent="1"
+          value="&lt;b&gt;阶段二：审批评估&lt;/b&gt;"
+          style="text;html=1;fontSize=11;fontStyle=1;fontColor=#7a4500;fillColor=#F5E6CC;strokeColor=none;align=center;verticalAlign=middle;rounded=1;spacingLeft=10;spacingRight=10;">
+          <mxGeometry x="38" y="305" width="140" height="22" as="geometry" />
+        </mxCell>
+        <mxCell id="pdiv2" vertex="1" parent="1"
+          value=""
+          style="line;html=1;strokeColor=#aaaaaa;fillColor=none;strokeWidth=1;dashed=1;pointerEvents=0;">
+          <mxGeometry x="30" y="520" width="1590" height="10" as="geometry" />
+        </mxCell>
+
+        <!-- 阶段三：标准制定 -->
+        <mxCell id="ph3_bg" vertex="1" parent="1"
+          value=""
+          style="fillColor=#F8FDF8;strokeColor=none;rounded=1;pointerEvents=0;">
+          <mxGeometry x="35" y="525" width="1560" height="200" as="geometry" />
+        </mxCell>
+        <mxCell id="ph3_lbl" vertex="1" parent="1"
+          value="&lt;b&gt;阶段三：标准制定&lt;/b&gt;"
+          style="text;html=1;fontSize=11;fontStyle=1;fontColor=#1a6040;fillColor=#D4EDD4;strokeColor=none;align=center;verticalAlign=middle;rounded=1;spacingLeft=10;spacingRight=10;">
+          <mxGeometry x="38" y="525" width="140" height="22" as="geometry" />
+        </mxCell>
+        <mxCell id="pdiv3" vertex="1" parent="1"
+          value=""
+          style="line;html=1;strokeColor=#aaaaaa;fillColor=none;strokeWidth=1;dashed=1;pointerEvents=0;">
+          <mxGeometry x="30" y="730" width="1590" height="10" as="geometry" />
+        </mxCell>
+
+        <!-- 阶段四：数据治理 -->
+        <mxCell id="ph4_bg" vertex="1" parent="1"
+          value=""
+          style="fillColor=#F8F5FF;strokeColor=none;rounded=1;pointerEvents=0;">
+          <mxGeometry x="35" y="735" width="1560" height="230" as="geometry" />
+        </mxCell>
+        <mxCell id="ph4_lbl" vertex="1" parent="1"
+          value="&lt;b&gt;阶段四：数据治理&lt;/b&gt;"
+          style="text;html=1;fontSize=11;fontStyle=1;fontColor=#4a1a7a;fillColor=#E4D6F5;strokeColor=none;align=center;verticalAlign=middle;rounded=1;spacingLeft=10;spacingRight=10;">
+          <mxGeometry x="38" y="735" width="140" height="22" as="geometry" />
+        </mxCell>
+        <mxCell id="pdiv4" vertex="1" parent="1"
+          value=""
+          style="line;html=1;strokeColor=#aaaaaa;fillColor=none;strokeWidth=1;dashed=1;pointerEvents=0;">
+          <mxGeometry x="30" y="970" width="1590" height="10" as="geometry" />
+        </mxCell>
+
+        <!-- 阶段五：长效机制 -->
+        <mxCell id="ph5_bg" vertex="1" parent="1"
+          value=""
+          style="fillColor=#FFF5F5;strokeColor=none;rounded=1;pointerEvents=0;">
+          <mxGeometry x="35" y="975" width="1560" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="ph5_lbl" vertex="1" parent="1"
+          value="&lt;b&gt;阶段五：长效机制&lt;/b&gt;"
+          style="text;html=1;fontSize=11;fontStyle=1;fontColor=#853030;fillColor=#F5D6D6;strokeColor=none;align=center;verticalAlign=middle;rounded=1;spacingLeft=10;spacingRight=10;">
+          <mxGeometry x="38" y="975" width="140" height="22" as="geometry" />
+        </mxCell>
+
+        <!-- ======================== 阶段一：需求发起 ======================== -->
+        <mxCell id="b1" vertex="1" parent="1"
+          value="&lt;b&gt;业务处提出需求&lt;/b&gt;&lt;br&gt;&lt;small&gt;向数据管理部门提出调整需求&lt;/small&gt;"
+          style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;fillColor=#dce9f9;strokeColor=#4a86c8;fontColor=#1a3a5c;shadow=1;">
+          <mxGeometry x="135" y="195" width="220" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="b1_sla" vertex="1" parent="1"
+          value="&lt;small style=&quot;color:#888888;&quot;&gt;⏱ 建议 2 工作日&lt;/small&gt;"
+          style="text;html=1;fontSize=9;fillColor=none;strokeColor=none;align=left;">
+          <mxGeometry x="145" y="256" width="100" height="14" as="geometry" />
+        </mxCell>
+
+        <mxCell id="md1" vertex="1" parent="1"
+          value="&lt;b&gt;是否涉及&lt;br&gt;标准变更&lt;/b&gt;"
+          style="rhombus;whiteSpace=wrap;html=1;fontSize=11;rounded=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontColor=#4a2e08;shadow=1;">
+          <mxGeometry x="660" y="188" width="130" height="75" as="geometry" />
+        </mxCell>
+
+        <!-- ======================== 阶段二：审批评估 ======================== -->
+        <mxCell id="m1" vertex="1" parent="1"
+          value="&lt;b&gt;填写变更申请表&lt;/b&gt;&lt;br&gt;&lt;small&gt;填写 &amp;lt;数据标准变更申请表&amp;gt;&lt;/small&gt;"
+          style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;fillColor=#ffe6cc;strokeColor=#d79b00;fontColor=#4a2e08;shadow=1;">
+          <mxGeometry x="610" y="345" width="230" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="m1_sla" vertex="1" parent="1"
+          value="&lt;small style=&quot;color:#888888;&quot;&gt;⏱ 建议 3 工作日&lt;/small&gt;"
+          style="text;html=1;fontSize=9;fillColor=none;strokeColor=none;align=left;">
+          <mxGeometry x="620" y="402" width="100" height="14" as="geometry" />
+        </mxCell>
+
+        <mxCell id="m2" vertex="1" parent="1"
+          value="&lt;b&gt;变更方案评审&lt;/b&gt;&lt;br&gt;&lt;small&gt;相关业务处室评审确认&lt;/small&gt;"
+          style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;fillColor=#ffe6cc;strokeColor=#d79b00;fontColor=#4a2e08;shadow=1;">
+          <mxGeometry x="610" y="415" width="230" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="m2_sla" vertex="1" parent="1"
+          value="&lt;small style=&quot;color:#888888;&quot;&gt;⏱ 建议 5 工作日&lt;/small&gt;"
+          style="text;html=1;fontSize=9;fillColor=none;strokeColor=none;align=left;">
+          <mxGeometry x="620" y="472" width="100" height="14" as="geometry" />
+        </mxCell>
+
+        <mxCell id="m3" vertex="1" parent="1"
+          value="&lt;b&gt;部门领导审核签字&lt;/b&gt;&lt;br&gt;&lt;small&gt;领导审核并签字批准&lt;/small&gt;"
+          style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;fillColor=#ffe6cc;strokeColor=#d79b00;fontColor=#4a2e08;shadow=1;">
+          <mxGeometry x="610" y="480" width="230" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="m3_sla" vertex="1" parent="1"
+          value="&lt;small style=&quot;color:#888888;&quot;&gt;⏱ 建议 3 工作日&lt;/small&gt;"
+          style="text;html=1;fontSize=9;fillColor=none;strokeColor=none;align=left;">
+          <mxGeometry x="620" y="537" width="100" height="14" as="geometry" />
+        </mxCell>
+
+        <mxCell id="t1" vertex="1" parent="1"
+          value="&lt;b&gt;标准变更分析评估&lt;/b&gt;&lt;br&gt;&lt;small&gt;对变更申请进行技术可行性分析&lt;/small&gt;"
+          style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;fillColor=#d4edd4;strokeColor=#3a9660;fontColor=#1a4a2a;shadow=1;">
+          <mxGeometry x="1100" y="340" width="220" height="60" as="geometry" />
+        </mxCell>
+
+        <!-- ======================== 阶段三：标准制定 ======================== -->
+        <mxCell id="b2" vertex="1" parent="1"
+          value="&lt;b&gt;标准调整修改&lt;/b&gt;&lt;br&gt;&lt;small&gt;根据评估意见修改数据标准&lt;/small&gt;"
+          style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;fillColor=#dce9f9;strokeColor=#4a86c8;fontColor=#1a3a5c;shadow=1;">
+          <mxGeometry x="135" y="560" width="220" height="55" as="geometry" />
+        </mxCell>
+
+        <mxCell id="m4" vertex="1" parent="1"
+          value="&lt;b&gt;标准变更确认&lt;/b&gt;&lt;br&gt;&lt;small&gt;数字城市处审核确认变更内容&lt;/small&gt;"
+          style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;fillColor=#ffe6cc;strokeColor=#d79b00;fontColor=#4a2e08;shadow=1;">
+          <mxGeometry x="610" y="560" width="230" height="55" as="geometry" />
+        </mxCell>
+
+        <mxCell id="t2" vertex="1" parent="1"
+          value="&lt;b&gt;数据标准实施&lt;/b&gt;&lt;br&gt;&lt;small&gt;执行标准维护与数据库变更&lt;/small&gt;"
+          style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;fillColor=#d4edd4;strokeColor=#3a9660;fontColor=#1a4a2a;shadow=1;">
+          <mxGeometry x="1100" y="535" width="220" height="55" as="geometry" />
+        </mxCell>
+
+        <mxCell id="md2" vertex="1" parent="1"
+          value="&lt;b&gt;是否同步&lt;br&gt;一张图&lt;/b&gt;"
+          style="rhombus;whiteSpace=wrap;html=1;fontSize=11;rounded=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontColor=#4a2e08;shadow=1;">
+          <mxGeometry x="730" y="648" width="120" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="t3" vertex="1" parent="1"
+          value="&lt;b&gt;一张图服务发布/更新&lt;/b&gt;&lt;br&gt;&lt;small&gt;（条件触发）对外服务上线&lt;/small&gt;"
+          style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;fillColor=#d4edd4;strokeColor=#3a9660;fontColor=#1a4a2a;dashed=1;shadow=1;">
+          <mxGeometry x="1100" y="650" width="220" height="55" as="geometry" />
+        </mxCell>
+
+        <!-- ======================== 阶段四：数据治理 ======================== -->
+        <mxCell id="b3" vertex="1" parent="1"
+          value="&lt;b&gt;存量数据治理&lt;/b&gt;&lt;br&gt;&lt;small&gt;清洗、转换、补全历史数据&lt;/small&gt;"
+          style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;fillColor=#dce9f9;strokeColor=#4a86c8;fontColor=#1a3a5c;shadow=1;">
+          <mxGeometry x="135" y="770" width="220" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="b3_sla" vertex="1" parent="1"
+          value="&lt;small style=&quot;color:#888888;&quot;&gt;⏱ 建议 10 工作日&lt;/small&gt;"
+          style="text;html=1;fontSize=9;fillColor=none;strokeColor=none;align=left;">
+          <mxGeometry x="145" y="828" width="100" height="14" as="geometry" />
+        </mxCell>
+
+        <mxCell id="b4" vertex="1" parent="1"
+          value="&lt;b&gt;发起数据入库申请&lt;/b&gt;&lt;br&gt;&lt;small&gt;治理完成后提交入库请求&lt;/small&gt;"
+          style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;fillColor=#dce9f9;strokeColor=#4a86c8;fontColor=#1a3a5c;shadow=1;">
+          <mxGeometry x="135" y="855" width="220" height="55" as="geometry" />
+        </mxCell>
+
+        <mxCell id="m5" vertex="1" parent="1"
+          value="&lt;b&gt;数字城市处确认入库&lt;/b&gt;&lt;br&gt;&lt;small&gt;确认数据通过后台导入方式&lt;/small&gt;"
+          style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;fillColor=#ffe6cc;strokeColor=#d79b00;fontColor=#4a2e08;shadow=1;">
+          <mxGeometry x="610" y="820" width="230" height="55" as="geometry" />
+        </mxCell>
+
+        <mxCell id="t4" vertex="1" parent="1"
+          value="&lt;b&gt;数据质检&lt;/b&gt;&lt;br&gt;&lt;small&gt;对提交数据进行质量检查&lt;/small&gt;"
+          style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;fillColor=#d4edd4;strokeColor=#3a9660;fontColor=#1a4a2a;shadow=1;">
+          <mxGeometry x="1100" y="765" width="220" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="t4_sla" vertex="1" parent="1"
+          value="&lt;small style=&quot;color:#888888;&quot;&gt;⏱ 建议 3 工作日&lt;/small&gt;"
+          style="text;html=1;fontSize=9;fillColor=none;strokeColor=none;align=left;">
+          <mxGeometry x="1110" y="823" width="100" height="14" as="geometry" />
+        </mxCell>
+
+        <mxCell id="td1" vertex="1" parent="1"
+          value="&lt;b&gt;是否符合&lt;br&gt;入库要求&lt;/b&gt;"
+          style="rhombus;whiteSpace=wrap;html=1;fontSize=11;rounded=1;fillColor=#d4edd4;strokeColor=#3a9660;fontColor=#1a4a2a;shadow=1;">
+          <mxGeometry x="1140" y="855" width="120" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="t5" vertex="1" parent="1"
+          value="&lt;b&gt;数据入库&lt;/b&gt;&lt;br&gt;&lt;small&gt;对合格数据执行入库操作&lt;/small&gt;"
+          style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;fillColor=#d4edd4;strokeColor=#3a9660;fontColor=#1a4a2a;shadow=1;">
+          <mxGeometry x="1100" y="955" width="220" height="55" as="geometry" />
+        </mxCell>
+
+        <!-- ======================== 阶段五：长效机制 ======================== -->
+        <mxCell id="b5" vertex="1" parent="1"
+          value="&lt;b&gt;明确系统调整需求&lt;/b&gt;&lt;br&gt;&lt;small&gt;发起系统需求变更会签&lt;/small&gt;"
+          style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;fillColor=#dce9f9;strokeColor=#4a86c8;fontColor=#1a3a5c;shadow=1;">
+          <mxGeometry x="135" y="1010" width="220" height="55" as="geometry" />
+        </mxCell>
+
+        <mxCell id="m6" vertex="1" parent="1"
+          value="&lt;b&gt;批准长效更新机制&lt;/b&gt;&lt;br&gt;&lt;small&gt;数字城市处确立持续治理规范&lt;/small&gt;"
+          style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;fillColor=#ffe6cc;strokeColor=#d79b00;fontColor=#4a2e08;shadow=1;">
+          <mxGeometry x="610" y="1010" width="230" height="55" as="geometry" />
+        </mxCell>
+
+        <mxCell id="t6" vertex="1" parent="1"
+          value="&lt;b&gt;业务系统功能开发&lt;/b&gt;&lt;br&gt;&lt;small&gt;开发系统功能支撑数据长效更新&lt;/small&gt;"
+          style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;fillColor=#d4edd4;strokeColor=#3a9660;fontColor=#1a4a2a;shadow=1;">
+          <mxGeometry x="1100" y="1010" width="220" height="55" as="geometry" />
+        </mxCell>
+
+        <!-- ======================== 连线：阶段一 ======================== -->
+        <!-- b1 → md1 -->
+        <mxCell id="e1" edge="1" parent="1" source="b1" target="md1"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- md1(否) → b3: 新补全分支 -->
+        <mxCell id="e1_no" edge="1" parent="1" source="md1" target="b3"
+          value="&lt;small&gt;&lt;b&gt;否&lt;/b&gt;&lt;/small&gt;"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.5;strokeColor=#d79b00;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="380" y="225" />
+              <mxPoint x="380" y="797" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- ======================== 连线：阶段二 ======================== -->
+        <!-- md1(是) → m1 -->
+        <mxCell id="e2" edge="1" parent="1" source="md1" target="m1"
+          value="&lt;small&gt;&lt;b&gt;是&lt;/b&gt;&lt;/small&gt;"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- m1 → t1 -->
+        <mxCell id="e3" edge="1" parent="1" source="m1" target="t1"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- m1 → m2 -->
+        <mxCell id="e4" edge="1" parent="1" source="m1" target="m2"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- t1 → m3 (反馈意见，虚线) -->
+        <mxCell id="e5" edge="1" parent="1" source="t1" target="m3"
+          value="&lt;small&gt;反馈意见&lt;/small&gt;"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.5;entryX=1;entryY=0.5;dashed=1;strokeColor=#888888;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- m2 → m3 -->
+        <mxCell id="e6" edge="1" parent="1" source="m2" target="m3"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ======================== 连线：阶段三 ======================== -->
+        <!-- m3 → b2 -->
+        <mxCell id="e7" edge="1" parent="1" source="m3" target="b2"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.5;entryX=1;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- b2 → m4 -->
+        <mxCell id="e9" edge="1" parent="1" source="b2" target="m4"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- m4 → t2 -->
+        <mxCell id="e10" edge="1" parent="1" source="m4" target="t2"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- m4 → md2 -->
+        <mxCell id="e11" edge="1" parent="1" source="m4" target="md2"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- md2(是) → t3 -->
+        <mxCell id="e12" edge="1" parent="1" source="md2" target="t3"
+          value="&lt;small&gt;&lt;b&gt;是&lt;/b&gt;&lt;/small&gt;"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- md2(否) → b3: 新补全分支 -->
+        <mxCell id="e12_no" edge="1" parent="1" source="md2" target="b3"
+          value="&lt;small&gt;&lt;b&gt;否&lt;/b&gt;&lt;/small&gt;"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.5;strokeColor=#d79b00;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="440" y="683" />
+              <mxPoint x="440" y="797" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- t2 → b3 (进入阶段四) -->
+        <mxCell id="e13" edge="1" parent="1" source="t2" target="b3"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.5;entryX=1;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ======================== 连线：阶段四 ======================== -->
+        <!-- b3 → b4 -->
+        <mxCell id="e14" edge="1" parent="1" source="b3" target="b4"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- b3 → t4 -->
+        <mxCell id="e15" edge="1" parent="1" source="b3" target="t4"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- b4 → m5 -->
+        <mxCell id="e16" edge="1" parent="1" source="b4" target="m5"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- t4 → td1 -->
+        <mxCell id="e18" edge="1" parent="1" source="t4" target="td1"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- td1(否) → b3: 红色虚线回路 -->
+        <mxCell id="e19" edge="1" parent="1" source="td1" target="b3"
+          value="&lt;small style=&quot;color:#c03030;&quot;&gt;&lt;b&gt;否，退回重新治理&lt;/b&gt;&lt;/small&gt;"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#c03030;dashed=1;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- td1(是) → t5 -->
+        <mxCell id="e20" edge="1" parent="1" source="td1" target="t5"
+          value="&lt;small&gt;&lt;b&gt;是&lt;/b&gt;&lt;/small&gt;"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- m5 → t5 -->
+        <mxCell id="e1019" edge="1" parent="1" source="m5" target="t5"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ======================== 连线：阶段五 ======================== -->
+        <!-- t5 → b5 (数据入库 → 明确系统调整需求) -->
+        <mxCell id="e21" edge="1" parent="1" source="t5" target="b5"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.5;entryX=1;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- b5 → m6 -->
+        <mxCell id="e22" edge="1" parent="1" source="b5" target="m6"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- m6 → t6 -->
+        <mxCell id="e23" edge="1" parent="1" source="m6" target="t6"
+          style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ======================== 优化标注 ======================== -->
+        <mxCell id="note_new" vertex="1" parent="1"
+          value="&lt;small&gt;&lt;b&gt;✦ 本次优化补全事项&lt;/b&gt;：① 补全两处「否」决策分支（橙色箭头） ② 标注建议时限 ③ 优化 A3 横版排版 ④ 增加阶段底色区分&lt;/small&gt;"
+          style="text;html=1;fontSize=9;fillColor=#FFF8E1;strokeColor=#E6C75A;strokeWidth=1;rounded=1;spacingLeft=8;spacingTop=4;spacingBottom=4;align=left;verticalAlign=middle;">
+          <mxGeometry x="36" y="1125" width="1500" height="26" as="geometry" />
+        </mxCell>
+
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

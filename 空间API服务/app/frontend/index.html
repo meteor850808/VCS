@@ -1,0 +1,1020 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VCS — 矢量转换服务中心</title>
+<style>
+/* ── Reset & Variables ─────────────────────────────────── */
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg-primary:#0d1117;
+  --bg-secondary:#161b22;
+  --bg-card:#1c2333;
+  --bg-input:#0d1117;
+  --border:#30363d;
+  --border-active:#58a6ff;
+  --text-primary:#e6edf3;
+  --text-secondary:#8b949e;
+  --text-muted:#484f58;
+  --accent:#58a6ff;
+  --accent-dim:#1f6feb;
+  --success:#3fb950;
+  --warning:#d29922;
+  --danger:#f85149;
+  --info:#79c0ff;
+  --radius:8px;
+  --radius-sm:4px;
+  --shadow:0 4px 24px rgba(0,0,0,.4);
+  --font-mono:'Cascadia Code','Fira Code','JetBrains Mono','Source Code Pro',Consolas,monospace;
+  --font-sans:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei','PingFang SC',sans-serif;
+}
+body{
+  font-family:var(--font-sans);
+  background:var(--bg-primary);
+  color:var(--text-primary);
+  min-height:100vh;
+  display:flex;
+  line-height:1.5;
+}
+
+/* ── Sidebar ──────────────────────────────────────────── */
+.sidebar{
+  width:240px;
+  background:var(--bg-secondary);
+  border-right:1px solid var(--border);
+  padding:24px 0;
+  display:flex;
+  flex-direction:column;
+  position:fixed;
+  top:0;left:0;bottom:0;
+  z-index:100;
+}
+.sidebar-logo{
+  padding:0 20px 24px;
+  border-bottom:1px solid var(--border);
+  margin-bottom:16px;
+}
+.sidebar-logo h1{
+  font-family:var(--font-mono);
+  font-size:16px;
+  font-weight:600;
+  color:var(--accent);
+  letter-spacing:-.5px;
+}
+.sidebar-logo span{font-size:11px;color:var(--text-muted);display:block;margin-top:2px;}
+.sidebar-nav{flex:1;padding:0 12px;}
+.sidebar-nav a{
+  display:flex;align-items:center;gap:10px;
+  padding:10px 12px;border-radius:var(--radius-sm);
+  color:var(--text-secondary);text-decoration:none;
+  font-size:14px;margin-bottom:2px;
+  transition:all .15s;
+}
+.sidebar-nav a:hover{background:var(--bg-card);color:var(--text-primary);}
+.sidebar-nav a.active{background:var(--bg-card);color:var(--accent);font-weight:500;}
+.nav-icon{font-size:16px;width:20px;text-align:center;}
+
+.sidebar-footer{
+  padding:16px 20px;border-top:1px solid var(--border);
+  font-size:12px;color:var(--text-muted);
+}
+.api-key-setup{display:flex;flex-direction:column;gap:6px;}
+.api-key-setup input{
+  background:var(--bg-input);border:1px solid var(--border);
+  color:var(--text-primary);padding:6px 10px;border-radius:var(--radius-sm);
+  font-family:var(--font-mono);font-size:12px;
+}
+.api-key-setup input:focus{outline:none;border-color:var(--accent);}
+.api-key-setup button{
+  background:var(--accent-dim);color:white;border:none;
+  padding:6px 0;border-radius:var(--radius-sm);
+  font-size:12px;cursor:pointer;font-weight:500;
+}
+.api-key-setup button:hover{background:var(--accent);}
+.key-status{font-size:11px;}
+.key-status.ok{color:var(--success);}
+.key-status.missing{color:var(--warning);}
+
+/* ── Main ─────────────────────────────────────────────── */
+.main{
+  margin-left:240px;
+  flex:1;
+  padding:32px 40px;
+  max-width:calc(100vw - 240px);
+  overflow-y:auto;
+  min-height:100vh;
+}
+.page{display:none;}
+.page.active{display:block;}
+.page-header{margin-bottom:28px;}
+.page-header h2{font-size:22px;font-weight:600;margin-bottom:4px;}
+.page-header p{color:var(--text-secondary);font-size:14px;}
+
+/* ── Cards / Stats ────────────────────────────────────── */
+.stats-grid{
+  display:grid;
+  grid-template-columns:repeat(4,1fr);
+  gap:16px;
+  margin-bottom:24px;
+}
+.stat-card{
+  background:var(--bg-card);
+  border:1px solid var(--border);
+  border-radius:var(--radius);
+  padding:20px;
+}
+.stat-card .stat-value{font-family:var(--font-mono);font-size:32px;font-weight:700;}
+.stat-card .stat-label{font-size:13px;color:var(--text-secondary);margin-top:4px;}
+.stat-card.total .stat-value{color:var(--info);}
+.stat-card.running .stat-value{color:var(--accent);}
+.stat-card.success .stat-value{color:var(--success);}
+.stat-card.failed .stat-value{color:var(--danger);}
+
+/* ── Tables ───────────────────────────────────────────── */
+.data-table{
+  width:100%;
+  background:var(--bg-card);
+  border:1px solid var(--border);
+  border-radius:var(--radius);
+  overflow:hidden;
+  border-collapse:collapse;
+}
+.data-table th{
+  text-align:left;padding:12px 16px;
+  font-size:12px;font-weight:600;
+  color:var(--text-muted);text-transform:uppercase;
+  letter-spacing:.5px;
+  border-bottom:1px solid var(--border);
+  background:var(--bg-secondary);
+}
+.data-table td{
+  padding:10px 16px;font-size:13px;
+  border-bottom:1px solid var(--border);
+}
+.data-table tr:last-child td{border-bottom:none;}
+.data-table tr:hover td{background:rgba(88,166,255,.03);}
+.data-table .mono{font-family:var(--font-mono);font-size:12px;}
+
+/* ── Status Badges ────────────────────────────────────── */
+.badge{
+  display:inline-block;padding:2px 10px;border-radius:12px;
+  font-size:11px;font-weight:600;letter-spacing:.3px;
+}
+.badge.pending{background:rgba(139,148,158,.15);color:var(--text-secondary);}
+.badge.running{background:rgba(88,166,255,.15);color:var(--accent);}
+.badge.success{background:rgba(63,185,80,.15);color:var(--success);}
+.badge.failed{background:rgba(248,81,73,.15);color:var(--danger);}
+.badge.cancelled{background:rgba(210,153,34,.15);color:var(--warning);}
+.badge.partial{background:rgba(210,153,34,.15);color:var(--warning);}
+
+/* ── Progress Bar ─────────────────────────────────────── */
+.progress-bar{
+  height:6px;background:var(--border);border-radius:3px;
+  overflow:hidden;width:100px;
+}
+.progress-fill{
+  height:100%;background:var(--accent);border-radius:3px;
+  transition:width .3s;
+}
+.progress-fill.done{background:var(--success);}
+
+/* ── Buttons ──────────────────────────────────────────── */
+.btn{
+  display:inline-flex;align-items:center;gap:8px;
+  padding:8px 20px;border-radius:var(--radius-sm);
+  font-size:14px;font-weight:500;cursor:pointer;
+  border:none;transition:all .15s;
+  font-family:var(--font-sans);
+}
+.btn-primary{background:var(--accent-dim);color:white;}
+.btn-primary:hover{background:var(--accent);}
+.btn-danger{background:transparent;color:var(--danger);border:1px solid var(--danger);}
+.btn-danger:hover{background:var(--danger);color:white;}
+.btn-sm{padding:5px 12px;font-size:12px;}
+
+/* ── Upload Zone ──────────────────────────────────────── */
+.upload-zone{
+  border:2px dashed var(--border);
+  border-radius:var(--radius);
+  padding:48px 24px;
+  text-align:center;
+  cursor:pointer;
+  transition:all .2s;
+  background:var(--bg-card);
+  margin-bottom:24px;
+}
+.upload-zone:hover,.upload-zone.dragover{
+  border-color:var(--accent);
+  background:rgba(88,166,255,.04);
+}
+.upload-zone .upload-icon{font-size:40px;margin-bottom:12px;}
+.upload-zone h3{font-size:16px;margin-bottom:4px;}
+.upload-zone p{color:var(--text-secondary);font-size:13px;}
+.upload-zone input[type=file]{display:none;}
+
+.file-list{margin-bottom:20px;}
+.file-item{
+  display:flex;align-items:center;gap:12px;
+  padding:12px 16px;background:var(--bg-card);
+  border:1px solid var(--border);border-radius:var(--radius-sm);
+  margin-bottom:8px;
+}
+.file-item .file-icon{font-size:20px;}
+.file-item .file-info{flex:1;}
+.file-item .file-name{font-size:14px;font-weight:500;}
+.file-item .file-meta{font-size:12px;color:var(--text-secondary);}
+.file-item .file-remove{
+  background:none;border:none;color:var(--text-muted);
+  cursor:pointer;font-size:18px;padding:4px 8px;
+}
+.file-item .file-remove:hover{color:var(--danger);}
+
+.form-row{
+  display:grid;grid-template-columns:1fr 1fr;
+  gap:16px;margin-bottom:20px;
+}
+.form-group label{
+  display:block;font-size:13px;font-weight:500;
+  margin-bottom:6px;color:var(--text-secondary);
+}
+.form-group select,.form-group input{
+  width:100%;padding:10px 14px;
+  background:var(--bg-input);border:1px solid var(--border);
+  color:var(--text-primary);border-radius:var(--radius-sm);
+  font-size:14px;font-family:var(--font-sans);
+}
+.form-group select:focus,.form-group input:focus{
+  outline:none;border-color:var(--accent);
+}
+
+/* ── Detection Result ─────────────────────────────────── */
+.detect-card{
+  background:var(--bg-card);border:1px solid var(--border);
+  border-radius:var(--radius);padding:16px 20px;margin-bottom:20px;
+}
+.detect-card h4{font-size:13px;color:var(--text-muted);margin-bottom:8px;text-transform:uppercase;letter-spacing:.5px;}
+.detect-grid{
+  display:grid;grid-template-columns:repeat(4,1fr);
+  gap:12px;
+}
+.detect-item .detect-label{font-size:11px;color:var(--text-muted);}
+.detect-item .detect-value{font-family:var(--font-mono);font-size:14px;color:var(--text-primary);margin-top:2px;}
+
+/* ── Pipeline ─────────────────────────────────────────── */
+.pipeline{position:relative;padding-left:32px;}
+.pipeline::before{
+  content:'';position:absolute;left:11px;top:8px;
+  bottom:8px;width:2px;background:var(--border);
+}
+.pipeline-step{
+  position:relative;padding:8px 0 24px 24px;
+}
+.pipeline-step:last-child{padding-bottom:0;}
+.pipeline-step .step-dot{
+  position:absolute;left:-28px;top:8px;
+  width:12px;height:12px;border-radius:50%;
+  background:var(--border);border:2px solid var(--bg-card);
+  z-index:1;transition:all .3s;
+}
+.pipeline-step.done .step-dot{background:var(--success);box-shadow:0 0 8px rgba(63,185,80,.4);}
+.pipeline-step.active .step-dot{background:var(--accent);box-shadow:0 0 8px rgba(88,166,255,.4);animation:pulse 1.5s infinite;}
+.pipeline-step .step-title{font-size:14px;font-weight:500;}
+.pipeline-step .step-meta{font-size:12px;color:var(--text-secondary);margin-top:2px;}
+.pipeline-step.done .step-title{color:var(--success);}
+
+@keyframes pulse{0%,100%{box-shadow:0 0 4px rgba(88,166,255,.4)}50%{box-shadow:0 0 12px rgba(88,166,255,.8)}}
+
+/* ── Job Detail ───────────────────────────────────────── */
+.detail-grid{
+  display:grid;grid-template-columns:1fr 1fr;
+  gap:24px;margin-top:24px;
+}
+.detail-section{
+  background:var(--bg-card);border:1px solid var(--border);
+  border-radius:var(--radius);padding:20px;
+}
+.detail-section h4{
+  font-size:12px;color:var(--text-muted);
+  text-transform:uppercase;letter-spacing:.5px;
+  margin-bottom:12px;padding-bottom:8px;
+  border-bottom:1px solid var(--border);
+}
+.detail-rows{display:flex;flex-direction:column;gap:8px;}
+.detail-row{display:flex;justify-content:space-between;font-size:13px;}
+.detail-row .key{color:var(--text-secondary);}
+.detail-row .val{font-family:var(--font-mono);font-size:12px;}
+
+/* ── Quality Report ───────────────────────────────────── */
+.quality-card{
+  background:var(--bg-card);border:1px solid var(--border);
+  border-radius:var(--radius);padding:20px;margin-bottom:12px;
+  cursor:pointer;transition:all .15s;
+}
+.quality-card:hover{border-color:var(--accent);}
+.quality-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;}
+.quality-score{
+  font-family:var(--font-mono);font-size:28px;font-weight:700;
+}
+.quality-score.high{color:var(--success);}
+.quality-score.medium{color:var(--warning);}
+.quality-score.low{color:var(--danger);}
+.quality-detail{display:none;margin-top:16px;padding-top:16px;border-top:1px solid var(--border);}
+.quality-detail.open{display:block;}
+
+/* ── Batch Grid ───────────────────────────────────────── */
+.batch-grid{
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(180px,1fr));
+  gap:12px;
+}
+.mini-card{
+  background:var(--bg-card);border:1px solid var(--border);
+  border-radius:var(--radius-sm);padding:12px;
+  text-align:center;
+}
+.mini-card .mini-icon{font-size:24px;margin-bottom:6px;}
+.mini-card .mini-name{font-size:12px;word-break:break-all;color:var(--text-secondary);}
+
+/* ── Toast ────────────────────────────────────────────── */
+.toast-container{position:fixed;top:20px;right:20px;z-index:9999;}
+.toast{
+  background:var(--bg-card);border:1px solid var(--border);
+  border-radius:var(--radius);padding:12px 20px;
+  margin-bottom:8px;font-size:13px;box-shadow:var(--shadow);
+  animation:slideIn .3s;
+}
+.toast.error{border-left:3px solid var(--danger);}
+.toast.success{border-left:3px solid var(--success);}
+@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}
+
+/* ── Empty State ──────────────────────────────────────── */
+.empty-state{text-align:center;padding:60px 20px;color:var(--text-muted);}
+.empty-state .empty-icon{font-size:48px;margin-bottom:12px;}
+.empty-state p{font-size:14px;}
+
+/* ── Scrollbar ────────────────────────────────────────── */
+::-webkit-scrollbar{width:6px;}
+::-webkit-scrollbar-track{background:transparent;}
+::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px;}
+::-webkit-scrollbar-thumb:hover{background:var(--text-muted);}
+
+/* ── Responsive ───────────────────────────────────────── */
+@media(max-width:768px){
+  .sidebar{display:none;}
+  .main{margin-left:0;max-width:100vw;padding:20px;}
+  .stats-grid{grid-template-columns:repeat(2,1fr);}
+  .form-row{grid-template-columns:1fr;}
+  .detail-grid{grid-template-columns:1fr;}
+}
+</style>
+</head>
+<body>
+
+<!-- ═══ Sidebar ═══════════════════════════════════════════ -->
+<aside class="sidebar">
+  <div class="sidebar-logo">
+    <h1>VCS Vector</h1>
+    <span>矢量转换服务中心</span>
+  </div>
+  <nav class="sidebar-nav">
+    <a href="#upload" class="active" data-page="upload">
+      <span class="nav-icon">⇧</span> 上传转换
+    </a>
+    <a href="#dashboard" data-page="dashboard">
+      <span class="nav-icon">☰</span> 任务面板
+    </a>
+    <a href="#quality" data-page="quality">
+      <span class="nav-icon">⚑</span> 质量报告
+    </a>
+  </nav>
+  <div class="sidebar-footer">
+    <div class="api-key-setup">
+      <label style="font-size:11px;color:var(--text-muted);">X-API-Key</label>
+      <input type="password" id="apiKeyInput" placeholder="vcs_...">
+      <button id="setApiKeyBtn">设置密钥</button>
+      <span class="key-status missing" id="keyStatus">未设置</span>
+    </div>
+  </div>
+</aside>
+
+<!-- ═══ Main Content ══════════════════════════════════════ -->
+<main class="main" id="mainContent">
+
+  <!-- ── Upload Page ─────────────────────────────────────── -->
+  <section class="page active" id="page-upload">
+    <div class="page-header">
+      <h2>上传 &amp; 批量转换</h2>
+      <p>支持 SHP / GeoJSON / KML / DXF / TIFF / DWG / GPKG 等矢量格式</p>
+    </div>
+
+    <div class="upload-zone" id="dropZone">
+      <div class="upload-icon">⬆</div>
+      <h3>拖拽文件到此处或点击选择</h3>
+      <p>单文件或批量，单文件最大 500 MB</p>
+      <input type="file" id="fileInput" multiple accept=".shp,.geojson,.json,.kml,.kmz,.dxf,.dwg,.tif,.tiff,.gpkg,.gml,.csv">
+    </div>
+
+    <div class="file-list" id="fileList"></div>
+
+    <div class="form-row">
+      <div class="form-group">
+        <label>目标坐标系 (Target CRS)</label>
+        <select id="dstCrs">
+          <option value="EPSG:4490">EPSG:4490 — CGCS 2000</option>
+          <option value="EPSG:4326">EPSG:4326 — WGS 84</option>
+          <option value="EPSG:3857">EPSG:3857 — Web Mercator</option>
+          <option value="EPSG:4214">EPSG:4214 — Beijing 1954</option>
+          <option value="EPSG:4610">EPSG:4610 — Xian 1980</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>输出格式</label>
+        <select id="outputFormat">
+          <option value="GeoJSON">GeoJSON</option>
+          <option value="SHP">SHP (Shapefile)</option>
+          <option value="GPKG">GPKG (GeoPackage)</option>
+          <option value="KML">KML</option>
+          <option value="DXF">DXF</option>
+        </select>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:12px;margin-bottom:20px;">
+      <button class="btn btn-primary" id="submitBatchBtn" disabled>
+        开始批量转换
+      </button>
+      <button class="btn btn-sm" id="clearFilesBtn" style="background:transparent;border:1px solid var(--border);color:var(--text-secondary);">
+        清空列表
+      </button>
+    </div>
+
+    <div id="batchResult" style="margin-top:16px;"></div>
+  </section>
+
+  <!-- ── Dashboard Page ──────────────────────────────────── -->
+  <section class="page" id="page-dashboard">
+    <div class="page-header">
+      <h2>任务面板</h2>
+      <p>实时监控转换任务状态</p>
+    </div>
+
+    <div class="stats-grid" id="statsGrid">
+      <div class="stat-card total"><div class="stat-value" id="statTotal">0</div><div class="stat-label">总任务数</div></div>
+      <div class="stat-card running"><div class="stat-value" id="statRunning">0</div><div class="stat-label">运行中</div></div>
+      <div class="stat-card success"><div class="stat-value" id="statSuccess">0</div><div class="stat-label">已完成</div></div>
+      <div class="stat-card failed"><div class="stat-value" id="statFailed">0</div><div class="stat-label">失败</div></div>
+    </div>
+
+    <table class="data-table" id="jobsTable">
+      <thead>
+        <tr>
+          <th>文件名</th>
+          <th>格式</th>
+          <th>状态</th>
+          <th>进度</th>
+          <th>当前步骤</th>
+          <th>时间</th>
+        </tr>
+      </thead>
+      <tbody id="jobsTableBody">
+        <tr><td colspan="6"><div class="empty-state"><div class="empty-icon">📭</div><p>暂无任务</p></div></td></tr>
+      </tbody>
+    </table>
+
+    <!-- Job Detail Modal -->
+    <div id="jobDetailModal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.7);z-index:1000;overflow-y:auto;" onclick="if(event.target===this)closeJobDetail()">
+      <div style="max-width:700px;margin:40px auto;background:var(--bg-secondary);border:1px solid var(--border);border-radius:var(--radius);padding:28px;box-shadow:var(--shadow);">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;">
+          <h3 style="font-size:18px;" id="detailTitle">任务详情</h3>
+          <button onclick="closeJobDetail()" style="background:none;border:none;color:var(--text-muted);font-size:20px;cursor:pointer;">✕</button>
+        </div>
+        <div id="jobDetailContent"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── Quality Page ────────────────────────────────────── -->
+  <section class="page" id="page-quality">
+    <div class="page-header">
+      <h2>质量报告</h2>
+      <p>数据完整性分析 &amp; 关键字段验证</p>
+    </div>
+
+    <div id="qualityCheckZone" style="margin-bottom:24px;">
+      <div class="upload-zone" id="qualityDropZone" style="padding:24px;">
+        <h3>⬆ 上传文件进行质量检查</h3>
+        <p>自动分析 YWBH、FEATURECODE 等关键字段完整性</p>
+        <input type="file" id="qualityFileInput" accept=".shp,.geojson,.json,.kml,.dxf,.gml,.gpkg">
+      </div>
+      <div id="qualityCheckStatus" style="margin-top:8px;"></div>
+    </div>
+
+    <div id="qualityReportsList">
+      <div class="empty-state"><div class="empty-icon">📋</div><p>暂无质量报告</p></div>
+    </div>
+  </section>
+</main>
+
+<!-- ═══ Toast Container ════════════════════════════════════ -->
+<div class="toast-container" id="toastContainer"></div>
+
+<!-- ═══ Scripts ════════════════════════════════════════════ -->
+<script>
+// ── State ─────────────────────────────────────────────────
+const state = {
+  apiKey: localStorage.getItem('vcs_api_key') || '',
+  apiBase: window.location.origin || 'http://localhost:8000',
+  files: [],
+  ws: null,
+  refreshTimer: null,
+};
+
+// ── Init ──────────────────────────────────────────────────
+document.addEventListener('DOMContentLoaded', () => {
+  if (state.apiKey) {
+    document.getElementById('apiKeyInput').value = state.apiKey;
+    updateKeyStatus(true);
+  }
+  initNavigation();
+  initUpload();
+  initQualityUpload();
+  initApiKey();
+  if (state.apiKey) {
+    loadDashboard();
+    state.refreshTimer = setInterval(loadDashboard, 5000);
+  }
+});
+
+// ── Navigation ────────────────────────────────────────────
+function initNavigation() {
+  document.querySelectorAll('.sidebar-nav a').forEach(link => {
+    link.addEventListener('click', e => {
+      e.preventDefault();
+      const page = link.dataset.page;
+      document.querySelectorAll('.sidebar-nav a').forEach(l => l.classList.remove('active'));
+      link.classList.add('active');
+      document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+      document.getElementById(`page-${page}`).classList.add('active');
+      if (page === 'dashboard' && state.apiKey) loadDashboard();
+      if (page === 'quality' && state.apiKey) loadQualityReports();
+    });
+  });
+}
+
+// ── API Key ───────────────────────────────────────────────
+function initApiKey() {
+  document.getElementById('setApiKeyBtn').addEventListener('click', () => {
+    const key = document.getElementById('apiKeyInput').value.trim();
+    if (!key) return toast('请输入 API Key', 'error');
+    state.apiKey = key;
+    localStorage.setItem('vcs_api_key', key);
+    updateKeyStatus(true);
+    loadDashboard();
+    state.refreshTimer = setInterval(loadDashboard, 5000);
+    toast('API Key 已保存', 'success');
+  });
+}
+
+function updateKeyStatus(ok) {
+  const el = document.getElementById('keyStatus');
+  el.textContent = ok ? '已设置' : '未设置';
+  el.className = 'key-status ' + (ok ? 'ok' : 'missing');
+}
+
+async function apiHeaders() {
+  if (!state.apiKey) throw new Error('API Key 未设置');
+  return { 'X-API-Key': state.apiKey };
+}
+
+async function apiGet(path) {
+  const res = await fetch(`${state.apiBase}${path}`, { headers: await apiHeaders() });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+async function apiPostForm(path, formData) {
+  const res = await fetch(`${state.apiBase}${path}`, {
+    method: 'POST',
+    headers: await apiHeaders(),
+    body: formData,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+// ── Upload ────────────────────────────────────────────────
+function initUpload() {
+  const dz = document.getElementById('dropZone');
+  const input = document.getElementById('fileInput');
+
+  dz.addEventListener('click', () => input.click());
+  dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
+  dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+  dz.addEventListener('drop', e => {
+    e.preventDefault();
+    dz.classList.remove('dragover');
+    addFiles(Array.from(e.dataTransfer.files));
+  });
+  input.addEventListener('change', () => {
+    addFiles(Array.from(input.files));
+    input.value = '';
+  });
+
+  document.getElementById('submitBatchBtn').addEventListener('click', submitBatch);
+  document.getElementById('clearFilesBtn').addEventListener('click', () => {
+    state.files = [];
+    renderFileList();
+  });
+}
+
+function addFiles(newFiles) {
+  const validExts = ['.shp','.geojson','.json','.kml','.kmz','.dxf','.dwg','.tif','.tiff','.gpkg','.gml','.csv','.dbf'];
+  for (const f of newFiles) {
+    const ext = '.' + f.name.split('.').pop().toLowerCase();
+    if (validExts.includes(ext)) {
+      if (!state.files.find(x => x.name === f.name && x.size === f.size)) {
+        state.files.push(f);
+      }
+    }
+  }
+  renderFileList();
+}
+
+function renderFileList() {
+  const container = document.getElementById('fileList');
+  const btn = document.getElementById('submitBatchBtn');
+  if (state.files.length === 0) {
+    container.innerHTML = '';
+    btn.disabled = true;
+    return;
+  }
+  btn.disabled = !state.apiKey;
+  container.innerHTML = state.files.map((f, i) => `
+    <div class="file-item">
+      <span class="file-icon">📄</span>
+      <div class="file-info">
+        <div class="file-name">${esc(f.name)}</div>
+        <div class="file-meta">${formatSize(f.size)} &middot; ${f.type || 'unknown'}</div>
+      </div>
+      <button class="file-remove" onclick="removeFile(${i})" title="移除">✕</button>
+    </div>
+  `).join('');
+}
+
+function removeFile(i) {
+  state.files.splice(i, 1);
+  renderFileList();
+}
+
+async function submitBatch() {
+  if (state.files.length === 0) return;
+  const btn = document.getElementById('submitBatchBtn');
+  btn.disabled = true;
+  btn.textContent = '提交中...';
+
+  const formData = new FormData();
+  state.files.forEach(f => formData.append('files', f));
+  formData.append('dst_crs', document.getElementById('dstCrs').value);
+  formData.append('output_format', document.getElementById('outputFormat').value);
+  formData.append('run_quality_check', 'true');
+
+  try {
+    const result = await apiPostForm('/api/v1/batch/convert', formData);
+    document.getElementById('batchResult').innerHTML = `
+      <div class="detect-card">
+        <h4>批量任务已提交</h4>
+        <div class="detect-grid">
+          <div class="detect-item"><div class="detect-label">批次 ID</div><div class="detect-value mono">${esc(result.batch_job_id)}</div></div>
+          <div class="detect-item"><div class="detect-label">文件数</div><div class="detect-value">${result.file_count}</div></div>
+          <div class="detect-item"><div class="detect-label">状态</div><div class="detect-value"><span class="badge running">运行中</span></div></div>
+          <div class="detect-item"><div class="detect-label">操作</div><div class="detect-value"><a href="#" onclick="switchToDashboard()" style="color:var(--accent);">查看进度 →</a></div></div>
+        </div>
+      </div>`;
+    state.files = [];
+    renderFileList();
+    toast(`已提交 ${result.file_count} 个文件`, 'success');
+  } catch (e) {
+    toast(`提交失败: ${e.message}`, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '开始批量转换';
+  }
+}
+
+// ── Dashboard ─────────────────────────────────────────────
+async function loadDashboard() {
+  try {
+    const jobs = await apiGet('/api/v1/jobs?page_size=50');
+    renderDashboard(jobs);
+  } catch (e) {
+    // silently fail
+  }
+}
+
+function renderDashboard(jobs) {
+  const stats = { total: jobs.length, running: 0, success: 0, failed: 0, cancelled: 0 };
+  jobs.forEach(j => {
+    if (j.status === 'running') stats.running++;
+    else if (j.status === 'success') stats.success++;
+    else if (j.status === 'failed') stats.failed++;
+  });
+
+  document.getElementById('statTotal').textContent = stats.total;
+  document.getElementById('statRunning').textContent = stats.running;
+  document.getElementById('statSuccess').textContent = stats.success;
+  document.getElementById('statFailed').textContent = stats.failed;
+
+  const tbody = document.getElementById('jobsTableBody');
+  if (jobs.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="empty-icon">📭</div><p>暂无任务</p></div></td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = jobs.map(j => `
+    <tr style="cursor:pointer" onclick="openJobDetail('${esc(j.id)}')">
+      <td class="mono">${esc(j.original_filename)}</td>
+      <td>${j.output_format}</td>
+      <td><span class="badge ${j.status}">${statusLabel(j.status)}</span></td>
+      <td>
+        <div class="progress-bar">
+          <div class="progress-fill ${j.status === 'success' ? 'done' : ''}" style="width:${(j.progress || 0) * 100}%"></div>
+        </div>
+      </td>
+      <td style="font-size:12px;color:var(--text-secondary);">${j.current_step || '-'}</td>
+      <td style="font-size:12px;color:var(--text-muted);">${formatTime(j.created_at)}</td>
+    </tr>
+  `).join('');
+}
+
+function statusLabel(s) {
+  const map = { pending: '等待中', running: '运行中', success: '已完成', failed: '失败', cancelled: '已取消', partial: '部分完成' };
+  return map[s] || s;
+}
+
+// ── Job Detail ────────────────────────────────────────────
+async function openJobDetail(jobId) {
+  document.getElementById('jobDetailModal').style.display = 'block';
+  document.getElementById('jobDetailContent').innerHTML = '<div class="empty-state"><p>加载中...</p></div>';
+  try {
+    const job = await apiGet(`/api/v1/jobs/${jobId}`);
+    renderJobDetail(job);
+    connectWebSocket(jobId);
+  } catch (e) {
+    document.getElementById('jobDetailContent').innerHTML = `<div class="empty-state"><p>加载失败: ${esc(e.message)}</p></div>`;
+  }
+}
+
+function renderJobDetail(job) {
+  const steps = [
+    { key: 'format_detection', label: '格式识别', done: !!job.detected_format },
+    { key: 'crs_resolution', label: '坐标系解析', done: job.detected_crs != null && !!job.dst_crs },
+    { key: 'attribute_processing', label: '属性处理', done: job.feature_count_input != null },
+    { key: 'geometry_repair', label: '几何修复', done: job.feature_fixed != null || job.detected_format !== 'GeoJSON' },
+    { key: 'done', label: '脚本生成 & 执行', done: job.status === 'success' },
+  ];
+
+  const pipelineHtml = `
+    <div class="pipeline">
+      ${steps.map((s, i) => {
+        let cls = '';
+        if (s.done) cls = 'done';
+        else if (job.current_step === s.key) cls = 'active';
+        return `<div class="pipeline-step ${cls}">
+          <div class="step-dot"></div>
+          <div class="step-title">${s.label}</div>
+          <div class="step-meta">${cls === 'done' ? '✓ 完成' : cls === 'active' ? '进行中...' : '等待中'}</div>
+        </div>`;
+      }).join('')}
+    </div>`;
+
+  const warningsHtml = job.warnings && job.warnings.length > 0
+    ? job.warnings.map(w => `<div style="color:var(--warning);font-size:12px;margin-top:4px;">⚠ ${esc(w)}</div>`).join('')
+    : '';
+
+  document.getElementById('detailTitle').textContent = job.original_filename;
+  document.getElementById('jobDetailContent').innerHTML = `
+    <div style="display:flex;gap:8px;margin-bottom:20px;">
+      <span class="badge ${job.status}">${statusLabel(job.status)}</span>
+      <span style="font-size:12px;color:var(--text-secondary);">${job.output_format}</span>
+    </div>
+    ${pipelineHtml}
+    ${warningsHtml ? `<div style="margin-top:12px;">${warningsHtml}</div>` : ''}
+    <div class="detail-grid" style="margin-top:20px;">
+      <div class="detail-section">
+        <h4>文件信息</h4>
+        <div class="detail-rows">
+          <div class="detail-row"><span class="key">输入路径</span><span class="val mono">${esc(job.input_path || '-')}</span></div>
+          <div class="detail-row"><span class="key">输出路径</span><span class="val mono">${esc(job.output_path || '-')}</span></div>
+          <div class="detail-row"><span class="key">源 CRS</span><span class="val">${esc(job.detected_crs || job.src_crs || '-')}</span></div>
+          <div class="detail-row"><span class="key">目标 CRS</span><span class="val">${esc(job.dst_crs || '-')}</span></div>
+          <div class="detail-row"><span class="key">检测编码</span><span class="val">${esc(job.detected_encoding || '-')}</span></div>
+        </div>
+      </div>
+      <div class="detail-section">
+        <h4>统计信息</h4>
+        <div class="detail-rows">
+          <div class="detail-row"><span class="key">输入要素</span><span class="val">${job.feature_count_input ?? '-'}</span></div>
+          <div class="detail-row"><span class="key">输出要素</span><span class="val">${job.feature_count_output ?? '-'}</span></div>
+          <div class="detail-row"><span class="key">修复要素</span><span class="val">${job.feature_fixed ?? '-'}</span></div>
+          <div class="detail-row"><span class="key">耗时</span><span class="val">${job.duration_seconds ? job.duration_seconds.toFixed(1) + 's' : '-'}</span></div>
+        </div>
+        ${job.quality_report_id ? `<a href="#" onclick="viewQualityReport('${esc(job.quality_report_id)}')" style="display:inline-block;margin-top:12px;color:var(--accent);font-size:13px;">查看质量报告 →</a>` : ''}
+      </div>
+    </div>
+  `;
+}
+
+function closeJobDetail() {
+  document.getElementById('jobDetailModal').style.display = 'none';
+  if (state.ws) { state.ws.close(); state.ws = null; }
+}
+
+function connectWebSocket(jobId) {
+  if (state.ws) state.ws.close();
+  const wsUrl = `${state.apiBase.replace('http', 'ws')}/api/v1/ws/progress?api_key=${encodeURIComponent(state.apiKey)}`;
+  const ws = new WebSocket(wsUrl);
+  state.ws = ws;
+  ws.onopen = () => ws.send(JSON.stringify({ job_id: jobId }));
+  ws.onmessage = e => {
+    try {
+      const msg = JSON.parse(e.data);
+      if (msg.type === 'step_complete' || msg.type === 'connected') {
+        openJobDetail(jobId); // Refresh detail
+      }
+    } catch (_) {}
+  };
+  ws.onerror = () => {};
+}
+
+// ── Quality Reports ───────────────────────────────────────
+function initQualityUpload() {
+  const input = document.getElementById('qualityFileInput');
+  const dz = document.getElementById('qualityDropZone');
+  dz.addEventListener('click', () => input.click());
+  dz.addEventListener('dragover', e => { e.preventDefault(); dz.style.borderColor = 'var(--accent)'; });
+  dz.addEventListener('dragleave', () => dz.style.borderColor = 'var(--border)');
+  dz.addEventListener('drop', e => {
+    e.preventDefault();
+    dz.style.borderColor = 'var(--border)';
+    if (e.dataTransfer.files.length > 0) runQualityCheck(e.dataTransfer.files[0]);
+  });
+  input.addEventListener('change', () => {
+    if (input.files.length > 0) runQualityCheck(input.files[0]);
+    input.value = '';
+  });
+}
+
+async function runQualityCheck(file) {
+  document.getElementById('qualityCheckStatus').innerHTML = '<span style="color:var(--accent);">⏳ 正在分析...</span>';
+  const formData = new FormData();
+  formData.append('file', file);
+  try {
+    const result = await apiPostForm('/api/v1/quality/check', formData);
+    document.getElementById('qualityCheckStatus').innerHTML = `
+      <span style="color:var(--success);">✓ 检查完成 — <a href="#" onclick="viewQualityReport('${esc(result.id)}')" style="color:var(--accent);">查看报告</a></span>`;
+    loadQualityReports();
+  } catch (e) {
+    document.getElementById('qualityCheckStatus').innerHTML = `<span style="color:var(--danger);">✗ ${esc(e.message)}</span>`;
+  }
+}
+
+async function loadQualityReports() {
+  try {
+    const reports = await apiGet('/api/v1/quality?page_size=20');
+    renderQualityReports(reports);
+  } catch (e) {}
+}
+
+function renderQualityReports(reports) {
+  const container = document.getElementById('qualityReportsList');
+  if (!reports || reports.length === 0) {
+    container.innerHTML = '<div class="empty-state"><div class="empty-icon">📋</div><p>暂无质量报告</p></div>';
+    return;
+  }
+  container.innerHTML = reports.map(r => `
+    <div class="quality-card" onclick="toggleQualityDetail('${esc(r.id)}')">
+      <div class="quality-header">
+        <div>
+          <div style="font-weight:600;">${esc(r.file_name)}</div>
+          <div style="font-size:12px;color:var(--text-secondary);">${esc(r.detected_format)} &middot; ${r.total_features} 要素 &middot; ${r.total_fields} 字段</div>
+        </div>
+        <div class="quality-score ${r.completeness_score >= 0.85 ? 'high' : r.completeness_score >= 0.6 ? 'medium' : 'low'}">
+          ${(r.completeness_score * 100).toFixed(1)}%
+        </div>
+      </div>
+      <div style="font-size:12px;color:var(--text-muted);">
+        ${r.issues_count > 0 ? `⚠ ${r.issues_count} 个问题` : '✓ 未发现问题'}
+      </div>
+      <div class="quality-detail" id="qualityDetail-${esc(r.id)}">
+        <div style="color:var(--text-muted);font-size:12px;text-align:center;">点击加载详情...</div>
+      </div>
+    </div>
+  `).join('');
+}
+
+async function toggleQualityDetail(reportId) {
+  const el = document.getElementById(`qualityDetail-${reportId}`);
+  if (el.classList.contains('open')) {
+    el.classList.remove('open');
+    return;
+  }
+  el.classList.add('open');
+  el.innerHTML = '<div style="color:var(--text-muted);font-size:12px;text-align:center;">加载中...</div>';
+  try {
+    const report = await apiGet(`/api/v1/quality/${reportId}`);
+    let criticalHtml = '';
+    if (report.critical_fields_status) {
+      for (const [key, status] of Object.entries(report.critical_fields_status)) {
+        criticalHtml += `<div class="detail-row">
+          <span class="key">${esc(key)}</span>
+          <span style="color:${status.complete ? 'var(--success)' : 'var(--danger)'};font-size:12px;">
+            ${status.present ? (status.complete ? '✓ 完整' : `✗ ${status.null_count} 条空值`) : '✗ 缺失'}
+          </span>
+        </div>`;
+      }
+    }
+    let issuesHtml = '';
+    if (report.issues && report.issues.length > 0) {
+      issuesHtml = report.issues.map(i => `<tr>
+        <td><span class="badge ${i.severity === 'critical' ? 'failed' : 'pending'}">${i.severity}</span></td>
+        <td>${esc(i.field)}</td>
+        <td style="font-size:12px;">${esc(i.message)}</td>
+        <td>${i.affected_count}</td>
+      </tr>`).join('');
+    }
+    el.innerHTML = `
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:8px;">
+        <div>
+          <h4 style="font-size:11px;color:var(--text-muted);text-transform:uppercase;margin-bottom:8px;">关键字段</h4>
+          ${criticalHtml || '<div style="font-size:12px;color:var(--text-muted);">无数据</div>'}
+        </div>
+        <div>
+          <h4 style="font-size:11px;color:var(--text-muted);text-transform:uppercase;margin-bottom:8px;">空值统计</h4>
+          ${report.null_value_counts ? Object.entries(report.null_value_counts).slice(0, 10).map(([k, v]) =>
+            `<div class="detail-row"><span class="key">${esc(k)}</span><span class="val">${v} 条空值</span></div>`
+          ).join('') : '<div style="font-size:12px;color:var(--text-muted);">无空值</div>'}
+        </div>
+      </div>
+      ${issuesHtml ? `<h4 style="font-size:11px;color:var(--text-muted);text-transform:uppercase;margin-top:16px;margin-bottom:8px;">问题列表</h4>
+        <table class="data-table"><tr><th>级别</th><th>字段</th><th>描述</th><th>数量</th></tr>${issuesHtml}</table>` : ''}
+      <div style="margin-top:12px;display:flex;gap:8px;">
+        <a href="${state.apiBase}/api/v1/quality/${reportId}/html" target="_blank" class="btn btn-sm btn-primary">HTML 报告</a>
+        <a href="${state.apiBase}/api/v1/quality/${reportId}/json" target="_blank" class="btn btn-sm" style="border:1px solid var(--border);color:var(--text-secondary);text-decoration:none;">JSON 报告</a>
+      </div>`;
+  } catch (e) {
+    el.innerHTML = `<div style="color:var(--danger);font-size:12px;text-align:center;">加载失败: ${esc(e.message)}</div>`;
+  }
+}
+
+function viewQualityReport(reportId) {
+  document.querySelectorAll('.sidebar-nav a').forEach(l => l.classList.remove('active'));
+  document.querySelector('.sidebar-nav a[data-page="quality"]').classList.add('active');
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.getElementById('page-quality').classList.add('active');
+  loadQualityReports();
+  setTimeout(() => toggleQualityDetail(reportId), 500);
+}
+
+// ── Utilities ─────────────────────────────────────────────
+function switchToDashboard() {
+  document.querySelectorAll('.sidebar-nav a').forEach(l => l.classList.remove('active'));
+  document.querySelector('.sidebar-nav a[data-page="dashboard"]').classList.add('active');
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.getElementById('page-dashboard').classList.add('active');
+  loadDashboard();
+}
+
+function toast(msg, type) {
+  const container = document.getElementById('toastContainer');
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  container.appendChild(el);
+  setTimeout(() => el.remove(), 3000);
+}
+
+function esc(str) {
+  if (!str) return '';
+  return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
+function formatSize(bytes) {
+  if (!bytes) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let i = 0;
+  while (bytes >= 1024 && i < units.length - 1) { bytes /= 1024; i++; }
+  return bytes.toFixed(i === 0 ? 0 : 1) + ' ' + units[i];
+}
+
+function formatTime(ts) {
+  if (!ts) return '-';
+  const d = new Date(ts);
+  return d.toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit' });
+}
+</script>
+</body>
+</html>

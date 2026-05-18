@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GDB → OBJ Converter</title>
+<style>
+  :root {
+    --bg: #0f1117; --surface: #1a1d27; --surface2: #242838;
+    --border: #2e3348; --text: #e1e4ed; --text-dim: #8b90a5;
+    --accent: #6c8cff; --green: #4ade80; --orange: #fb923c;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    background: var(--bg); color: var(--text);
+    min-height: 100vh; display: flex; flex-direction: column;
+    align-items: center; padding: 40px 20px;
+  }
+  .container { width: 100%; max-width: 820px; }
+  header { text-align: center; margin-bottom: 40px; }
+  header h1 { font-size: 30px; font-weight: 700; }
+  header h1 span { color: var(--accent); }
+  header p { color: var(--text-dim); margin-top: 6px; font-size: 14px; }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 24px; margin-bottom: 20px;
+  }
+  .card h2 {
+    font-size: 16px; font-weight: 600; margin-bottom: 14px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .card h2 .badge {
+    font-size: 11px; background: var(--accent); color: #fff;
+    padding: 2px 10px; border-radius: 10px; font-weight: 500;
+  }
+  .card h2 .badge.green { background: var(--green); color: #000; }
+  .card p, .card li { font-size: 14px; line-height: 1.7; color: var(--text-dim); }
+  .card li { margin-left: 20px; }
+
+  .step {
+    display: flex; gap: 16px; padding: 14px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .step:last-child { border-bottom: none; }
+  .step-num {
+    width: 32px; height: 32px; min-width: 32px;
+    background: var(--accent); color: #fff; font-weight: 700;
+    border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    font-size: 14px;
+  }
+  .step-body { flex: 1; }
+  .step-title { font-weight: 600; margin-bottom: 4px; }
+  .step-desc { color: var(--text-dim); font-size: 13px; }
+  .step-desc code {
+    background: var(--surface2); padding: 1px 6px; border-radius: 4px;
+    font-family: 'JetBrains Mono', monospace; font-size: 12px;
+  }
+
+  .drop-zone {
+    border: 2px dashed var(--border); border-radius: 10px;
+    padding: 50px 20px; text-align: center; cursor: pointer;
+    transition: all .25s; position: relative;
+  }
+  .drop-zone:hover { border-color: var(--accent); background: rgba(108,140,255,.06); }
+  .drop-zone .icon { font-size: 40px; margin-bottom: 8px; opacity: .6; }
+  .drop-zone .label { font-size: 14px; color: var(--text-dim); }
+  .drop-zone input { display: none; }
+
+  .file-info {
+    display: none; margin-top: 14px; padding: 12px 16px;
+    background: var(--surface2); border-radius: 6px; font-size: 13px;
+  }
+  .file-info.show { display: block; }
+  .file-info .row { display: flex; justify-content: space-between; padding: 3px 0; }
+  .file-info .row .k { color: var(--text-dim); }
+  .file-info .row .v { font-weight: 500; }
+
+  .log {
+    display: none; margin-top: 16px; padding: 14px 16px;
+    background: var(--surface); border-radius: 10px; border: 1px solid var(--border);
+    max-height: 260px; overflow-y: auto;
+    font-family: 'JetBrains Mono', monospace; font-size: 12px; line-height: 1.6;
+  }
+  .log.show { display: block; }
+  .log .ok { color: var(--green); }
+  .log .err { color: var(--orange); }
+
+  .result-actions {
+    display: none; margin-top: 16px; gap: 10px;
+    justify-content: center; flex-wrap: wrap;
+  }
+  .result-actions.show { display: flex; }
+  .btn {
+    padding: 10px 28px; border: none; border-radius: 6px;
+    font-size: 14px; font-weight: 600; cursor: pointer; transition: all .2s;
+  }
+  .btn-primary { background: var(--accent); color: #fff; }
+  .btn-primary:hover { opacity: .9; }
+  .btn-primary:disabled { opacity: .4; cursor: not-allowed; }
+  .btn-secondary { background: var(--surface2); color: var(--text); border: 1px solid var(--border); }
+  .btn-secondary:hover { background: var(--border); }
+
+  footer { margin-top: 48px; text-align: center; color: var(--text-dim); font-size: 12px; opacity: .5; }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>GDB <span>→</span> OBJ</h1>
+    <p>ESRI File Geodatabase 建筑白模 → Wavefront OBJ 格式转换器</p>
+  </header>
+
+  <!-- 使用方法 -->
+  <div class="card">
+    <h2>📖 使用说明 <span class="badge green">推荐</span></h2>
+    <div class="step">
+      <div class="step-num">1</div>
+      <div class="step-body">
+        <div class="step-title">安装 Python 依赖</div>
+        <div class="step-desc">确保已安装 Python 3.8+，然后打开终端运行：<br><code>pip install fiona</code></div>
+      </div>
+    </div>
+    <div class="step">
+      <div class="step-num">2</div>
+      <div class="step-body">
+        <div class="step-title">拖拽转换（最简单）</div>
+        <div class="step-desc">将 <code>.gdb</code> 文件夹 或 <code>.gdb.zip</code> 文件拖到 <code>convert.bat</code> 上</div>
+      </div>
+    </div>
+    <div class="step">
+      <div class="step-num">3</div>
+      <div class="step-body">
+        <div class="step-title">命令行方式</div>
+        <div class="step-desc"><code>python gdb2obj.py 输入文件.gdb [输出文件.obj]</code></div>
+      </div>
+    </div>
+    <div class="step">
+      <div class="step-num">4</div>
+      <div class="step-body">
+        <div class="step-title">查看结果</div>
+        <div class="step-desc">生成的 <code>.obj</code> 文件可用 Blender、Meshlab、3ds Max 等软件打开</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 输出预览 -->
+  <div class="card">
+    <h2>📊 最新转换结果</h2>
+    <p>使用上述方法转换后，结果会显示在这里（通过命令行工具）。</p>
+    <p style="margin-top:8px">转换示范：<code>test.gdb</code> → <code>test_output.obj</code>（552 顶点, 360 三角面）</p>
+  </div>
+
+  <!-- 文件上传 (辅助功能) -->
+  <div class="card">
+    <h2>📦 查看 GDB 信息</h2>
+    <p style="margin-bottom:14px">上传 <code>.gdb.zip</code> 文件查看基本信息（完整转换请使用 Python 工具）</p>
+    <div class="drop-zone" id="dropZone">
+      <div class="icon">🏗️</div>
+      <div class="label">点击选择 .gdb.zip 文件</div>
+      <input type="file" id="fileInput" accept=".zip">
+      <div class="file-info" id="fileInfo">
+        <div class="row"><span class="k">文件名</span><span class="v" id="fileName">-</span></div>
+        <div class="row"><span class="k">大小</span><span class="v" id="fileSize">-</span></div>
+      </div>
+    </div>
+    <div style="display:flex;gap:10px;margin-top:14px;justify-content:center;flex-wrap:wrap">
+      <button class="btn btn-secondary" id="btnAnalyze" disabled>分析 GDB</button>
+      <div id="fileActions" style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center">
+        <button class="btn btn-primary" id="btnConvert" disabled>转换 (需 Python)</button>
+      </div>
+    </div>
+    <div class="log" id="log"></div>
+    <div class="result-actions" id="resultActions">
+      <button class="btn btn-primary" id="btnDownload">下载 OBJ</button>
+    </div>
+  </div>
+
+  <footer>
+    GDB → OBJ Converter v1.0 &bull; 基于 Python + Fiona (GDAL) &bull;
+    纯浏览器功能有限，完整转换请使用 Python 工具
+  </footer>
+</div>
+
+<script>
+(function(){
+  const dropZone = document.getElementById('dropZone');
+  const fileInput = document.getElementById('fileInput');
+  const fileInfo = document.getElementById('fileInfo');
+  const fileName = document.getElementById('fileName');
+  const fileSize = document.getElementById('fileSize');
+  const log = document.getElementById('log');
+  const resultActions = document.getElementById('resultActions');
+  const btnDownload = document.getElementById('btnDownload');
+  const btnConvert = document.getElementById('btnConvert');
+  const btnAnalyze = document.getElementById('btnAnalyze');
+
+  let currentFile = null;
+
+  dropZone.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => {
+    if (fileInput.files.length) handleFile(fileInput.files[0]);
+  });
+
+  function handleFile(file) {
+    currentFile = file;
+    fileName.textContent = file.name;
+    fileSize.textContent = formatSize(file.size);
+    fileInfo.classList.add('show');
+    btnAnalyze.disabled = false;
+    btnConvert.disabled = false;
+    // Check if Python and fiona are available
+    checkPython();
+  }
+
+  function formatSize(bytes) {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / 1048576).toFixed(1) + ' MB';
+  }
+
+  async function checkPython() {
+    btnConvert.textContent = '检查 Python 环境...';
+    btnConvert.disabled = true;
+    try {
+      // Try to call the Python backend via a simple check
+      const resp = await fetch('http://127.0.0.1:59876/ping', { method: 'GET', signal: AbortSignal.timeout(2000) });
+      if (resp.ok) {
+        btnConvert.textContent = '开始转换';
+        btnConvert.disabled = false;
+        btnConvert.dataset.mode = 'server';
+      } else {
+        throw new Error('no server');
+      }
+    } catch {
+      btnConvert.textContent = '转换 (需运行后端)';
+      btnConvert.dataset.mode = 'noserver';
+    }
+  }
+
+  btnAnalyze.addEventListener('click', async () => {
+    if (!currentFile) return;
+    log.innerHTML = '';
+    log.classList.add('show');
+    addLog('分析 ' + currentFile.name + '...');
+
+    try {
+      const zipData = await currentFile.arrayBuffer();
+      const JSZip = globalThis.JSZip;
+      if (!JSZip) {
+        addLog('err', '需要 JSZip 库来解析 ZIP，请安装或直接使用 Python 工具');
+        return;
+      }
+      const zip = await JSZip.loadAsync(zipData);
+      const files = Object.keys(zip.files).filter(f => !zip.files[f].dir);
+      addLog('ok', 'ZIP 中包含 ' + files.length + ' 个文件');
+
+      // Check for gdbtable files
+      const gdbTables = files.filter(f => f.endsWith('.gdbtable'));
+      addLog('ok', '发现 ' + gdbTables.length + ' 个数据表');
+
+      const gdbFolder = files[0].split('/')[0];
+      addLog('ok', 'GDB 文件夹: ' + gdbFolder);
+      addLog('', '提示: 完整转换需要运行 Python 工具');
+    } catch(e) {
+      addLog('err', '分析失败: ' + e.message);
+    }
+  });
+
+  btnConvert.addEventListener('click', () => {
+    if (!currentFile) return;
+    log.innerHTML = '';
+    log.classList.add('show');
+    if (btnConvert.dataset.mode === 'server') {
+      addLog('请通过 Python 后端进行转换');
+    } else {
+      addLog('err', '请使用 Python 工具进行转换：');
+      addLog('', '  1. 解压 GDB ZIP 文件');
+      addLog('', '  2. 运行: python gdb2obj.py 解压目录/test.gdb');
+      addLog('', '  3. 或直接将 .gdb 文件夹拖到 convert.bat 上');
+    }
+  });
+
+  function addLog(type, msg) {
+    const div = document.createElement('div');
+    div.className = type || '';
+    div.textContent = msg || '';
+    log.appendChild(div);
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>质量报告 — test1.geojson</title>
+<style>
+  body { font-family: -apple-system, "Microsoft YaHei", sans-serif; max-width: 960px; margin: 40px auto; padding: 20px; background: #f8f9fa; color: #333; }
+  h1 { border-bottom: 3px solid #f39c12; padding-bottom: 10px; }
+  .score { font-size: 48px; font-weight: bold; color: #f39c12; text-align: center; margin: 20px 0; }
+  .score-label { text-align: center; color: #666; font-size: 14px; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin: 24px 0; }
+  .stat-card { background: white; border-radius: 8px; padding: 16px; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+  .stat-value { font-size: 28px; font-weight: bold; color: #2c3e50; }
+  .stat-label { font-size: 12px; color: #888; margin-top: 4px; }
+  table { width: 100%; border-collapse: collapse; margin: 16px 0; background: white; border-radius: 8px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+  th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid #eee; }
+  th { background: #f1f3f4; font-weight: 600; font-size: 13px; }
+  h2 { margin-top: 32px; color: #2c3e50; }
+  .footer { text-align: center; color: #999; font-size: 12px; margin-top: 40px; }
+</style>
+</head>
+<body>
+<h1>矢量数据质量报告</h1>
+<p>文件名: test1.geojson &nbsp;|&nbsp; 格式: GeoJSON &nbsp;|&nbsp; 检测时间: 2026-05-08 10:38:28 UTC</p>
+
+<div class="score">62.5%</div>
+<div class="score-label">数据完整性评分</div>
+
+<div class="stats">
+  <div class="stat-card"><div class="stat-value">2</div><div class="stat-label">要素总数</div></div>
+  <div class="stat-card"><div class="stat-value">2</div><div class="stat-label">字段总数</div></div>
+  <div class="stat-card"><div class="stat-value">2</div><div class="stat-label">含空值字段</div></div>
+  <div class="stat-card"><div class="stat-value">4</div><div class="stat-label">问题总数</div></div>
+</div>
+
+<h2>关键字段状态 (YWBH / FEATURECODE)</h2>
+<table>
+  <tr><th>字段</th><th>状态</th><th>详情</th></tr>
+  
+        <tr>
+          <td>YWBH</td>
+          <td style="color:#e74c3c">✗ 存在</td>
+          <td>1 条空值</td>
+        </tr>
+        <tr>
+          <td>FEATURECODE</td>
+          <td style="color:#e74c3c">✗ 存在</td>
+          <td>1 条空值</td>
+        </tr>
+</table>
+
+<h2>问题列表</h2>
+<table>
+  <tr><th>级别</th><th>字段</th><th>类型</th><th>描述</th><th>影响数量</th></tr>
+  
+        <tr>
+          <td><span style="color:#e74c3c;font-weight:bold">CRITICAL</span></td>
+          <td>YWBH</td>
+          <td>null_values</td>
+          <td>关键字段 YWBH 有 1 条空值</td>
+          <td>1</td>
+        </tr>
+        <tr>
+          <td><span style="color:#e74c3c;font-weight:bold">CRITICAL</span></td>
+          <td>FEATURECODE</td>
+          <td>null_values</td>
+          <td>关键字段 FEATURECODE 有 1 条空值</td>
+          <td>1</td>
+        </tr>
+        <tr>
+          <td><span style="color:#f39c12;font-weight:bold">WARNING</span></td>
+          <td>YWBH</td>
+          <td>low_completeness</td>
+          <td>字段 YWBH 空值率 50.0%</td>
+          <td>1</td>
+        </tr>
+        <tr>
+          <td><span style="color:#f39c12;font-weight:bold">WARNING</span></td>
+          <td>FEATURECODE</td>
+          <td>low_completeness</td>
+          <td>字段 FEATURECODE 空值率 50.0%</td>
+          <td>1</td>
+        </tr>
+</table>
+
+<h2>空值统计</h2>
+<table>
+  <tr><th>字段</th><th>空值数</th><th>空值率</th></tr>
+  <tr><td>YWBH</td><td>1</td><td>50.0%</td></tr><tr><td>FEATURECODE</td><td>1</td><td>50.0%</td></tr>
+</table>
+
+<div class="footer">Vector Conversion Service — 自动生成质量报告</div>
+</body>
+</html>
