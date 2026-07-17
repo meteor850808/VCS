@@ -1,0 +1,17 @@
+bin/
+uploads/
+__pycache__/
+*.pyc
+.env
+venv/
+
+# 模型权重（大文件，不入库）
+models/
+*.onnx
+*.onnx.data
+
+# 运行时数据 / 缓存 / 数据库
+store/
+.pytest_cache/
+*.db
+*.log
