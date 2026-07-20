@@ -200,9 +200,12 @@ def _greedy_decode(
             token = tokenizer.get(pred_id, "")
             if token:
                 tokens.append(token)
+            # 仅当预测为非空白 token 时，才把该 token 作为下一步 decoder 输入；
+            # 这样 decoder 始终基于"已发出的最末非空白 token"（初始为 SOS）继续解码。
             prev_token = np.array([[pred_id]], dtype=np.int64)
-        else:
-            prev_token = np.array([[BLANK_ID]], dtype=np.int64)
+        # 预测为空白(BLANK)：RNN-T 标准行为——保留上一步的 prev_token 不变，
+        # 仅推进编码器帧、不向 decoder 喂回 BLANK token（否则 decoder 会卡死在
+        # 持续输出 blank，导致整段转写为空）。
 
     # 过滤 <blank>/<unk>/<bg-BG> 等特殊 token，避免泄漏到输出文本；
     # 同时剔除空串（tokenizer.get 缺省值）。
@@ -214,6 +217,15 @@ def _greedy_decode(
 
 @register("nemotron")
 class NemotronBackend(ASRBackend):
+    # 该后端当前不可用，已从可选列表禁用。
+    # 根因：本 ONNX 模型(onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4)
+    # 设计为配合 onnxruntime-genai 的 nemotron_speech 专有管线运行
+    # (含特定特征归一化 / VAD 分段 / 内层 RNN-T 解码循环)，
+    # 而本项目用手写裸 onnxruntime 跑 RNNT。实测 encoder 对任意输入
+    # (静音/语音/纯音) 输出近乎恒定 -> joint 每帧都判 blank -> 0 段 -> 无文字。
+    # 简单修正(mag_power / STFT 居中 / blank 处理)均无效，须接入官方管线方可修复。
+    implemented = False
+
     def __init__(self):
         self._encoder = None
         self._decoder = None
