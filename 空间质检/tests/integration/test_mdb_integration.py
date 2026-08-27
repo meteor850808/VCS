@@ -261,11 +261,11 @@ class TestMdbUploadEndpoint:
     """MDB 上传端点验证 — 验证端点存在且接受 MDB 文件。"""
 
     def test_upload_endpoint_exists(self):
-        """上传端点存在（非 404）。"""
+        """上传端点存在（POST 无 body 应返回 400/401/422，而非 404）。"""
         from fastapi.testclient import TestClient
         from app.main import app
         client = TestClient(app)
-        response = client.get("/api/v1/data/upload")
+        response = client.post("/api/v1/data/upload")
         assert response.status_code != 404
 
     def test_mdb_file_not_empty_rejection(self):
@@ -370,7 +370,7 @@ class TestMdbUploadFlowIntegration:
         )
         # 如果数据库不可用，应返回 401（无效 key）或其他错误
         # 如果一切正常，应返回 200
-        assert response.status_code in (200, 401, 400, 500)
+        assert response.status_code in (200, 401, 400)
         if response.status_code == 200:
             data = response.json()
             assert "id" in data

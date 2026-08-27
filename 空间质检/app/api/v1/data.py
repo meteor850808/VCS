@@ -493,6 +493,8 @@ async def upload_file(
             extracted_count += 1
 
             if sf.file_data:
+                # Use owner_id (not api_key.id) because _load_all_features_to_spatial_async
+                # expects the FK reference to the users table for spatial feature ownership.
                 sub_tasks.append(_load_all_features_to_spatial_async(
                     sf.id, sf.original_name, sf.file_data, api_key.owner_id,
                 ))
