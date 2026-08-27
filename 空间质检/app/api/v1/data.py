@@ -480,8 +480,10 @@ async def upload_file(
             stored_file_data = result["stored_file"]
             features = result["features"]
 
+            # 从字典构造 StoredFile 对象
             sf = StoredFile(**stored_file_data)
-            _detect_and_populate(sf, sf.file_data or b"", sf.original_name)
+            # _detect_and_populate is not needed for MDB sub-files:
+            # data_type, geometry_type, file_format are already set by mdb_processor
 
             if standard_id:
                 sf.standard_id = standard_id
@@ -492,11 +494,13 @@ async def upload_file(
 
             extracted_count += 1
 
-            if sf.file_data:
-                # Use owner_id (not api_key.id) because _load_all_features_to_spatial_async
+            if features:
+                # Use owner_id (not api_key.id) because _load_mdb_features_async
                 # expects the FK reference to the users table for spatial feature ownership.
-                sub_tasks.append(_load_all_features_to_spatial_async(
-                    sf.id, sf.original_name, sf.file_data, api_key.owner_id,
+                # 直接传递 features 列表，跳过 Fiona 重新解析（优化双重 GeoJSON 解析）
+                sub_tasks.append(_load_mdb_features_async(
+                    sf.id, table_name=Path(sf.original_name).stem,
+                    features=features, api_key_id=api_key.owner_id,
                 ))
 
         logger.info(f"Processed MDB file {file.filename}: {extracted_count} tables extracted")
@@ -2140,6 +2144,56 @@ async def _load_all_features_to_spatial_async(
     except Exception as e:
         logger.warning(f"空间要素展开失败 {filename}: {e}")
         stats["error"] = f"{filename}: {e}"
+    return stats
+
+
+async def _load_mdb_features_async(
+    stored_file_id: str, table_name: str,
+    features: list[dict], api_key_id: str, srid: int = 4326,
+) -> dict:
+    """异步将 MDB 提取的要素直接写入 spatial_features 表（跳过 Fiona 解析）。
+
+    Args:
+        stored_file_id: StoredFile ID
+        table_name: MDB 表名
+        features: 已转换的 GeoJSON Feature 列表（由 mdb_processor 提供）
+        api_key_id: API Key ID (owner_id)
+        srid: 源数据 SRID（默认 4326）
+
+    Returns:
+        统计 dict（_empty_feature_stats 结构）
+    """
+    from app.db.session import db_task_semaphore
+    stats = _empty_feature_stats(stored_file_id)
+
+    if not features:
+        return stats
+
+    try:
+        # 直接使用已转换的 features，跳过 Fiona 重新解析
+        async with db_task_semaphore:
+            async with AsyncSessionLocal() as sub_db:
+                batch = await write_features_batch(
+                    sub_db, stored_file_id, api_key_id,
+                    table_name, features,
+                    srid=srid,
+                )
+                stats["written"] = batch["written"]
+                stats["skipped_empty"] = batch["skipped_empty"]
+                stats["skipped_no_geometry"] = batch["skipped_no_geometry"]
+                if features:
+                    stats["geometry_type"] = normalize_stored_geometry_type(
+                        features[0].get("geometry", {}).get("type")
+                    )
+                await sub_db.commit()
+                # 入库后坐标域校验
+                crs_warn = await validate_loaded_extent(sub_db, stored_file_id, srid)
+                if crs_warn:
+                    logger.warning("CRS 坐标域校验告警 %s: %s", table_name, crs_warn)
+                    stats["crs_warning"] = crs_warn
+    except Exception as e:
+        logger.warning(f"MDB 要素展开失败 {table_name}: {e}")
+        stats["error"] = f"{table_name}: {e}"
     return stats
 
 

@@ -108,7 +108,7 @@ def extract_mdb_to_stored_files(
     api_key_id: str,
     max_bytes: int
     ) -> list[dict[str, Any]]:
-    """将 MDB 转换为 StoredFile 列表（每个空间表一个 StoredFile）。
+    """将 MDB 转换为 StoredFile 字典列表（每个空间表一个）。
 
     Args:
         content: MDB 文件二进制内容
@@ -117,13 +117,13 @@ def extract_mdb_to_stored_files(
         max_bytes: 最大文件大小限制
 
     Returns:
-        [{"stored_file": StoredFile, "features": list}]
+        [{"stored_file": dict, "features": list}]
+        stored_file 字典包含 StoredFile 构造所需的全部字段
     """
+    import hashlib
     import tempfile
     import uuid
     from pathlib import Path
-
-    from app.models.stored_file import StoredFile
 
     with tempfile.NamedTemporaryFile(suffix='.mdb', delete=False) as tmp:
         tmp.write(content)
@@ -138,6 +138,8 @@ def extract_mdb_to_stored_files(
     for table_data in tables:
         table_name = table_data["table_name"]
         features = table_data["features"]
+        geometry_type = table_data.get("geometry_type", "Unknown")
+        fields = table_data.get("fields", [])
 
         geojson_dict = {
             "type": "FeatureCollection",
@@ -149,17 +151,26 @@ def extract_mdb_to_stored_files(
             logger.warning(f"Table {table_name} GeoJSON ({len(geojson_bytes)} bytes) exceeds limit ({max_bytes})")
             continue
 
-        stored = StoredFile(
-            id=str(uuid.uuid4()),
-            api_key_id=api_key_id,
-            original_name=f"{filename}/{table_name}.geojson",
-            content_type="application/geo+json",
-            file_size=len(geojson_bytes),
-            file_data=geojson_bytes,
-            source_archive=filename,
-            is_archive=False,
-        )
-        results.append({"stored_file": stored, "features": features})
+        # 计算 file_hash 用于去重
+        file_hash = hashlib.sha256(geojson_bytes).hexdigest()
+
+        # 返回字典而非 StoredFile 对象，让调用方构造
+        stored_file_dict = {
+            "id": str(uuid.uuid4()),
+            "api_key_id": api_key_id,
+            "original_name": f"{filename}/{table_name}.geojson",
+            "content_type": "application/geo+json",
+            "file_size": len(geojson_bytes),
+            "file_data": geojson_bytes,
+            "file_hash": file_hash,
+            "source_archive": filename,
+            "is_archive": False,
+            "data_type": "spatial",
+            "geometry_type": geometry_type,
+            "file_format": "GeoJSON",
+            "field_schema": {"fields": [{"name": f, "type": "string"} for f in fields]},
+        }
+        results.append({"stored_file": stored_file_dict, "features": features})
 
     return results
 

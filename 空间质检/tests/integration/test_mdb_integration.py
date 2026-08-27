@@ -172,10 +172,9 @@ def _make_mock_tables():
 class TestMdbToStoredFiles:
     """extract_mdb_to_stored_files 单元测试（mock extract_mdb_features）。"""
 
-    @patch("app.models.stored_file.StoredFile")
     @patch("app.services.mdb_processor.extract_mdb_features")
-    def test_happy_path_returns_one_per_table(self, mock_extract, mock_stored_cls):
-        """每个空间表生成一个 StoredFile。"""
+    def test_happy_path_returns_one_per_table(self, mock_extract):
+        """每个空间表生成一个字典。"""
         mock_extract.return_value = _make_mock_tables()
         from app.services.mdb_processor import extract_mdb_to_stored_files
         results = extract_mdb_to_stored_files(
@@ -185,7 +184,13 @@ class TestMdbToStoredFiles:
             max_bytes=10_000_000,
         )
         assert len(results) == 2
-        assert results[0]["stored_file"] is mock_stored_cls.return_value
+        # Verify stored_file is a dict (not StoredFile object)
+        assert isinstance(results[0]["stored_file"], dict)
+        assert results[0]["stored_file"]["api_key_id"] == "key-1"
+        assert results[0]["stored_file"]["source_archive"] == "test.mdb"
+        assert results[0]["stored_file"]["data_type"] == "spatial"
+        assert results[0]["stored_file"]["file_format"] == "GeoJSON"
+        assert "file_hash" in results[0]["stored_file"]
         assert results[0]["features"] == _make_mock_tables()[0]["features"]
         assert results[1]["features"] == _make_mock_tables()[1]["features"]
 
