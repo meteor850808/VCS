@@ -11,9 +11,6 @@
 
 import json
 import logging
-import tempfile
-import uuid
-from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -60,8 +57,8 @@ def extract_mdb_features(mdb_path: str) -> list[dict[str, Any]]:
                     row_dict = dict(zip(columns, row))
 
                     shape_data = None
-                    for col in ('Shape', 'shape', 'Geom', 'geom', 'Geometry', 'geometry'):
-                        if col in row_dict:
+                    for col in columns:
+                        if col.lower() in ('shape', 'geom', 'geometry'):
                             shape_data = row_dict[col]
                             break
 
@@ -98,7 +95,7 @@ def extract_mdb_features(mdb_path: str) -> list[dict[str, Any]]:
 
         conn.close()
 
-    except Exception as e:
+    except pyodbc.Error as e:
         logger.error(f"Failed to connect to MDB: {e}")
         raise
 
@@ -110,7 +107,7 @@ def extract_mdb_to_stored_files(
     filename: str,
     api_key_id: str,
     max_bytes: int
-) -> list[dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
     """将 MDB 转换为 StoredFile 列表（每个空间表一个 StoredFile）。
 
     Args:
@@ -122,6 +119,10 @@ def extract_mdb_to_stored_files(
     Returns:
         [{"stored_file": StoredFile, "features": list}]
     """
+    import tempfile
+    import uuid
+    from pathlib import Path
+
     from app.models.stored_file import StoredFile
 
     with tempfile.NamedTemporaryFile(suffix='.mdb', delete=False) as tmp:

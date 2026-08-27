@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """MDB processor unit tests."""
+import json
 import sys
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -64,3 +66,111 @@ def test_detect_geometry_type_empty():
     """_detect_geometry_type returns 'Unknown' for empty list."""
     from app.services.mdb_processor import _detect_geometry_type
     assert _detect_geometry_type([]) == "Unknown"
+
+
+def _make_mock_tables():
+    """Helper: return mock table data for extract_mdb_to_stored_files tests."""
+    return [
+        {
+            "table_name": "Buildings",
+            "geometry_type": "Polygon",
+            "features": [
+                {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]}, "properties": {"name": "A"}},
+                {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[2, 2], [3, 2], [3, 3], [2, 3], [2, 2]]]}, "properties": {"name": "B"}},
+            ],
+            "fields": ["Shape", "name"],
+        },
+        {
+            "table_name": "Roads",
+            "geometry_type": "LineString",
+            "features": [
+                {"type": "Feature", "geometry": {"type": "LineString", "coordinates": [[0, 0], [1, 1]]}, "properties": {}},
+            ],
+            "fields": ["geom"],
+        },
+    ]
+
+
+@patch("app.models.stored_file.StoredFile")
+@patch("app.services.mdb_processor.extract_mdb_features")
+def test_extract_mdb_to_stored_files_happy_path(mock_extract, mock_stored_cls):
+    """extract_mdb_to_stored_files returns one StoredFile per table when under max_bytes."""
+    mock_extract.return_value = _make_mock_tables()
+
+    from app.services.mdb_processor import extract_mdb_to_stored_files
+    results = extract_mdb_to_stored_files(
+        content=b"\x00" * 10,
+        filename="test.mdb",
+        api_key_id="key-1",
+        max_bytes=10_000_000,
+    )
+
+    assert len(results) == 2
+    assert results[0]["stored_file"] is mock_stored_cls.return_value
+    assert results[0]["features"] == _make_mock_tables()[0]["features"]
+    assert results[1]["features"] == _make_mock_tables()[1]["features"]
+    assert mock_extract.call_count == 1
+
+
+@patch("app.services.mdb_processor.extract_mdb_features")
+def test_extract_mdb_to_stored_files_max_bytes_skip(mock_extract):
+    """extract_mdb_to_stored_files skips tables whose GeoJSON exceeds max_bytes."""
+    tables = _make_mock_tables()
+    mock_extract.return_value = tables
+
+    from app.services.mdb_processor import extract_mdb_to_stored_files
+    results = extract_mdb_to_stored_files(
+        content=b"\x00" * 10,
+        filename="test.mdb",
+        api_key_id="key-1",
+        max_bytes=10,  # very small limit
+    )
+
+    assert results == []
+    assert mock_extract.call_count == 1
+
+
+@patch("app.services.mdb_processor.extract_mdb_features")
+def test_extract_mdb_to_stored_files_empty_tables(mock_extract):
+    """extract_mdb_to_stored_files returns [] when no tables have features."""
+    mock_extract.return_value = []
+
+    from app.services.mdb_processor import extract_mdb_to_stored_files
+    results = extract_mdb_to_stored_files(
+        content=b"\x00" * 10,
+        filename="test.mdb",
+        api_key_id="key-1",
+        max_bytes=10_000_000,
+    )
+
+    assert results == []
+
+
+@patch("app.services.mdb_processor.extract_mdb_features")
+def test_extract_mdb_to_stored_files_temp_file_cleanup(mock_extract):
+    """extract_mdb_to_stored_files cleans up temp file even on extract failure."""
+    import tempfile
+    import os
+
+    mock_extract.side_effect = RuntimeError("boom")
+
+    from app.services.mdb_processor import extract_mdb_to_stored_files
+
+    # Capture the temp path that was created
+    tmp_dir = tempfile.gettempdir()
+    before = set(os.listdir(tmp_dir))
+
+    try:
+        extract_mdb_to_stored_files(
+            content=b"\x00" * 10,
+            filename="test.mdb",
+            api_key_id="key-1",
+            max_bytes=10_000_000,
+        )
+    except RuntimeError:
+        pass
+
+    after = set(os.listdir(tmp_dir))
+    new_files = after - before
+    mdb_temps = [f for f in new_files if f.endswith(".mdb")]
+    assert mdb_temps == [], f"Temp MDB files not cleaned up: {mdb_temps}"
