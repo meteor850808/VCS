@@ -38,7 +38,7 @@ class FormatResult:
     attribute_schema: list[FieldSchema] = field(default_factory=list)
     feature_count: Optional[int] = None
     bbox: Optional[tuple[float, float, float, float]] = None
-    data_type: str = "unknown"         # geometry/table/archive/unknown
+    data_type: str = "unknown"         # geometry/spatial/table/archive/unknown
     geometry_type: Optional[str] = None  # Point/LineString/Polygon/MultiPolygon/3d/table
     layer_count: int = 0
     field_schema_json: Optional[list[dict]] = None  # 供 StoredFile.field_schema 存储
@@ -146,6 +146,7 @@ def detect_data_type(fmt: str, content: bytes = b"") -> str:
     """根据格式名或文件名判断数据类型。
 
     支持传入格式名（如 "MDB"）或文件名（如 "test.mdb"）。
+    可选 content 参数用于 magic bytes 兜底检测。
     """
     if '.' in fmt:
         ext = Path(fmt).suffix.lower()
@@ -154,6 +155,10 @@ def detect_data_type(fmt: str, content: bytes = b"") -> str:
         fmt_upper = fmt.upper()
 
     if fmt_upper == 'MDB':
+        return "spatial"
+
+    # magic bytes 兜底: 文件内容以 MDB 签名开头
+    if content and content[:16] == b'Standard Jet DB':
         return "spatial"
 
     if fmt_upper in GEOMETRY_FORMATS:
