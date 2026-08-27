@@ -1,0 +1,1278 @@
+# VCS 空间质检 — 项目基准线文档
+
+> **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
+> **最后更新**: 2026-08-27  
+> **当前版本**: v2.12.0
+
+---
+
+## 1. 项目概览
+
+**矢量数据质检微服务 (Vector Conversion Service)** — 集格式转换、坐标系变换、质量检查、空间数据存储于一体。
+
+### 技术栈
+
+| 层级 | 技术 | 版本 |
+|------|------|------|
+| 框架 | FastAPI + SQLAlchemy 2.0 async | FastAPI ≥0.115, SA ≥2.0.30 |
+| 数据库 | PostgreSQL/PostGIS | PG 15 + PostGIS 3.4 |
+| 任务队列 | Celery + Redis | Celery ≥5.4, Redis 7 |
+| GIS | Fiona/Shapely/pyproj/geoalchemy2/ogr2ogr | Fiona ≥1.9, Shapely ≥2.0 |
+| 前端 | 单文件 HTML SPA (Vanilla JS + Leaflet) | - |
+| 迁移 | Alembic | ≥1.13 |
+| 监控 | Prometheus + Flower | - |
+
+### 访问地址
+
+| 服务 | 地址 |
+|------|------|
+| 前端 SPA | http://localhost:45679/app/ |
+| API 测试台 | http://localhost:45679/app/test.html |
+| Swagger | http://localhost:45679/docs |
+| ReDoc | http://localhost:45679/redoc |
+| Flower | http://localhost:5555 |
+| 健康检查 | http://localhost:45679/health |
+
+---
+
+## 2. 目录结构
+
+```
+空间质检/
+├── app/
+│   ├── api/v1/              # 11 个路由模块 (~136 端点, 装饰器静态计数 + 1 WebSocket)
+│   │   ├── router.py        # 路由聚合入口
+│   │   ├── convert.py       # 格式转换 (6 endpoints)
+│   │   ├── admin.py         # API Key/分组管理 (12 endpoints)
+│   │   ├── batch.py         # 批量转换 (5 endpoints)
+│   │   ├── quality.py       # 质检报告 (7 endpoints)
+│   │   ├── quality_rules.py # 质检规则 CRUD (5 endpoints)
+│   │   ├── quality_plans.py # 质检方案 CRUD (6 endpoints) — v2.10
+│   │   ├── data.py          # 数据存储 v2.4 (18 endpoints)
+│   │   ├── data_standards.py # 数据标准 v1 (5 endpoints)
+│   │   ├── data_standard_v2.py # 数据标准 v2 (40+ endpoints)
+│   │   ├── spatial.py       # 空间操作 (5 endpoints) — v2.11 transform_results
+│   │   ├── source_data.py   # 源数据管理 (12 endpoints)
+│   │   └── ws.py            # WebSocket 实时推送 (1 endpoint)
+│   ├── services/            # 31 个服务模块 (顶层 25 + quality 子包 6)
+│   │   ├── quality/         # 质检子包 (6 files)
+│   │   │   ├── rule_engine.py    # 规则执行引擎
+│   │   │   ├── rule_generator.py # 规则自动生成
+│   │   │   ├── attribute_checker.py # 属性检查器
+│   │   │   ├── scoring.py        # 五维评分
+│   │   │   ├── reporter.py       # 报告生成
+│   │   │   └── models.py         # 质检数据模型
+│   │   ├── format_detection.py   # 格式自动检测
+│   │   ├── geometry_repair.py    # 几何修复
+│   │   ├── crs_transform.py      # 坐标系变换
+│   │   ├── custom_crs.py         # 自定义坐标系 SRID 注册 (v2.10.5)
+│   │   ├── spatial_loader.py     # 空间数据入库
+│   │   ├── spatial_query.py      # 空间查询
+│   │   ├── feature_store.py      # 要素存储管理
+│   │   ├── topology_checker.py   # 拓扑检查
+│   │   ├── validation_pipeline.py # 校验流水线
+│   │   ├── structure_analyzer.py # 结构分析
+│   │   ├── attribute_processing.py # 属性处理
+│   │   ├── gdb_processor.py      # GDB 文件处理
+│   │   ├── archive_extractor.py  # 压缩包解压
+│   │   ├── quality_checker.py    # 质检入口
+│   │   ├── quality_exporter.py   # 质检报告导出
+│   │   ├── script_generation.py  # ogr2ogr 脚本生成
+│   │   ├── data_standard_parser.py # 数据标准解析
+│   │   ├── data_dedup.py         # 数据去重
+│   │   ├── storage_tier.py       # 存储分层
+│   │   ├── version_control.py    # 版本控制
+│   │   ├── incremental_sync.py   # 增量同步
+│   │   ├── progress_tracker.py   # 进度追踪
+│   │   ├── audit_logger.py       # 审计日志
+│   │   ├── webhook.py            # Webhook 回调
+│   │   ├── obj_parser.py         # OBJ 3D 解析
+│   │   ├── dwg_converter.py      # DWG→DXF 转换 (LibreDWG dwg2dxf 集成)
+│   │   └── mdb_processor.py      # MDB 处理 (ESRI Personal Geodatabase, pyodbc)
+│   ├── models/              # 34 个模型类 (映射 32 张表)
+│   ├── schemas/             # Pydantic 请求/响应模型
+│   ├── core/                # 15 个核心模块
+│   │   ├── auth_context.py  # 认证上下文
+│   │   ├── security.py      # 安全工具
+│   │   ├── cache.py         # 缓存管理
+│   │   ├── constants.py     # 常量定义
+│   │   ├── db_utils.py      # 数据库工具
+│   │   ├── deps.py          # FastAPI 依赖注入
+│   │   ├── file_utils.py    # 文件工具
+│   │   ├── logging_setup.py # 结构化日志
+│   │   ├── rate_limit.py    # 速率限制
+│   │   ├── security_middleware.py # 安全响应头
+│   │   ├── services.py      # 服务注册
+│   │   ├── temp_cleanup.py  # 临时文件清理
+│   │   └── trace_middleware.py # 请求追踪
+│   ├── workers/             # Celery 任务
+│   │   ├── celery_app.py    # Celery 应用配置
+│   │   ├── tasks.py         # 核心任务定义
+│   │   ├── batch_tasks.py   # 批量任务
+│   │   └── beat_schedule.py # 定时任务调度
+│   ├── db/
+│   │   └── session.py       # 异步数据库会话
+│   ├── frontend/            # SPA 前端
+│   │   ├── index.html       # 主页面
+│   │   └── test.html        # API 测试台
+│   ├── config.py            # 应用配置 (pydantic-settings)
+│   └── main.py              # FastAPI 入口
+├── alembic/                 # 数据库迁移
+├── scripts/                 # 初始化/调试/迁移脚本
+├── tools/libredwg/          # LibreDWG v0.14 win64 二进制 (dwg2dxf.exe + 运行时 DLL)
+├── tests/                   # pytest 测试套件
+├── docs/                    # 设计文档（revision_history + qc_redesign_v5 + archive/）
+├── data/                    # 运行时数据 (uploads/outputs/quality_reports)
+├── docker-compose.yml       # 容器编排
+├── Dockerfile               # 多阶段构建
+├── requirements.txt         # Python 依赖
+├── alembic.ini              # Alembic 配置
+├── restart.bat              # Windows 一键重启
+├── restart.sh               # Linux 一键重启
+├── deploy_linux.sh          # Linux 部署脚本
+└── deploy_windows.bat       # Windows 部署脚本
+```
+
+---
+
+## 3. 数据库表结构 (32 应用物理表)
+
+### 3.1 认证与权限
+
+#### `key_groups` — API Key 分组
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| name | String(128) | UNIQUE, INDEX | 分组名称 |
+| description | Text | NULLABLE | 描述 |
+| created_at | DateTime(tz) | INDEX | 创建时间 |
+| updated_at | DateTime(tz) | | 更新时间 |
+
+#### `api_keys` — API 密钥
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| key_hash | String(128) | UNIQUE | SHA-256 哈希 |
+| name | String(128) | | 密钥名称 |
+| description | Text | NULLABLE | 描述 |
+| is_active | Boolean | DEFAULT True | 是否启用 |
+| created_at | DateTime(tz) | INDEX | 创建时间 |
+| last_used_at | DateTime(tz) | NULLABLE | 最后使用时间 |
+| group_id | String(36) | FK→key_groups, INDEX | 所属分组 |
+
+### 3.2 数据标准体系 (v2)
+
+#### `data_standards` — 数据标准
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| api_key_id | String(36) | FK→api_keys, INDEX | 所属密钥 |
+| code | String(64) | INDEX | 标准编码 |
+| name | String(256) | UNIQUE(api_key_id, name) | 标准名称 |
+| description | Text | NULLABLE | 描述 |
+| category | String(64) | DEFAULT 'custom' | 分类 |
+| status | String(32) | DEFAULT 'draft' | 状态 |
+| version | Integer | DEFAULT 1 | 版本号 |
+| file_name | String(512) | NULLABLE | 原始文件名 |
+| created_at / updated_at | DateTime(tz) | | 时间戳 |
+
+#### `standard_layer_groups` — 图层分组 (递归树)
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| standard_id | String(36) | FK→data_standards, CASCADE, INDEX | 所属标准 |
+| parent_id | String(36) | FK→self, CASCADE, INDEX | 父节点 |
+| group_name | String(256) | UNIQUE(standard_id, parent_id, group_name) | 分组名 |
+| group_code | String(64) | UNIQUE(standard_id, parent_id, group_code) | 分组编码 |
+| description | Text | NULLABLE | 描述 |
+| ordering | Integer | DEFAULT 0 | 排序 |
+
+#### `standard_tables` — 数据表定义
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| layer_id | String(36) | FK→standard_layer_groups, CASCADE, INDEX | 所属图层 |
+| standard_id | String(36) | FK→data_standards, CASCADE, INDEX | 所属标准 |
+| table_name | String(256) | UNIQUE(layer_id, table_name) | 表名 |
+| table_code | String(64) | UNIQUE(layer_id, table_code) | 表编码 |
+| table_type | String(32) | DEFAULT 'spatial' | 表类型 |
+| geometry_type | String(32) | NULLABLE | 几何类型 |
+| description | Text | NULLABLE | 描述 |
+| ordering | Integer | DEFAULT 0 | 排序 |
+
+#### `standard_layer_group_tables` — 图层-表多对多关联
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| layer_group_id | String(36) | FK, CASCADE, INDEX | 图层分组 |
+| table_id | String(36) | FK, CASCADE, INDEX | 数据表 |
+| is_primary | Boolean | DEFAULT False | 是否主表 |
+| ordering | Integer | DEFAULT 0 | 排序 |
+
+#### `standard_fields` — 字段定义
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| table_id | String(36) | FK→standard_tables, CASCADE, INDEX | 所属表 |
+| standard_id | String(36) | FK→data_standards, CASCADE, INDEX | 所属标准 |
+| field_name | String(256) | UNIQUE(table_id, field_name) | 字段名 |
+| field_alias | String(256) | NULLABLE | 别名 |
+| data_type | String(32) | DEFAULT 'string' | 数据类型 |
+| length | Integer | NULLABLE | 长度 |
+| precision | Integer | NULLABLE | 精度 |
+| nullable | Boolean | DEFAULT True | 是否可空 |
+| is_primary_key | Boolean | DEFAULT False | 是否主键 |
+| is_required | Boolean | DEFAULT False | 是否必填 |
+| default_value | String(256) | NULLABLE | 默认值 |
+| description | Text | NULLABLE | 描述 |
+| ordering | Integer | DEFAULT 0 | 排序 |
+
+#### `standard_dictionaries` — 数据字典
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| standard_id | String(36) | FK→data_standards, INDEX | 所属标准 |
+| api_key_id | String(36) | FK→api_keys, INDEX | 所属密钥 |
+| dict_name | String(256) | UNIQUE(standard_id, dict_name) | 字典名 |
+| dict_code | String(64) | | 字典编码 |
+| scope | String(32) | DEFAULT 'standard' | 范围(global/standard) |
+| is_system | Boolean | DEFAULT False | 是否系统字典 |
+
+#### `dictionary_items` — 字典条目
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| dict_id | String(36) | FK→standard_dictionaries, CASCADE, INDEX | 所属字典 |
+| item_code | String(64) | UNIQUE(dict_id, item_code) | 条目编码 |
+| item_name | String(256) | | 条目名称 |
+| parent_code | String(64) | NULLABLE | 父级编码(层级) |
+| description | Text | NULLABLE | 描述 |
+| ordering | Integer | DEFAULT 0 | 排序 |
+
+#### `standard_field_dict_links` — 字段-字典关联
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| field_id | String(36) | FK→standard_fields, CASCADE, INDEX | 字段 |
+| dict_id | String(36) | FK→standard_dictionaries, CASCADE, INDEX | 字典 |
+| filter_condition | String(256) | NULLABLE | 过滤条件 |
+| is_primary | Boolean | DEFAULT False | 是否主字典 |
+| ordering | Integer | DEFAULT 0 | 排序 |
+
+### 3.3 源数据管理 (旧版, 迁移中)
+
+#### `source_tables` — 源数据表
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| api_key_id | String(36) | FK→api_keys, INDEX | 所属密钥 |
+| standard_id | String(36) | FK→data_standards | 关联标准 |
+| table_name | String(256) | | 表名 |
+| table_code | String(64) | | 表编码 |
+| geometry_type | String(32) | | 几何类型 |
+| source | String(64) | | 数据来源 |
+| version | String(32) | | 版本 |
+| is_active | Boolean | DEFAULT True | 是否启用 |
+
+#### `source_fields` — 源数据字段
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| table_id | String(36) | FK→source_tables, CASCADE, INDEX | 所属表 |
+| field_name | String(256) | | 字段名 |
+| field_alias | String(256) | | 别名 |
+| data_type | String(32) | DEFAULT 'string' | 数据类型 |
+| length | Integer | | 长度 |
+| nullable | Boolean | DEFAULT True | 是否可空 |
+| is_primary_key | Boolean | DEFAULT False | 是否主键 |
+| is_required | Boolean | DEFAULT False | 是否必填 |
+| allowed_values | JSON | | 允许值 |
+
+#### `source_dictionaries` — 源数据字典
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| api_key_id | String(36) | FK→api_keys, INDEX | 所属密钥 |
+| dict_name | String(256) | | 字典名 |
+| dict_code | String(64) | | 字典编码 |
+| is_system | Boolean | DEFAULT False | 是否系统字典 |
+
+#### `field_dict_links` — 字段-字典关联(旧)
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| field_id | String(36) | FK→source_fields, CASCADE, INDEX | 字段 |
+| dict_id | String(36) | FK→source_dictionaries, CASCADE | 字典 |
+| filter_condition | String(256) | | 过滤条件 |
+
+#### `standard_versions` — 标准版本历史
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| standard_id | String(36) | FK→data_standards | 所属标准 |
+| api_key_id | String(36) | FK→api_keys, INDEX | 所属密钥 |
+| version_number | Integer | DEFAULT 1 | 版本号 |
+| version_label | String(32) | | 版本标签 |
+| snapshot_data | JSON | | 快照数据 |
+| diff_data | JSON | | 差异数据 |
+| change_log | Text | | 变更日志 |
+| is_rollback | Boolean | DEFAULT False | 是否回滚 |
+| file_data | LargeBinary | | 文件数据 |
+| file_name | String(512) | | 文件名 |
+
+#### `data_standard_sheets` — 标准工作表(旧)
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| standard_id | String(36) | FK→data_standards, CASCADE, INDEX | 所属标准 |
+| sheet_name | String(256) | | 工作表名 |
+| ordering | Integer | DEFAULT 0 | 排序 |
+
+#### `data_standard_fields` — 标准字段(旧)
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| sheet_id | String(36) | FK→data_standard_sheets, CASCADE, INDEX | 所属工作表 |
+| field_name | String(256) | | 字段名 |
+| field_type | String(32) | DEFAULT 'string' | 字段类型 |
+| length | Integer | | 长度 |
+| nullable | Boolean | DEFAULT True | 是否可空 |
+| allowed_values | JSON | | 允许值 |
+
+### 3.4 文件与空间存储
+
+#### `stored_files` — 文件存储
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| api_key_id | String(36) | FK→api_keys, INDEX | 所属密钥 |
+| original_name | String(512) | | 原始文件名 |
+| content_type | String(256) | DEFAULT 'application/octet-stream' | MIME 类型 |
+| file_size | BigInteger | DEFAULT 0 | 文件大小(bytes) |
+| file_data | LargeBinary | | 文件内容(BYTEA) |
+| file_hash | String(128) | | SHA-256 哈希(去重) |
+| is_archive | Boolean | DEFAULT False | 是否压缩包 |
+| source_archive | String(512) | | 来源压缩包 |
+| chunk_index / total_chunks | BigInteger | | 分片信息 |
+| upload_id | String(64) | INDEX | 上传会话ID |
+| standard_id | String(36) | FK→data_standards, INDEX | 关联标准 |
+| standard_table_id | String(36) | FK→standard_tables | 关联表 |
+| data_type | String(20) | INDEX, DEFAULT 'unknown' | 数据类型（geometry/spatial/table/archive/unknown；MDB 上传后为 'spatial'） |
+| geometry_type | String(32) | INDEX | 几何类型 |
+| file_format | String(32) | INDEX, DEFAULT 'unknown' | 文件格式（geojson/shp/gpkg/kml/dxf/gml/gdb/mdb/obj/csv/xlsx/tab/mif/zip/tar；MDB 入库后转 GeoJSON 存储） |
+| detected_crs | String(2048) | | 检测到的CRS |
+| detected_crs_srid | Integer | NULLABLE (v2.10.5) | 入库解析出的实际 SRID（自定义坐标系为注册的 9xxxxx） |
+| crs_is_custom | Boolean | DEFAULT false (v2.10.5) | CRS 是否为注册的自定义 SRID |
+| point_count / line_count / polygon_count | BigInteger | DEFAULT 0 (v2.10.5) | 三维要素计数冗余列（聚合自分表，列表页零 JOIN） |
+
+> 迁移脚本: `alembic/versions/0009_stored_file_crs_srid.py`（v2.10.5）
+| layer_count | Integer | DEFAULT 0 | 图层数 |
+| feature_count | BigInteger | DEFAULT 0 | 要素数 |
+| field_schema | JSONB | | 字段结构 |
+| created_at / updated_at | DateTime(tz) | | 时间戳 |
+
+#### `stored_file_layers` — 文件-图层聚合 (v2.10.5)
+> 真实图层清单事实源：上传/合并/reindex 后由 `feature_store.aggregate_layer_stats()` 从三分区表 GROUP BY 聚合写入（DELETE+INSERT 幂等）
+
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| stored_file_id | String(36) | FK→stored_files, UNIQUE(stored_file_id,layer_name) | 所属文件 |
+| layer_name | String(256) | NOT NULL | 图层名（CAD 取要素属性 Layer，GDB 取 fiona 层名） |
+| geometry_type | String(16) | | 图层主导类型（Point/LineString/Polygon/Mixed） |
+| point_count / line_count / polygon_count | Integer | DEFAULT 0 | 三维计数 |
+| feature_count | Integer | DEFAULT 0 | 要素总数 |
+| crs_note | String(256) | NULLABLE | 图层级 CRS 备注 |
+| api_key_id | String(36) | FK→api_keys, NULLABLE, INDEX | 冗余（回填兼容；超管为 NULL） |
+| created_at / updated_at | DateTime(tz) | | 时间戳 |
+
+> 迁移脚本: `alembic/versions/0010_layer_stats_and_qc_scope.py`（v2.10.5）；存量回填 `scripts/backfill_layer_stats.py`
+
+#### `point_features` / `line_features` / `polygon_features` — 空间要素(分区表)
+> 三张表结构相同, 按 `stored_file_id` LIST 分区
+
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK (复合) | 要素ID |
+| stored_file_id | String(36) | PK (复合), 分区键 | 所属文件 |
+| api_key_id | String(36) | FK→api_keys, INDEX | 所属密钥 |
+| layer_name | String(256) | | 图层名 |
+| source_name | String(512) | INDEX | 来源名 |
+| feature_index | Integer | DEFAULT 0 | 要素序号 |
+| properties | JSONB | GIN index | 属性(JSON) |
+| geometry_type | String(16) | INDEX | 几何类型 |
+| geometry | Geometry(GEOMETRY) | GiST index | PostGIS 几何 |
+| created_at / updated_at | DateTime(tz) | | 时间戳 |
+
+**约束**: `CHECK: geometry IS NULL OR ST_IsValid(geometry)`
+
+### 3.5 转换任务
+
+#### `conversion_jobs` — 转换任务
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| celery_task_id | String(128) | INDEX | Celery 任务ID |
+| api_key_id | String(36) | FK→api_keys, INDEX | 所属密钥 |
+| batch_job_id | String(36) | FK→batch_jobs, INDEX | 批量任务 |
+| original_filename | String(512) | | 原始文件名 |
+| input_path / output_path | String(1024) | | 输入/输出路径 |
+| src_crs / dst_crs | String(256) | | 源/目标坐标系 |
+| output_format | String(64) | DEFAULT 'GeoJSON' | 输出格式 |
+| select_fields | JSON | | 字段筛选 |
+| where_clause | Text | | SQL 条件 |
+| repair_strategy | String(32) | DEFAULT 'auto_fix' | 修复策略 |
+| script_type | String(32) | DEFAULT 'ogr2ogr' | 脚本类型 |
+| target_encoding | String(32) | DEFAULT 'UTF-8' | 目标编码 |
+| detected_format / detected_encoding / detected_crs | | | 检测结果 |
+| detection_confidence | Float | | 检测置信度 |
+| generated_script | Text | | 生成的脚本 |
+| feature_count_input / feature_count_output | Integer | | 要素计数 |
+| feature_fixed / feature_dropped | Integer | | 修复/丢弃计数 |
+| status | String(32) | INDEX, DEFAULT 'pending' | 状态 |
+| error_message | Text | | 错误信息 |
+| warnings | JSON | | 警告列表 |
+| progress | Float | DEFAULT 0.0 | 进度(0-1) |
+| current_step | String(64) | | 当前步骤 |
+| quality_report_id | String(36) | | 关联质检报告 |
+| created_at / started_at / finished_at / updated_at | DateTime(tz) | | 时间戳 |
+
+**状态枚举**: pending → running → success/failed/cancelled
+
+#### `batch_jobs` — 批量任务
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| api_key_id | String(36) | FK→api_keys, INDEX | 所属密钥 |
+| name | String(256) | | 任务名称 |
+| status | String(32) | INDEX, DEFAULT 'pending' | 状态 |
+| total_count / success_count / failed_count / cancelled_count | Integer | | 计数 |
+| output_format | String(64) | DEFAULT 'GeoJSON' | 输出格式 |
+| dst_crs | String(256) | DEFAULT 'EPSG:4490' | 目标CRS |
+| error_message | Text | | 错误信息 |
+| created_at / started_at / finished_at / updated_at | DateTime(tz) | | 时间戳 |
+
+### 3.6 质检体系
+
+#### `quality_rules` — 质检规则
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| api_key_id | String(36) | FK→api_keys, INDEX | 所属密钥 |
+| standard_field_id | String(36) | FK→standard_fields, CASCADE | 关联字段 |
+| rule_type | String(32) | | 规则类型 |
+| rule_name | String(256) | | 规则名称 |
+| field_pattern | String(256) | DEFAULT '' | 字段匹配模式 |
+| severity | String(16) | DEFAULT 'warning' | 严重程度 |
+| params | JSON | | 规则参数 |
+| enabled | Boolean | DEFAULT True | 是否启用 |
+| is_auto | Boolean | DEFAULT True | 是否自动生成 |
+
+#### `quality_reports` — 质检报告
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| job_id | String(36) | FK→conversion_jobs, INDEX | 关联转换任务 |
+| batch_job_id | String(36) | FK→batch_jobs, INDEX | 关联批量任务 |
+| api_key_id | String(36) | FK→api_keys, INDEX | 所属密钥 |
+| file_name | String(512) | | 文件名 |
+| detected_format | String(64) | | 检测格式 |
+| total_features / total_fields | Integer | | 要素/字段数 |
+| **五维评分** | | | |
+| score_completeness | Float | DEFAULT 0.0 | 完整性 |
+| score_accuracy | Float | DEFAULT 0.0 | 准确性 |
+| score_consistency | Float | DEFAULT 0.0 | 一致性 |
+| score_uniqueness | Float | DEFAULT 0.0 | 唯一性 |
+| score_topology | Float | DEFAULT 0.0 | 拓扑(及时性) |
+| completeness_score | Float | DEFAULT 1.0 | 完整性得分(旧) |
+| missing_fields / null_value_counts | JSON | | 缺失统计 |
+| critical_fields_status | JSON | | 关键字段状态 |
+| issues / constraint_violations / topology_violations | JSON | | 问题列表 |
+| data_standard_id | String(36) | FK→data_standards | 关联标准 |
+| standard_table_id | String(36) | FK→standard_tables | 关联表 |
+| stored_file_id | String(36) | FK→stored_files | 关联文件 |
+| checked_layers | JSONB | NULLABLE (v2.10.5) | 质检圈定的图层名列表；NULL=全部图层 |
+| attribute_summary / topology_summary / topology_config | JSON | | 摘要 |
+| html_report_path / json_report_path | String(1024) | | 报告路径 |
+| created_at / updated_at | DateTime(tz) | | 时间戳 |
+
+#### `quality_rule_results` — 规则执行结果
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| report_id | String(36) | FK→quality_reports, CASCADE, INDEX | 所属报告 |
+| rule_id | String(36) | FK→quality_rules | 关联规则 |
+| rule_type | String(32) | | 规则类型 |
+| field_name | String(256) | | 检查字段 |
+| passed | Boolean | | 是否通过 |
+| severity | String(16) | | 严重程度 |
+| total_checked / failed_count | Integer | | 检查/失败计数 |
+| detail | JSON | | 详细信息 |
+
+#### `quality_violations` — 违规明细
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| report_id | String(36) | FK→quality_reports, CASCADE, INDEX | 所属报告 |
+| rule_result_id | String(36) | FK→quality_rule_results, CASCADE | 关联结果 |
+| field_name | String(256) | INDEX | 违规字段 |
+| issue_type | String(32) | | 问题类型 |
+| severity | String(16) | | 严重程度 |
+| feature_index | Integer | | 要素索引 |
+| expected / actual | Text | | 期望/实际值 |
+| message | Text | | 违规描述 |
+
+#### `quality_daily_snapshots` — 质检日报
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| api_key_id | String(36) | FK→api_keys, CASCADE, INDEX | 所属密钥 |
+| snapshot_date | Date | UNIQUE(api_key_id, snapshot_date) | 快照日期 |
+| total_files / checked_files | Integer | | 文件计数 |
+| completeness / uniqueness / consistency | Numeric(5,4) | | 维度得分 |
+| violations_total | Integer | DEFAULT 0 | 违规总数 |
+| score_overall | Numeric(5,4) | | 综合得分 |
+
+### 3.7 实体关系图
+
+```
+KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── ConversionJob
+                    │
+                    ├──1:N── StoredFile ──1:N── PointFeature
+                    │                          LineFeature
+                    │                          PolygonFeature
+                    │
+                    ├──1:N── DataStandard
+                    │         ├──1:N── StandardLayerGroup (递归树)
+                    │         │         ├──N:M── StandardTable (via StandardLayerGroupTableLink)
+                    │         │         └──N:M── StandardTable (多分类)
+                    │         ├──1:N── StandardField ──1:N── QualityRule
+                    │         │         └──N:M── StandardDictionary (via StandardFieldDictLink)
+                    │         ├──1:N── StandardDictionary ──1:N── DictionaryItem
+                    │         ├──1:N── StandardVersion
+                    │         └──1:N── DataStandardSheet ──1:N── DataStandardField
+                    │
+                    ├──1:N── QualityReport ──1:N── QualityRuleResult
+                    │                      └──1:N── QualityViolation
+                    │
+                    ├──1:N── QualityDailySnapshot
+                    │
+                    ├──1:N── SourceTable ──1:N── SourceField
+                    │              └──N:M── SourceDictionary (via FieldDictLink)
+                    │
+                    └──1:N── SourceDictionary
+```
+
+---
+
+#### `quality_plans` — 质检方案 (v2.10)
+
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| id | String(36) | PK | UUID |
+| name | String(128) | UNIQUE, INDEX | 方案名称 |
+| description | Text | NULLABLE | 方案描述 |
+| attr_enabled | Boolean | NOT NULL, DEFAULT true | 属性检查开关 |
+| topo_config | JSON | NULLABLE | 拓扑规则开关+阈值 |
+| standard_id | String(36) | NULLABLE | 关联标准 ID |
+| extra | JSON | NULLABLE | 扩展字段（预留） |
+| created_at | DateTime(tz) | NOT NULL | 创建时间 |
+| updated_at | DateTime(tz) | NOT NULL | 更新时间 |
+
+迁移脚本: `alembic/versions/0008_quality_plans.py`
+
+#### `transform_results` — 坐标转换结果 (v2.11)
+
+| 字段 | 类型 | 约束/默认 | 说明 |
+|------|------|-----------|------|
+| id | VARCHAR(36) | PK | UUID 主键 |
+| api_key_id | VARCHAR(36) | NULLABLE, FK→api_keys | 归属 Key（管理员虚拟 ID 时为 NULL） |
+| source_file_id | VARCHAR(36) | NOT NULL, FK→stored_files | 源文件 |
+| source_file_name | VARCHAR(512) | NOT NULL | 源文件名快照 |
+| source_crs | VARCHAR(64) | NOT NULL | 源坐标系 |
+| target_crs | VARCHAR(64) | NOT NULL | 目标坐标系 |
+| source_srid | Integer | NULLABLE | 源 SRID |
+| target_srid | Integer | NULLABLE | 目标 SRID |
+| feature_count | Integer | NOT NULL, DEFAULT 0 | 转换要素数 |
+| output_size | BigInteger | NOT NULL, DEFAULT 0 | 输出 GeoJSON 大小(字节) |
+| output_data | BYTEA | NOT NULL | 转换后 GeoJSON 全量存储 |
+| created_at | TIMESTAMP | NOW() | 创建时间 |
+
+> 迁移脚本: `alembic/versions/0011_transform_results.py`（v2.11）
+
+#### `spatial_ref_sys` 自定义注册 (PostGIS 内置表, v2.10.5 起使用)
+自定义投影坐标系（无 EPSG 编码）由 `services/custom_crs.py` 确定性分配 SRID
+`910000~998999`（SHA-256 哈希，跨进程稳定），幂等注册到 PostGIS，
+`auth_name='VCS-CUSTOM'`；含假东/假北互换自动纠正（见 5.2）。
+存量修复工具：`scripts/repair_feature_srid.py`。
+> 注：不计入上方 30 张应用表统计；另有 `alembic_version` 迁移版本表。
+
+---
+
+## 4. API 端点清单 (~139 endpoints, 装饰器静态计数)
+
+### 4.1 格式转换 `/api/v1/convert` (6)
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/convert` | 上传文件并提交转换任务 |
+| GET | `/jobs/{job_id}` | 查询任务详情 |
+| GET | `/jobs` | 列出任务(分页) |
+| DELETE | `/jobs/{job_id}` | 取消/删除任务 |
+| POST | `/detect` | 格式检测(不完整上传) |
+| GET | `/capabilities` | 查询支持的格式和CRS |
+
+### 4.2 管理 `/api/v1/admin` (12)
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/admin/apikeys` | 创建 API Key |
+| GET | `/admin/apikeys` | 列出所有 Key |
+| DELETE | `/admin/apikeys/{key_id}` | 吊销 Key |
+| PUT | `/admin/apikeys/{key_id}/activate` | 重新启用 Key |
+| POST | `/admin/apikeys/{key_id}/regenerate` | 重新生成 Key |
+| DELETE | `/admin/apikeys/{key_id}/hard` | 永久删除 Key |
+| PUT | `/admin/apikeys/{key_id}/group` | 分配分组 |
+| POST | `/admin/groups` | 创建分组 |
+| GET | `/admin/groups` | 列出分组 |
+| GET | `/admin/groups/{group_id}` | 分组详情 |
+| PUT | `/admin/groups/{group_id}` | 更新分组 |
+| DELETE | `/admin/groups/{group_id}` | 删除分组 |
+
+### 4.3 批量转换 `/api/v1/batch` (5)
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/batch/convert` | 批量上传转换(最多50文件) |
+| GET | `/batch/{batch_id}` | 批量任务详情 |
+| GET | `/batch` | 列出批量任务 |
+| DELETE | `/batch/{batch_id}` | 取消批量任务 |
+| GET | `/batch/{batch_id}/jobs` | 列出子任务 |
+
+### 4.4 质检报告 `/api/v1/quality` (7)
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/quality/check` | 对已存储文件质检(五维评分) |
+| POST | `/quality/check/upload` | 上传文件+质检(旧兼容) |
+| GET | `/quality/{report_id}` | 报告详情 |
+| GET | `/quality/{report_id}/html` | HTML 报告 |
+| GET | `/quality/{report_id}/json` | JSON 报告下载 |
+| GET | `/quality` | 列出报告(分页) |
+| GET | `/quality/{report_id}/export` | 导出违规(GeoJSON/Excel) |
+
+> v2.10.5: 报告类响应（CheckResponse/Brief/Detail）统一新增 `checked_layers` 字段——本次质检圈定的图层清单（NULL=全部图层）。
+
+### 4.5 质检规则 `/api/v1/quality-rules` (5)
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/quality-rules` | 列出规则 |
+| POST | `/quality-rules` | 创建规则 |
+| PUT | `/quality-rules/{rule_id}` | 更新规则 |
+| DELETE | `/quality-rules/{rule_id}` | 删除规则 |
+| POST | `/quality-rules/generate/{standard_id}` | 从标准自动生成规则 |
+
+### 4.5a 质检方案 `/api/v1/quality-plans` (6) — v2.10
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/quality-plans` | 查询方案列表 |
+| GET | `/quality-plans/{plan_id}` | 查询方案详情 |
+| POST | `/quality-plans` | 创建方案 |
+| PUT | `/quality-plans/{plan_id}` | 更新方案 |
+| DELETE | `/quality-plans/{plan_id}` | 删除方案 |
+| POST | `/quality-plans/default` | 初始化默认方案（幂等） |
+
+### 4.6 数据存储 `/api/v1/data` (18)
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/data/upload` | 上传文件(自动检测+解压+关联标准) |
+| GET | `/data/upload/check` | 秒传检查(SHA-256 去重) |
+| POST | `/data/upload/chunk` | 分片上传 |
+| GET | `/data/upload/chunk-status` | 分片进度查询 |
+| POST | `/data/upload/merge` | 合并分片并入库 |
+| DELETE | `/data/upload/chunk` | 取消上传 |
+| GET | `/data` | 列出文件(分页,多条件筛选；geometry_type 筛选 v2.10.5 起计数驱动) |
+| GET | `/data/stats` | 存储统计（v2.10.5 增 feature_totals{point,line,polygon,total}） |
+| GET | `/data/{file_id}/features` | 查询空间要素(GeoJSON) |
+| GET | `/data/{file_id}` | 文件元数据（v2.10.5 响应含三维计数） |
+| GET | `/data/{file_id}/structure` | 文件结构(图层/字段)；**v2.10.5 重写为 stored_file_layers 真实图层清单**（每层 P/L/G 计数+feature_count 降序；无聚合行的历史数据回退旧伪单层结构） |
+| GET | `/data/{file_id}/download` | 下载文件 |
+| PATCH | `/data/{file_id}` | 更新元数据 |
+| POST | `/data/batch-classify` | 批量关联标准 |
+| DELETE | `/data/{file_id}` | 删除文件+空间分区 |
+| POST | `/data/batch-delete` | 批量删除 |
+| POST | `/data/{file_id}/reindex` | 重建空间索引（完成后重跑图层聚合） |
+| POST | `/data/{file_id}/quality-check` | 质检(Form)；**v2.10.5 新增 `layers` 参数(JSON 数组)——圈定后所有拓扑规则仅在所选图层内计算，未知图层名 400；报告落 checked_layers** |
+
+### 4.7 数据标准 v1 `/api/v1/data-standards` (5)
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/data-standards/template` | 下载 Excel 导入模板 |
+| POST | `/data-standards/import` | Excel 导入标准 |
+| GET | `/data-standards` | 列出标准 |
+| GET | `/data-standards/{standard_id}` | 标准详情 |
+| DELETE | `/data-standards/{standard_id}` | 删除标准(级联) |
+
+### 4.8 数据标准 v2 `/api/v1/data-standards-v2` (40+)
+
+**标准 CRUD**
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/data-standards-v2` | 列出标准(分页) |
+| POST | `/data-standards-v2` | 创建标准 |
+| GET | `/data-standards-v2/{id}` | 标准详情(完整树) |
+| PUT | `/data-standards-v2/{id}` | 更新标准 |
+| DELETE | `/data-standards-v2/{id}` | 删除标准 |
+| GET | `/data-standards-v2/{id}/tables` | 所有表(跨图层) |
+| GET | `/data-standards-v2/{id}/qc-summary` | 质检概览(表/字段/字典关联/可用字典) |
+
+**图层管理**
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/data-standards-v2/{id}/layers` | 图层树 |
+| POST | `/data-standards-v2/{id}/layers` | 创建图层 |
+| PUT | `/layers/{id}` | 更新图层 |
+| DELETE | `/layers/{id}` | 删除图层 |
+| POST | `/layers/{id}/move` | 移动图层(重新挂载) |
+| POST | `/layers/{id}/copy` | 复制图层(递归) |
+
+**表管理**
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/layers/{id}/tables` | 图层下的表 |
+| POST | `/layers/{id}/tables` | 创建表 |
+| GET | `/tables/{id}` | 表详情 |
+| PUT | `/tables/{id}` | 更新表 |
+| DELETE | `/tables/{id}` | 删除表 |
+| POST | `/layers/{id}/tables/{id}/attach` | 挂载表(主/副) |
+| DELETE | `/layers/{id}/tables/{id}/attach` | 卸载表 |
+| GET | `/tables/{id}/layers` | 表的所有权列表 |
+
+**字段管理**
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/tables/{id}/fields` | 字段列表 |
+| POST | `/tables/{id}/fields` | 添加字段 |
+| PUT | `/fields/{id}` | 更新字段 |
+| DELETE | `/fields/{id}` | 删除字段 |
+| POST | `/tables/{id}/fields/reorder` | 字段排序 |
+
+**字典管理**
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/data-standards-v2/{id}/dictionaries` | 标准字典 |
+| POST | `/data-standards-v2/{id}/dictionaries` | 创建标准字典 |
+| GET | `/dictionaries` | 全局字典 |
+| POST | `/dictionaries` | 创建全局字典 |
+| GET | `/dictionaries/{id}` | 字典详情 |
+| PUT | `/dictionaries/{id}` | 更新字典 |
+| DELETE | `/dictionaries/{id}` | 删除字典 |
+| POST | `/dictionaries/{id}/items` | 批量添加条目 |
+| PUT | `/dictionaries/{id}/items` | 批量更新条目 |
+| DELETE | `/dictionaries/{id}/items/{id}` | 删除条目 |
+| POST | `/dictionaries/{id}/share` | 提升为全局 |
+
+**字段-字典关联**
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/fields/{id}/dict-links` | 查看关联 |
+| POST | `/fields/{id}/dict-links` | 创建关联 |
+| PUT | `/field-dict-links/{id}` | 更新关联 |
+| DELETE | `/field-dict-links/{id}` | 删除关联 |
+
+**版本管理**
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/data-standards-v2/{id}/publish` | 发布(创建版本快照) |
+| GET | `/data-standards-v2/{id}/versions` | 版本历史 |
+| GET | `/data-standards-v2/{id}/versions/{v1}/diff/{v2}` | 版本对比 |
+| POST | `/data-standards-v2/{id}/rollback/{ver}` | 回滚版本 |
+
+**导入**
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/data-standards-v2/import/json` | JSON 导入 |
+| POST | `/data-standards-v2/import/excel` | Excel 导入 |
+
+### 4.9 空间操作 `/api/v1/spatial` (5) — v2.11 扩展
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/spatial/{file_id}/transform` | CRS 坐标变换（**v2.11 结果写入 transform_results 表，不再原地修改要素**） |
+| GET | `/spatial/transform-results` | 坐标转换结果列表（分页、按文件筛选） |
+| GET | `/spatial/transform-results/{result_id}/download` | 下载转换后 GeoJSON 文件 |
+| DELETE | `/spatial/transform-results/{result_id}` | 删除转换结果 |
+| POST | `/spatial/{file_id}/repair` | 几何修复 |
+
+### 4.10 源数据 `/api/v1/source-data` (12)
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/source-tables` | 列出源表 |
+| GET | `/source-tables/{id}` | 源表详情 |
+| POST | `/source-tables` | 创建源表 |
+| PUT | `/source-tables/{id}` | 更新源表 |
+| DELETE | `/source-tables/{id}` | 删除源表 |
+| POST | `/source-tables/{id}/fields` | 添加字段 |
+| GET | `/source-dictionaries` | 列出字典 |
+| GET | `/source-dictionaries/{id}` | 字典详情 |
+| POST | `/source-dictionaries` | 创建字典 |
+| POST | `/source-dictionaries/{id}/items` | 批量添加条目 |
+| DELETE | `/source-dictionaries/{id}` | 删除字典 |
+| POST | `/field-dict-links` | 关联字段-字典 |
+| DELETE | `/field-dict-links/{id}` | 解除关联 |
+
+### 4.11 WebSocket `/api/v1/ws` (1)
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| WS | `/ws/progress` | 实时任务进度推送(Redis Pub/Sub) |
+
+---
+
+## 5. 服务模块清单
+
+### 5.1 质检子包 `services/quality/`
+| 模块 | 职责 |
+|------|------|
+| `rule_engine.py` | 规则执行引擎 — 加载规则、逐条检查、汇总结果 |
+| `rule_generator.py` | 规则自动生成 — 从数据标准字段推导质检规则 |
+| `attribute_checker.py` | 属性检查 — 空值/类型/枚举/长度/格式校验 |
+| `scoring.py` | 五维评分 — 完整性/准确性/一致性/唯一性/拓扑 |
+| `reporter.py` | 报告生成 — HTML/JSON 报告输出 |
+| `models.py` | 质检数据模型 — Pydantic schema |
+
+### 5.2 核心服务 `services/`
+| 模块 | 职责 |
+|------|------|
+| `format_detection.py` | 格式自动检测 — GDB/SHP/GeoJSON/KML/DXF/DWG/DGN/MDB 识别（MDB 通过 Magic Bytes `Standard Jet DB` + 扩展名识别，分类为空间格式；DWG 要素解析经 dwg_converter 转换，DGN V7 直接解析、V8 缺 ODA 驱动时优雅降级） |
+| `geometry_repair.py` | 几何修复 — buffer(0) + make_valid |
+| `crs_transform.py` | 坐标系变换 — pyproj 投影转换 |
+| `custom_crs.py` (v2.10.5) | 自定义坐标系 SRID 解析/注册 — 无 EPSG 编码的投影坐标系确定性分配 SRID 910000~998999（SHA-256，跨进程稳定）并幂等注册 spatial_ref_sys；含假东/假北互换检测纠正（PostGIS 优先读 srtext，故 WKT/proj4 双修正 + 旧行自愈）、坐标域合理性校验、入库 SRID 防线（地理坐标系下坐标超 ±180/±90 告警） |
+| `spatial_loader.py` | 空间数据入库 — 要素分表写入 PostGIS；格式路由按扩展名（未知格式走 Fiona 嗅探，不猜测默认格式）；DWG 路径含 CAD 闭合多段线→面语义还原（`_cad_lines_to_polygons`） |
+| `spatial_query.py` | 空间查询 — GeoJSON 输出 |
+| `feature_store.py` | 要素存储管理 — 分区表操作 |
+| `topology_checker.py` | 拓扑检查 — 自相交/重叠/间隙/极大面/极小面检测(v2.10.1 移除 api_key_id 过滤，仅用 stored_file_id；**v2.10.3 面积/距离/长度返回真实米制，前端 km² 输入 ×1e6 转 m²，修正默认阈值 max_area=1e10 / min_area=0.01**；**v2.10.4 改 `ST_Transform(geom,4326)::geography` 为平面投影 `ST_Transform(geom,4549)`（CGCS2000/3度GK，米制），彻底规避 geography 球面面积 `area < 0.0` 致 T09 面裂隙查询抛 InternalServerError 并级联拖垮整次质检 → 500；T03/T04/T06/T07/T08/T09 增加 try/except + db.rollback 隔离，单规则异常不再中断整次检查**；**v2.10.5 米制量算策略重构：硬编码 4549 替换为 `MetricStrategy` 运行期自适应 —— ①原生 SRID 为米制投影 → 原生量算零变换(mode=native)；②地理坐标系 → 按数据质心动选 UTM 带 EPSG:326xx/327xx(mode=utm)；③无法判定 → 兜底 4549(mode=legacy)。修复上海地方坐标系文件误标 4326 时 "transform: Invalid coordinate (2049)" 拖垮 T03/T04/T05/T06/T07/T08/T09 的问题；T05 微短线顺带修复原用度数长度对比米制阈值的单位错配**；**v2.10.5 图层圈定：`run_topology_checks(layer_names=...)` 全部 14 个查询点贯通（9 处 ORM 附加 where + 5 处原生 SQL `_sql_clause` + ANY(:layers)），圈定后所有规则（含 T6-T9 空间关系类）仅在所选图层要素集内计算；None/空=全部图层**；**v2.10.5附7 planar 平面量算模式：无 CRS 的 CAD 本地平面坐标（如 DWG X∈[2.7万],Y∈[-1900]）被盲标 4326 后单点选带产出荒谬 UTM 带（EPSG:32760）致全量 ST_Transform 报 Invalid coordinate 拖垮 T03/T04/T06/T09 —— 新增 mode=planar（零变换直接量算）；`_utm_strategy_for_data` 改全量 bbox 度域校验（任一角 |lon|>180 或 |lat|>90 → planar + 告警）；legacy(4549) 路径全部退役改 planar（对 SRID=0 数据 transform 本就必炸）**) |
+| `api/v1/quality.py` / `api/v1/data.py` | 质检 API 端点。**v2.10.4 修复 `MissingGreenlet` → 500**：`run_quality_check` 运行期间 AsyncSession 会过期 `sf`(StoredFile) 属性，原代码在构建报告时访问 `sf.original_name` 触发同步懒加载（异步会话禁止同步 IO）→ 500；改为加载 `sf` 后立即缓存 `file_name`，上传端点 `db.expire_all()` 前同样缓存文件名 |
+| `validation_pipeline.py` | 校验流水线 — 多步骤校验编排 |
+| `structure_analyzer.py` | 结构分析 — 图层/字段结构解析 |
+| `attribute_processing.py` | 属性处理 — 类型转换/编码处理 |
+| `gdb_processor.py` | GDB 处理 — ESRI Personal GDB 解析 |
+| `archive_extractor.py` | 压缩包解压 — ZIP/RAR/7z |
+| `quality_checker.py` | 质检入口 — 统一质检调度(v2.10.1 移除 api_key_id 传递；**v2.10.5 透传 layer_names 图层圈定至 run_topology_checks**) |
+| `quality_exporter.py` | 报告导出 — GeoJSON/Excel 违规导出 |
+| `script_generation.py` | 脚本生成 — ogr2ogr 命令行生成 |
+| `data_standard_parser.py` | 标准解析 — Excel/JSON 标准导入解析 |
+| `data_dedup.py` | 数据去重 — 文件哈希去重 |
+| `storage_tier.py` | 存储分层 — BYTEA/文件系统分层 |
+| `version_control.py` | 版本控制 — 标准版本快照/回滚 |
+| `incremental_sync.py` | 增量同步 — 差异更新 |
+| `progress_tracker.py` | 进度追踪 — WebSocket 进度推送 |
+| `audit_logger.py` | 审计日志 — 操作审计记录 |
+| `webhook.py` | Webhook — 任务完成回调 |
+| `obj_parser.py` | OBJ 解析 — 3D 模型解析 |
+| `dwg_converter.py` (v2.10.5) | DWG→DXF 转换 — 调用 LibreDWG dwg2dxf（`tools/libredwg/`，120s 超时），供 spatial_loader 实现 DWG 要素提取；工具缺失/转换失败优雅降级为空 |
+| `mdb_processor.py` (v2.12) | MDB 处理 — ESRI Personal Geodatabase 读取（pyodbc + MS Access Driver），提取空间表为 GeoJSON features；支持 WKB/WKT 两种几何存储格式 |
+| `feature_store.py` | 要素存储管理 — 分区写入/预览查询；**v2.10.5 新增 `aggregate_layer_stats()`**：三分区表 GROUP BY 实时聚合 → stored_file_layers DELETE+INSERT 幂等落表 + update() 刷新文件级三维计数（绕过身份映射）；上传/合并/reindex 四路径挂接，全部 `begin_nested()` SAVEPOINT 隔离，聚合失败不拖垮主事务；**v2.10.6 `transform_features_by_file` / `repair_features_by_file` 事务重构**：移除内部 `commit()`（由调用方统一管理事务），移除 `api_key_id` 过滤（文件级权限已在 API 端校验），修复与后续元数据更新的事务冲突 |
+| `spatial_loader.py` | 空间数据入库；**v2.10.5 新增 `_promote_cad_layers()`**：DXF/DWG 要素属性 Layer 提升为 feature.layer_name（fiona 对 CAD 恒报 'entities'）；DXF 直传路径补挂 `_cad_lines_to_polygons`（修复闭合多段线不转面缺陷，与 DWG→DXF 链路同语义） |
+
+---
+
+## 6. 脚本清单
+
+| 脚本 | 用途 | 使用场景 |
+|------|------|----------|
+| `init_db.py` | 数据库初始化 | 首次部署/重建 |
+| `create_quality_tables.py` | 创建质检相关表 | 手动建表 |
+| `create_source_tables.py` | 创建源数据表 | 手动建表 |
+| `check_db.py` | 数据库状态检查 | 诊断 |
+| `check_schema_cols.py` | Schema 列检查 | 诊断 |
+| `migrate_data_standard_v2_2.py` | v2.2 数据标准迁移 | 版本升级 |
+| `migrate_auth_patterns.py` | 认证模式迁移 | 版本升级 |
+| `fix_gdb_metadata.py` | GDB 元数据修复 | 数据修复 |
+| `cleanup_gdb.py` | GDB 清理 | 数据清理 |
+| `cleanup_orphan_data.py` | 孤儿数据清理 | 数据清理 |
+| `find_gdb.py` | GDB 文件查找 | 调试 |
+| `debug_fiona.py` | Fiona 调试 | 调试 |
+| `debug_gdb.py` | GDB 调试 | 调试 |
+| `debug_shapely.py` | Shapely 调试 | 调试 |
+| `repair_feature_srid.py` (v2.10.5) | 存量要素 SRID 修复 — 对比源文件 CRS 与要素实际 SRID，重标误标数据 + 补全元数据 + 注册自定义坐标系；默认 dry-run，`--apply` 执行，`--file-id` 过滤 | 数据修复 |
+| `backfill_layer_stats.py` (v2.10.5) | 「图层 × 几何类型」统计存量回填 — 从三分区表聚合重建 stored_file_layers + 文件级三维计数；幂等可重复执行；默认 dry-run，`--apply` 执行，`--file-id` 过滤 | 数据回填 |
+
+---
+
+## 7. Workers (Celery 任务)
+
+| 模块 | 职责 |
+|------|------|
+| `celery_app.py` | Celery 应用配置, Broker/Backend 连接 |
+| `tasks.py` | 核心任务 — 单文件转换、质检执行 |
+| `batch_tasks.py` | 批量任务 — 批量转换编排 |
+| `beat_schedule.py` | 定时任务 — 临时文件清理、日报生成 |
+
+---
+
+## 8. 核心模块 `core/`
+
+| 模块 | 职责 |
+|------|------|
+| `auth_context.py` | 认证上下文 — API Key 验证 |
+| `security.py` | 安全工具 — SHA-256 哈希、密钥生成 |
+| `cache.py` | 缓存管理 — Redis 缓存策略 |
+| `constants.py` | 常量定义 — 全局常量 |
+| `db_utils.py` | 数据库工具 — 连接管理 |
+| `deps.py` | FastAPI 依赖注入 — 会话/认证 |
+| `file_utils.py` | 文件工具 — 路径/大小计算 |
+| `logging_setup.py` | 结构化日志 — structlog 配置 |
+| `rate_limit.py` | 速率限制 — slowapi 配置 |
+| `security_middleware.py` | 安全响应头 — CSP/HSTS 等 |
+| `services.py` | 服务注册 — 服务实例管理 |
+| `temp_cleanup.py` | 临时文件清理 — 定期清理 |
+| `trace_middleware.py` | 请求追踪 — TraceID 注入 |
+
+---
+
+## 9. 配置项
+
+### 环境变量 (.env)
+```bash
+# 数据库
+DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/vcs_db
+DATABASE_URL_SYNC=postgresql://postgres:postgres@localhost:5432/vcs_db
+
+# 连接池（异步引擎：主请求 + 子任务；同步引擎：GDB 读取串行化）
+DB_POOL_SIZE=5
+DB_MAX_OVERFLOW=15
+DB_POOL_RECYCLE=1800
+DB_POOL_PRE_PING=true
+DB_POOL_TIMEOUT=30
+MAX_CONCURRENT_DB_TASKS=5
+
+# Redis / Celery
+REDIS_URL=redis://localhost:6379/0
+CELERY_BROKER_URL=redis://localhost:6379/0
+CELERY_RESULT_BACKEND=redis://localhost:6379/1
+
+# 安全
+SECRET_KEY=change-me-in-production
+ADMIN_INIT_KEY=admin-init-change-me
+
+# 应用
+MAX_UPLOAD_SIZE_MB=500
+MAX_DATA_STORE_SIZE_MB=200
+MAX_BATCH_SIZE=50
+SANDBOX_LIMIT=1000
+```
+
+### Docker Compose 服务
+| 服务 | 端口 | 说明 |
+|------|------|------|
+| postgres | 5432 | PostgreSQL/PostGIS |
+| redis | 6379 | Redis 7 |
+| api | 45679→8000 | FastAPI 主服务 |
+| worker | - | Celery Worker (可水平扩展) |
+| flower | 5555 | Celery 监控 |
+| beat | - | 定时任务调度 |
+| migrate | - | 一次性迁移 Job |
+
+---
+
+## 10. docs/ 设计文档体系
+
+> `docs/` 采用**精简主目录 + archive 归档**结构。  
+> 历史详细文档已归档至 `docs/archive/`，主目录仅保留汇总和最终交付物。
+
+### 主目录结构（2026-08-21 清理后）
+
+```
+docs/
+├── revision_history.md      # 版本修订记录汇总（v2.1 → v2.10.2 全版本摘要）
+├── qc_redesign_v5.html      # 最终质检页设计原型（v2.6 实现依据）
+└── archive/                  # 历史归档（35 个文件）
+    ├── revision_v2_*.md      # 各版本详细修订记录（12 个）
+    ├── technical_spec_*.md   # 技术方案（4 个）
+    ├── test_manual_*.md      # 测试手册（8 个）
+    ├── plan_v2_8.md          # 版本规划
+    ├── proposal_*.md         # 功能提案
+    ├── *-refactor-plan.md    # 重构方案（2 个）
+    ├── data-ingestion.md     # 数据入库方案
+    └── environment-notes.md  # 环境说明
+```
+
+### 文档规则
+
+| 规则 | 说明 |
+|------|------|
+| 历史不改 | 已归档的文件不再修改，仅追加 |
+| 汇总更新 | 每次发版在 `revision_history.md` 追加新段落 |
+| 原型保留 | 仅保留最终版 HTML 原型（`qc_redesign_v5.html`） |
+| 新版本发布 | 在 `revision_history.md` 追加 + 原文件归档至 `archive/` |
+
+### 新版本发布时 docs/ 操作
+
+```bash
+# 1. 在 revision_history.md 追加新版本段落（必写）
+# 2. 如有单独详细记录，写入 docs/revision_v{X}_{Y}.md 后归档至 archive/
+# 3. 技术方案 / 测试手册（仅重大功能时）写入后归档至 archive/
+```
+
+---
+
+## 11. 部署脚本
+
+### 一键启动
+
+| 脚本 | 平台 | 功能 |
+|------|------|------|
+| `restart.bat` | Windows | 杀旧进程 → venv → 依赖 → 迁移 → 启动 uvicorn |
+| `restart.sh` | Windows(Git Bash) | 同 restart.bat 的 Bash 版本 |
+| `deploy_windows.bat` | Windows | 完整部署: 检查 PG/Redis → venv → 依赖 → 迁移 → 启动 uvicorn + celery + flower |
+| `deploy_linux.sh` | Linux | 完整部署: apt 安装 PG/Redis/GDAL → venv → 依赖 → 迁移 → 启动全部服务 |
+| `start_server.bat` | Windows | 最简启动: 直接 python -m uvicorn (端口 45678) |
+
+### 部署流程对比
+
+```
+restart.bat (快速重启)          deploy_windows.bat (完整部署)
+─────────────────────          ──────────────────────────
+[1/6] venv 检查                [1/8] PostgreSQL 服务检查
+[2/6] 依赖检查                 [2/8] Redis 服务检查
+[3/6] 杀旧进程                 [3/8] venv 检查
+[4/6] 数据目录                 [4/8] 依赖检查
+[5/6] Alembic 迁移             [5/8] 杀旧进程
+[6/6] 启动 uvicorn             [6/8] 数据目录 + 迁移
+                               [7/8] 启动 uvicorn + celery + flower
+                               [8/8] 健康验证
+```
+
+### 关键端口
+
+| 端口 | 服务 | 备注 |
+|------|------|------|
+| 45679 | FastAPI (主) | 对外统一端口 |
+| 45678 | FastAPI (备用) | start_server.bat 用 |
+| 45680 | FastAPI (备用) | restart.bat 回退 |
+| 5555 | Flower | Celery 监控 |
+| 5432 | PostgreSQL | 数据库 |
+| 6379 | Redis | 缓存/消息队列 |
+
+### 日志文件
+
+| 文件 | 内容 |
+|------|------|
+| `server_out.log` | uvicorn stdout |
+| `server_err.log` | uvicorn stderr |
+| `worker_out.log` | celery worker stdout |
+| `worker_err.log` | celery worker stderr |
+| `flower_out.log` | flower stdout |
+| `flower_err.log` | flower stderr |
+
+---
+
+## 12. Docker / 容器化
+
+### Dockerfile (多阶段构建)
+
+```
+base (python:3.11-slim)
+├── 系统依赖: GDAL, GEOS, PROJ, libpq
+├── Python 依赖: requirements.txt
+├── 项目代码
+└── 非 root 用户 appuser
+    │
+    ├── api  → uvicorn (端口 8000, 4 workers)
+    ├── worker → celery worker (concurrency=4)
+    └── flower → celery flower (端口 5555)
+```
+
+### Docker Compose 服务
+
+| 服务 | 镜像/构建 | 端口 | 依赖 |
+|------|-----------|------|------|
+| postgres | postgis/postgis:15-3.4-alpine | 5432 | - |
+| redis | redis:7-alpine | 6379 | - |
+| migrate | base + alembic upgrade | - | postgres |
+| api | api target | 45679→8000 | migrate, redis |
+| worker | worker target (×2 replicas) | - | migrate, redis |
+| flower | flower target | 5555 | redis |
+| beat | base + celery beat | - | migrate, redis |
+
+### Docker 网络
+
+```
+vcs_net (bridge)
+├── postgres ←── api, worker, beat, migrate
+├── redis    ←── api, worker, flower, beat
+└── api      ←── 外部 (45679)
+```
+
+### Docker 数据卷
+
+| 卷名 | 挂载点 | 用途 |
+|------|--------|------|
+| pg_data | /var/lib/postgresql/data | PostgreSQL 数据 |
+| redis_data | /data | Redis 持久化 |
+| vector_uploads | /data/uploads | 上传文件 |
+| vector_outputs | /data/outputs | 转换输出 |
+
+---
+
+## 13. 测试
+
+### 测试结构
+
+```
+tests/
+├── test_api.py                    # API 集成测试 + 服务单元测试
+└── test_format_normalization.py   # 几何类型归一化单元测试
+```
+
+### 测试数据库
+
+- **独立测试库**: `vcs_test` (不污染生产库 `vcs_db`)
+- **需要 PostGIS**: JSONB / PostGIS Geometry / LIST 分区表
+- **初始化**: `scripts/create_test_db.py` (如存在)
+
+### 测试分类
+
+| 测试类 | 类型 | 覆盖内容 |
+|--------|------|----------|
+| `TestHealth` | 集成 | 健康检查端点 |
+| `TestAuth` | 集成 | API Key 认证 (缺失/无效/有效) |
+| `TestAdmin` | 集成 | API Key 创建/列表/权限 |
+| `TestConversion` | 集成 | 格式转换提交/检测/安全过滤 |
+| `TestQuality` | 集成 | 质检完整/不完整文件 |
+| `TestSecurity` | 单元 | 哈希/SQL注入过滤/关键字段保留 |
+| `TestFormatDetection` | 单元 | GeoJSON/未知格式/文件不存在 |
+| `TestCRSTransform` | 单元 | EPSG解析/中文别名/空值 |
+| `TestQualityChecker` | 单元 | 完整/缺失关键字段 |
+| `test_format_normalization` | 单元 | 3D前缀/后缀/Multi归一化/边界 |
+
+### 运行测试
+
+```bash
+# 需要先启动 PostgreSQL + Redis
+pytest tests/ -v                          # 详细输出
+pytest tests/ -v --cov=app               # 覆盖率
+pytest tests/ -v --cov=app --cov-report=xml  # XML 报告
+```
+
+### 测试配置
+
+- **Celery 同步模式**: `task_always_eager=True` (不依赖 Redis/Worker)
+- **异步测试**: pytest-asyncio
+- **Fixtures**: 自动创建/销毁测试库表
+
+---
+
+## 14. CI/CD
+
+### GitHub Actions
+
+**文件**: `.github/workflows/ci.yml`
+
+**触发条件**:
+- `push` → main, develop
+- `pull_request` → main
+
+### CI 流程
+
+```
+┌─────────────────────────────────────────────────┐
+│  Job: test (ubuntu-latest)                      │
+│                                                 │
+│  Services:                                      │
+│  ├── postgres (postgis/postgis:16-3.4)          │
+│  └── redis (redis:7-alpine)                     │
+│                                                 │
+│  Steps:                                         │
+│  [1] checkout@v4                                │
+│  [2] setup-python@v5 (3.13, pip cache)          │
+│  [3] pip install requirements.txt + test deps   │
+│  [4] bandit security scan (continue-on-error)   │
+│  [5] pytest + coverage                          │
+│  [6] codecov upload (push only)                 │
+└─────────────────────────────────────────────────┘
+```
+
+### CI 依赖
+
+| 依赖 | 用途 |
+|------|------|
+| pytest | 测试框架 |
+| pytest-asyncio | 异步测试支持 |
+| pytest-cov | 覆盖率收集 |
+| bandit | Python 安全扫描 |
+
+### CI 环境变量
+
+```yaml
+DATABASE_URL: postgresql+asyncpg://vcs:testpass@localhost:5432/vcs_test
+REDIS_URL: redis://localhost:6379/0
+API_KEY_INIT: test-init-key
+DEBUG: "true"
+```
+
+### 安全扫描
+
+- **工具**: Bandit
+- **配置**: `-r app/ -ll -x tests/` (仅 app 目录, 低级别以上)
+- **输出**: JSON 报告 (`bandit-report.json`)
+- **策略**: `continue-on-error: true` (不阻断 CI)
+
+---
+
+## 15. 版本管理
+
+### 当前版本
+
+- **CONTEXT.md**: v2.12.0
+- **deploy_linux.sh**: v2.12.0
+- **deploy_windows.bat**: v2.12.0
+- **restart.bat**: v2.12.0
+
+### 版本追踪位置
+
+| 文件 | 版本位置 | 当前格式 |
+|------|----------|----------|
+| `CONTEXT.md` | 第 4 行 | `> **版本**: vX.Y.Z`（第 5 行为更新日期） |
+| `deploy_linux.sh` | 第 27 行 | `VCS vX.Y.Z One-Click Deploy (Linux)` |
+| `deploy_windows.bat` | 第 27 行 | `VCS vX.Y.Z One-Click Deploy (Windows)`（第 8 行 title 无版本号） |
+| `restart.bat` | 第 2 行 | `title VCS vX.Y.Z Restart`（第 19 行 echo 同步） |
+| `app/main.py` | 第 66 行 | `version="X.Y.Z"` |
+
+### 版本升级清单
+
+当发布新版本时, 需同步更新:
+
+1. [ ] `CONTEXT.md` — 版本号
+2. [ ] `BASELINE.md` — 顶部版本号 + 最后更新日期
+3. [ ] `deploy_linux.sh` — 标题版本号
+4. [ ] `deploy_windows.bat` — 标题版本号
+5. [ ] `restart.bat` — 标题版本号
+6. [ ] `app/main.py` — FastAPI version 字段
+7. [ ] 如有数据库变更 — `alembic` 迁移脚本
+8. [ ] 如有新功能 — 更新 BASELINE.md 对应章节
+
+---
+
+## 16. 维护指南
+
+### 如何更新本文档
+
+1. **新增 API 端点**: 在第 4 节对应模块表格中添加行
+2. **新增/修改数据库表**: 在第 3 节对应分类中更新
+3. **新增服务模块**: 在第 5 节添加条目
+4. **新增脚本**: 在第 6 节添加条目
+5. **新增/修改部署脚本**: 在第 11 节更新
+6. **修改 Docker 配置**: 在第 12 节更新
+7. **新增测试**: 在第 13 节更新
+8. **修改 CI 流程**: 在第 14 节更新
+9. **修改配置项**: 在第 9 节更新
+10. **发版时**: 在 `docs/` 追加 revision_vX_Y.md (见第 10 节模板)
+11. **重大功能**: 在 `docs/` 追加 technical_spec + test_manual
+12. **更新完成后**: 修改顶部「最后更新」日期
+
+### 变更追踪
+
+每次功能变更时, 在本文档顶部更新:
+- 版本号
+- 最后更新日期
+- 如有重大架构变更, 更新对应章节
+
+---
+
+*本文档由 codebase-onboarding 生成, 作为项目基准线。所有后续变更应同步更新。*
