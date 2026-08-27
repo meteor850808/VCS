@@ -494,7 +494,7 @@ async def upload_file(
 
             if sf.file_data:
                 sub_tasks.append(_load_all_features_to_spatial_async(
-                    sf.id, sf.original_name, sf.file_data, api_key.id,
+                    sf.id, sf.original_name, sf.file_data, api_key.owner_id,
                 ))
 
         logger.info(f"Processed MDB file {file.filename}: {extracted_count} tables extracted")
