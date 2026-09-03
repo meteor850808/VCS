@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*.so
+*.egg-info/
+dist/
+build/
+
+# Environment
+.env
+.env.*
+!.env.example
+venv/
+.venv/
+*.db
+*.sqlite3
+
+# IDE
+.vscode/
+.idea/
+
+# Runtime data
+data/
+dump.rdb
+static/
+
+# Binaries & documents
+*.zip
+*.docx
+*.xlsx
+*.mdb
+
+# OS
+Thumbs.db
+.DS_Store

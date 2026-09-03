@@ -137,8 +137,17 @@ async def _ingest_srid(sf: StoredFile | None, db: AsyncSession) -> int:
     return res.srid
 
 
-def _detect_and_populate(sf: StoredFile, content: bytes, filename: str) -> None:
-    """对 StoredFile 记录执行格式检测，填充 data_type / file_format / detected_crs / field_schema 等字段。"""
+def _detect_and_populate(
+    sf: StoredFile, content: bytes, filename: str,
+    companion_contents: dict[str, bytes] | None = None,
+) -> None:
+    """对 StoredFile 记录执行格式检测，填充 data_type / file_format / detected_crs / field_schema 等字段。
+
+    Args:
+        companion_contents: SHP 伴生文件 {ext: content}（含 .prj）。从压缩包解压的
+            Shapefile 用此把 .prj 一并写入临时目录，使 _extract_crs 能读取到
+            投影坐标系 WKT（避免 detected_crs 回退为空 → SRID 回退 4326）。
+    """
     import tempfile
 
     ext = Path(filename).suffix.lower()
@@ -155,10 +164,24 @@ def _detect_and_populate(sf: StoredFile, content: bytes, filename: str) -> None:
         return
 
     # 空间格式：写临时文件后用 Fiona 检测
+    tmp_path: str | None = None
+    tmp_dir: str | None = None
     try:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
-            tmp.write(content)
-            tmp_path = tmp.name
+        if companion_contents:
+            # SHP + 伴生文件（尤其 .prj）需同 stem 同目录，才能被 detect_format/_extract_crs 识别
+            stem = Path(filename).stem
+            tmp_dir = tempfile.mkdtemp(prefix="detect_")
+            tmp_path = os.path.join(tmp_dir, f"{stem}{ext}")
+            with open(tmp_path, "wb") as tf:
+                tf.write(content)
+            for comp_ext, comp_data in companion_contents.items():
+                if comp_ext.lower() in ('.shp', '.dbf', '.shx', '.prj', '.cpg', '.sbn', '.sbx'):
+                    with open(os.path.join(tmp_dir, f"{stem}{comp_ext}"), "wb") as cf:
+                        cf.write(comp_data)
+        else:
+            with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
+                tmp.write(content)
+                tmp_path = tmp.name
 
         result = detect_format(tmp_path)
 
@@ -174,10 +197,17 @@ def _detect_and_populate(sf: StoredFile, content: bytes, filename: str) -> None:
         sf.file_format = ext.lstrip('.') or "unknown"
         sf.data_type = detect_data_type(ext.lstrip('.').upper())
     finally:
-        try:
-            os.unlink(tmp_path)
-        except Exception:
-            pass
+        import shutil
+        if tmp_dir:
+            try:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+            except Exception:
+                pass
+        elif tmp_path:
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
 
 
 def _populate_table_schema(sf: StoredFile, content: bytes, filename: str) -> None:
@@ -495,26 +525,52 @@ async def upload_file(
             extracted_count += 1
 
             if features:
+                # MDB 内部坐标系（GDB_SpatialRefs.SRTEXT）解析入库 SRID，
+                # 避免 GK 米制坐标被当作 WGS84 (4326) 写入
+                srid = await _ingest_srid(sf, db)
                 # Use owner_id (not api_key.id) because _load_mdb_features_async
                 # expects the FK reference to the users table for spatial feature ownership.
                 # 直接传递 features 列表，跳过 Fiona 重新解析（优化双重 GeoJSON 解析）
                 sub_tasks.append(_load_mdb_features_async(
                     sf.id, table_name=Path(sf.original_name).stem,
                     features=features, api_key_id=api_key.owner_id,
+                    srid=srid,
                 ))
 
         logger.info(f"Processed MDB file {file.filename}: {extracted_count} tables extracted")
 
         # 跳过后续的压缩包/非压缩包处理
+        stats_by_file: dict = {}
         if sub_tasks:
             results = await asyncio.gather(*sub_tasks, return_exceptions=True)
-            _, load_errors = _collect_sub_task_results(results)
+            stats_by_file, load_errors = _collect_sub_task_results(results)
         else:
             load_errors = []
 
         await db.flush()
         db.expire_all()
+        # expire_all 后须显式 refresh，否则同步上下文中访问 archive_record 属性
+        # 会触发 lazy load → MissingGreenlet
+        await db.refresh(archive_record)
 
+        # 【MDB 回填】子记录 feature_count + 父记录聚合（与压缩包分支 P0-1 修复对齐）
+        mdb_sub_sfs = (await db.execute(
+            select(StoredFile).where(StoredFile.source_archive == file.filename)
+        )).scalars().all()
+        total_features = 0
+        for _ssf in mdb_sub_sfs:
+            _st = stats_by_file.get(_ssf.id)
+            if _st:
+                _ssf.feature_count = _st.get("written") or 0
+                if not archive_record.geometry_type and _st.get("geometry_type"):
+                    archive_record.geometry_type = _st["geometry_type"]
+            if _ssf.detected_crs and not archive_record.detected_crs:
+                archive_record.detected_crs = _ssf.detected_crs
+            total_features += _ssf.feature_count or 0
+            # 子记录已保留 GeoJSON 字节，父记录原始 MDB 字节不再留存储
+            _ssf.file_data = None
+        archive_record.feature_count = total_features
+        archive_record.layer_count = extracted_count
         archive_record.file_data = None
         await db.commit()
 
@@ -619,7 +675,7 @@ async def upload_file(
                 standard_table_id=standard_table_id,
                 data_standard_name=resolved_standard_name,
             )
-            _detect_and_populate(shp_sf, shp_ef.content, shp_ef.original_name)
+            _detect_and_populate(shp_sf, shp_ef.content, shp_ef.original_name, shp_group.companion_contents)
             db.add(shp_sf)
             extracted_count += 1
             extraction_details.append({
@@ -1105,7 +1161,7 @@ async def merge_chunks(
                 standard_table_id=standard_table_id,
                 data_standard_name=standard_name,
             )
-            _detect_and_populate(shp_sf, shp_ef.content, shp_ef.original_name)
+            _detect_and_populate(shp_sf, shp_ef.content, shp_ef.original_name, shp_group.companion_contents)
             db.add(shp_sf)
             extracted_count += 1
             extraction_details.append({

@@ -1,8 +1,311 @@
 # VCS 空间质检 — 版本修订记录汇总
 
 > **维护规则**: 每次发版追加新版本段落，不修改旧段落。  
-> **最后更新**: 2026-08-27  
-> **当前版本**: v2.12.0
+> **最后更新**: 2026-09-02  
+> **当前版本**: v2.16.0
+
+---
+
+## v2.16.0 — 安全加固 + 覆盖率基线 + 前端脚本外置 + 全链路冒烟 (2026-09-02)
+
+**类型**: 工程化 / 安全加固（三项提升落地）
+
+### ① 安全：移除引导密钥弱默认值（P0）
+- `app/config.py`：`admin_init_key` 去掉默认值 `"admin-init-change-me"`，改强校验
+  （`field_validator`）：缺失或命中已知弱口令集合时**启动拒绝**（fail-fast）。
+- 修正 CI 环境变量名：`API_KEY_INIT`（错）→ `ADMIN_INIT_KEY`（正确）；`.env.example` /
+  `BASELINE.md` / `README.md` 移除弱默认值并注明必填 + 生成示例。
+- `tests/conftest.py` `admin_init_header` 依赖真实 `settings.admin_init_key`，本机/CI 均
+  从 `.env` / 环境变量取强密钥，无需改动。
+
+### ② 测试与 CI：建立覆盖率基线 + 全链路冒烟（P1）
+- `pytest-cov`、`bandit` 纳入 `requirements.txt`；`pytest.ini` 增加 `addopts`
+  `--cov=app --cov-fail-under=25`，本地与 CI 门槛一致。
+- 实测基线：**147 passed，总覆盖率 41%**。弱覆盖重灾区登记进 `BASELINE.md §17`：
+  `api/v1/data.py` 13%、`api/v1/data_standard_v2.py` 14%（仅 stats 有测试）、`ws.py` 14%、
+  `spatial_query.py` 0%、`quality/rule_engine.py` 0%。
+- 新增 `scripts/smoke_convert.py` 全链路冒烟：健康检查 → `/api/v1/jobs` → `/api/v1/convert`
+  → 轮询终态 → 硬删除清理；`--admin-key` / `VCS_SMOKE_ADMIN_KEY` 传参，退出码 0/1。
+  **本机实测 EXIT=0**（job 进入 failed 终态 = 链路打通；sandbox 缺 GDAL 属既有环境问题）。
+- CI 新增 `smoke` job：`docker compose up --build --wait` 起 api+worker+postgres+redis 后跑
+  冒烟脚本。（本地无 Docker，CI harness 未在本机执行，已按脚本逻辑与实测连通性对齐。）
+
+### ③ 前端可维护性：脚本外置 + E2E 入库（P2）
+- `index.html` 内联主脚本（原 1-index 1593–5844）整体抽出为 `app/frontend/app.js`
+  （228KB）；`index.html` 由 **5846 → 1594 行**。`<script src="app.js" defer>` 挂载，
+  静态服务验证 app.js 200，Playwright E2E **ALL OK**。
+- E2E 从临时目录入库为 `tests/e2e/dashboard_kanban.py`（参数化 `--base/--admin-key` /
+  `VCS_E2E_*`，自动建 key → 造 3 任务 → UI 断言 → 清理）；附 `tests/e2e/README.md`。
+
+### ④ 路由拆分：经评估转向「先补测试后拆分」（P2c，见 ADR-0001）
+- 评估 `data.py`(2357 行) / `data_standard_v2.py`(3645 行) 的拆分可行性，发现路由级覆盖仅
+  13%/14%（其余 50+ 路由零测试），且存在路径注册顺序依赖 + 测试直接导入私有辅助函数。
+- 决策：无安全网不盲拆（ADR-0001）；本轮交付 ADR + 技术债追踪（BASELINE §17），等路由级
+  测试提上来后按小节分批拆分。前端外置与 E2E 已达成当前可验证的可维护性提升。
+
+### 验证
+- `pytest` 147 passed（含覆盖率门槛 25%）
+- `scripts/smoke_convert.py` EXIT=0（链路打通）
+- `tests/e2e/dashboard_kanban.py` **ALL OK**（默认落地/四维统计/列头全选/无 console 错误）
+- 服务器重启后 OpenAPI `version: 2.16.0`，`/app/app.js` 200
+
+*版本号同步*：BASELINE.md / CONTEXT.md / deploy_linux.sh / deploy_windows.bat / restart.bat /
+app/main.py 均已升至 v2.16.0。
+---
+
+## v2.15.0 — 任务看板汇总概览增强（数据/图层/标准四维统计）+ Kanban 列头批量全选 (2026-09-02)
+
+**类型**: 功能迭代（前端看板 + 后端新增标准聚合统计端点）
+
+### 背景
+用户反馈「任务看板有点空」（原概览仅任务统计）且「管理页面没有批量勾选删除的功能」。
+排查确认批量删除功能在 v2.14.0 已上线（浏览器缓存旧页导致误判），本轮做两件事：
+① 概览页加入 **数据 / 图层 / 标准** 统计维度并设为默认落地页；② Kanban 增加**列头全选**增强批量删除的可发现性。
+
+### 后端改动
+- **`app/api/v1/data_standard_v2.py`**：新增 **`GET /api/v1/data-standards-v2/stats`**（注册在 `/data-standards-v2/{standard_id}` 之前，避免被 str 路由吞掉）：
+  - 基于 `api_key.scope_clause()` 的 `std_ids` 子查询做 scope 隔离；返回 `DataStandardV2Stats`。
+  - `standards_total` / `by_category`（national/industry/custom）/ `by_status`（draft/published/archived）/ `layers_total` / `tables_total` / `fields_total` / `global_dicts`（scope='global' 且不绑定标准）/ `standard_dicts` / `dict_items_total`（全局 ∪ 标准级字典条目）/ `versions_total`（StandardVersion 延迟导入自 `app.models.source_data`）。
+- **`app/schemas/data_standard_v2.py`**：新增 `DataStandardV2Stats` 响应模型。
+
+### 前端改动（`app/frontend/index.html`）
+1. **默认落地页改为「任务看板 → 汇总概览」**：Bootstrap 由 `goPage('upload')` 改为 `goPage('dashboard')`，导航默认高亮同步。
+2. **汇总概览四维统计**：
+   - 📥 任务统计（4 卡 + 状态环形图 + 输出格式柱状图，沿用 v2.14 图表）；
+   - 📂 数据统计（存储文件数/总大小/要素总数/已关联标准 4 卡 + 数据格式分布 + 图层要素分布（点/线/面）柱状图，数据源 `GET /data/stats`）；
+   - 📋 标准统计（标准数/层组数/表数/字段数 4 卡 + 标准分类分布 + 标准状态分布柱状图，数据源 `GET /data-standards-v2/stats`；状态面板 footer 常驻显示字典（全局/标准级）/字典项/版本快照计数）。
+3. `loadDash` 改为 `Promise.allSettled` 并行拉取三类数据（各自独立容错，单面板失败不影响整体）；新增 `fmtSize` / `toBarsHtml` / `renderDataStats` / `renderStdStats` 辅助函数；新增 `.dash-sec-title` 分节标题样式。
+4. **Kanban 列头批量全选**：每列标题栏左侧新增复选框（`.kb-selcol`），勾选 = 选中该列当前筛选结果、取消 = 清除；`kbSyncColSel` 维护 全选/半选(indeterminate)/未选 三态；复用底部批量条（批量取消/批量删除/取消选择）。
+
+### 新增测试（tests/test_api.py）
+`TestStandardV2Stats`（2 例）：API 驱动建标准+层组+表+字段+版本+标准级/全局字典+字典项后断言各计数；第二例验证**跨 Key scope 隔离**（其他 Key 的标准不计入）。全量 **37 passed**。
+
+### 端到端验证（Playwright，真实后端）
+默认落地 = 任务看板概览 ✓；任务 3 单（3 卡/环形图/格式柱状图）✓；数据/图层/标准三类统计卡与空态面板渲染 ✓；标准状态面板字典 footer ✓；Kanban 3 卡 + 5 列头全选 ✓；列头全选 → 3 卡全选 + 批量条计数 3 ✓；取消一张 → 列头半选 ✓；取消选择 → 批量条隐藏 ✓；无控制台错误 ✓。验证用密钥与任务已清理（未终态任务亦在终态后补删）。
+
+### 调试修复
+- `loadDash` 新统计请求路径漏写 `/api/v1` 前缀（`S.base` 为 `http://127.0.0.1:45679`）→ 404 导致面板空白；修正为完整路径并并行容错。
+- 后台转换任务在本地 sandbox 环境因 ogr2ogr 依赖问题终态为 failed（既有问题，非本版引入）；E2E 因此按实际卡片所在列动态定位列头全选，验证客户端交互不受影响。
+
+*版本号同步*：BASELINE.md / CONTEXT.md / deploy_linux.sh / deploy_windows.bat / restart.bat / app/main.py 均已升至 v2.15.0。
+---
+
+## v2.14.0 — 任务看板重做（汇总概览 + Kanban 任务管理）+ 批量硬删除 (2026-09-02)
+
+**类型**: 功能迭代（前端任务看板大改 + 后端新增硬删除端点）
+
+### 背景
+任务看板此前仅有简单列表，缺少按状态分组的视觉化管理、可视化统计，且无法真正删除任务
+（`DELETE /api/v1/jobs/{job_id}` 仅软取消，置为 CANCELLED，磁盘文件与记录永久留存）。
+
+### 后端改动
+- **`app/api/v1/convert.py`**：新增 `_rm_tree()`（递归删除磁盘目录）与 `_hard_delete_job()` 辅助函数；
+  新增 **`POST /api/v1/jobs/delete`**（`JobBatchDeleteRequest` / `JobBatchDeleteResponse`）批量硬删除：
+  - 仅允许**终态**（success / failed / cancelled）；pending / running 拒绝（理由「运行中的任务不能直接删除，请先取消」），全部被拒返回 400，部分成功返回 200 + 逐条明细。
+  - 删除磁盘目录 `uploads/{job_id}`、`outputs/{job_id}` 及其质检报告文件，并删除关联 `QualityReport` 记录（子表 `quality_rule_results` / `quality_violations` 由 DB 外键 CASCADE 清理）。
+  - 沿用既有 API Key scope 校验（`api_key.owns()` / `api_key.scope_clause()`）。
+- **`app/schemas/conversion.py`**：新增 `JobBatchDeleteRequest`（`job_ids: list[str]`）、`JobDeleteResult`、`JobBatchDeleteResponse`。
+
+### 前端改动（`app/frontend/index.html`）
+任务看板页重构为**双 Tab**：
+1. **汇总概览（overview）**：统计卡（总数/进行中/成功/失败）+ 原生 SVG **环形图**（状态分布，点击聚焦）+ **柱状图**（输出格式分布，点击按格式过滤）；无任务时显示空态。
+2. **任务管理（manage）**：5 列 **Kanban 看板**（pending/running/success/failed/cancelled），卡片含状态色条、格式徽章、进度条、时间、复选框；工具栏支持**关键词搜索 + 8 个格式筛选 chip（全部/GEOJSON/SHP/GPKG/KML/DXF/GML/其他）**；底部**批量操作条**（选中计数 + 批量取消 / 批量删除）；单卡操作取消（pending/running）/ 删除（终态），均带确认弹窗；点击卡片打开详情弹窗。
+3. 新增 `DASH` 状态对象（jobs / statusFilter / fmtFilter / sel / chartFocus），`loadDash` 每 6s 轮询，管理页隐藏时不渲染看板；`kbMatch` 统一应用搜索+格式+状态过滤。
+
+### 新增测试（tests/test_api.py）
+`test_batch_delete_terminal_jobs`：运行中任务删除被拒、终态任务批量删除成功、列表不再出现；TestConversion + TestAuth 回归 **10 例全过**。
+
+### 端到端验证（Playwright，真实后端）
+看板 5 列 / 5 卡片渲染、搜索过滤、格式过滤、列聚焦暗化、批量条显隐、详情弹窗、单项删除（5→4）、批量删除（4→2）均通过；修复汇总图表首次不渲染 bug（`stroke-dasharray` 模板字符串误调 `.toFixed` 抛 TypeError，被 `loadDash` 的 try/catch 吞掉）。
+
+*版本号同步*：BASELINE.md / CONTEXT.md / deploy_linux.sh / deploy_windows.bat / restart.bat / app/main.py 均已升至 v2.14.0。
+---
+
+## v2.13.0-bugfix 《转换结果支持按需导出 GeoJSON / SHP(zip) / GeoPackage》(2026-09-01)
+
+**背景**: 概要为「转换/转回自定义坐标系结果投影识别不对」的终版方案。
+
+### 问题
+GeoJSON(RFC 7946) 的 `crs` 成员无法原生表达自定义投影坐标系（如 shanghaicity=SRID 918984）。
+把 shanghaicity 转换为 GeoJSON 下载后在 QGIS/ArcGIS 无法按自定义投影打开，投影识别不对。
+
+### 方案
+下载接口支持**三种格式**：GeoJSON / Shapefile(zip 打包) / GeoPackage。其中 Shapefile 自带
+`.prj`(WKT)、GeoPackage 内嵌 CRS 定义，均能**完整保留自定义投影**，通用 GIS 工具直接按正确
+投影打开——这是自定义坐标系（shanghaicity）的正解。
+
+### 改动（app/services/export_service.py 新增）
+基于 **fiona(GDAL/OGR)** 实时导出 `transform_results.output_data`（GeoJSON FeatureCollection）：
+- `export_geojson`: 原样返回（调用方已负责 CRS 声明/纠正）。
+- `export_shapefile_zip`: 写 `.shp/.shx/.dbf/.prj/.cpg` 并打包 `.zip`；`.prj` 用从 `spatial_ref_sys` 取的 `srtext`(WKT)，保留自定义投影与纠正后的假北；`.dbf` 用 UTF-8 编码，中文不丢。
+- `export_gpkg`: 写单文件 `.gpkg`，内嵌 CRS 定义。
+- fiona 为同步库，导出在事件循环外线程池执行，不阻塞 FastAPI。
+
+### 改动（app/api/v1/spatial.py）
+- `download_transform_result` 增加 `format` query 参数（geojson/shp/gpkg，默认 geojson）。
+- 自定义 SRID(>=910000) 从 `spatial_ref_sys` 取 `srtext` 作为 WKT 传给导出函数。
+- 按格式返回正确 `media_type`（geo+json / application/zip / geopackage+sqlite3）与扩展名。
+
+### 改动（app/frontend/index.html）
+转换结果列表「下载」旁增加格式下拉（GeoJSON / SHP(ZIP) / GPKG），按需导出。
+
+### 新增测试（tests/test_export_service.py，7 用例）
+SHP zip 含带自定义 WKT 的 .prj 且可被 fiona 反读、dbf 中文属性保留、GPKG 合法 SQLite 且带自定义 CRS、
+空/非法输出报错、文件名清洗。全量相关测试 **41 例全过**。
+
+### 端到端验证（真实「转回去→shanghaicity」记录，target_srid=918984）
+- SHP zip 生成 5 文件；`.prj` 含 `ShanghaiCity` 且含纠正后 `false_northing=-3457147.81`；
+  fiona 反读 crs_wkt 正确还原自定义投影，6 要素完整。
+- GPKG 为合法 SQLite，内嵌自定义 CRS。
+---
+
+## v2.13.0-bugfix — 转换结果 GeoJSON 声明目标 CRS（避免误判 WGS84） (2026-09-01)
+
+**类型**: Bug 修复（转换结果被误识别为 EPSG:4326 / WGS84）
+
+### 背景
+用户实测：将上海城建坐标（shanghaicity）转换到 CGCS2000（4490/4519）后，下载的 GeoJSON 被识别为 惈CRS: EPSG:4326（WGS84）惉。据此排查确认结果是“缺少 CRS 声明”而非坐标输出错误（转换自身已通过逐点空间验证、2058 点误差 0 米）。
+
+### 根因
+GeoJSON 规范 RFC 7946 规定：FeatureCollection 若省略 惈crs惉 成员，坐标系统一按 **WGS84 (EPSG:4326)** 解释。转换结果写入时构建的 FeatureCollection 仅含 惈type/features惉，未附目标 CRS（如 惈urn:ogc:def:crs:EPSG::4490惉）。下游工具（QGIS/ArcGIS/在线地图）读取时因缺少声明而默认 WGS84/4326。
+
+### 修复（惈app/api/v1/spatial.py惉）
+- 新增纯函数 惈_inject_crs_member(payload, target_srid)惉：向转换结果 FeatureCollection 注入 惈crs惉 成员（惈urn:ogc:def:crs:EPSG::<target_srid>惉）；已含或解析失败时原样返回。
+- **创建锚点**：惈transform_spatial_features惉 写入 output_data 时包含 CRS 声明。
+- **下载兼容**：惈download_transform_result惉 下载时调用 惈_inject_crs_member惉，对历史（保存时未含 crs）结果也自动补上，无需数据迁移。
+- 新增单元测试 惈tests/test_transform_result_crs.py惉（惈_inject_crs_member惉，4 用例）。
+
+
+### 追加修复（自定义 SRID 无效 EPSG URN）
+用户实测“转换回去”（EPSG:4490→Custom:shanghaicity, dst_srid=918984）时，下载的抛影系不对：因为内置的 crs 为 惈urn:ogc:def:crs:EPSG::918984惉，而 918984 是自定义 SRID（≥910000），**不在 EPSG 官方库中**，下游 GIS 工具无法解析该无效 EPSG URN。
+修复：_inject_crs_member 区分 SRID 类型，并对早期已写入的无效 “urn:ogc:def:crs:EPSG::<custom>” URN 下载时自动纠正为 VCS-CUSTOM 命名空间（不再网过已有 crs 成员）：标准 EPSG（< 910000）用 惈urn:ogc:def:crs:EPSG::<srid>惉；自定义（≥ 910000）用诚实的 惈urn:ogc:def:crs:VCS-CUSTOM::<srid>惉（不再假装成 EPSG 编码）。新增测试 test_custom_srid_uses_vcs_namespace_not_bogus_epsg。
+
+两项校验结果：
+- 转换回去相往返精度： shanghaicity→4490→shanghaicity 逐点vs源原始数据，2058 点最大角点误差 **0.0000 米**，0 个要素不匹配。
+- 报不降：无。
+### 验证
+- 对存在转换结果 惈4bb67d68惉 （shanghaicity→​4490）：写入时无 crs、target_srid=4490，下载时注入 惈urn:ogc:def:crs:EPSG::4490惉 正确。
+- 新转换在创建时即附 CRS 声明。
+- 回归：相关测试合计 34 用例全过。
+---
+
+## v2.13.0-bugfix — ZIP 解压 SHP 的 .prj 坐标系识别修复 (2026-08-31)
+
+**类型**: Bug 修复（SRID 回退 4326 问题）
+
+### 背景
+用户上传的 shanghaicity（上海城市坐标系，投影米制）SHP 压缩包，自动识别源 CRS 却是 `EPSG:4326`（WGS84 经纬度）。手动选择/已知该数据为 shanghaicity 城建坐标，两者坐标域严重不匹配。
+
+### 根因
+不是 CRS 解析算法问题，而是**上传链路没把 `.prj` 喂给 CRS 检测**：
+
+1. `data.py` 的 ZIP 解压循环对每个子文件调用 `_detect_and_populate(sf, content, filename)`，**只把 `.shp` 单文件写入临时文件**，配套 `.prj`（伴生文件）未一并写入。
+2. `format_detection._extract_crs` 对 SHP 用 `p.with_suffix('.prj')` 查找 `.prj` —— 临时目录里只有 `.shp`，找不到 `.prj` → 返回 `None`。
+3. `sf.detected_crs = None` → `_ingest_srid` → `resolve_ingest_srid_async(None)` 回退到默认 SRID **4326** → 前端显示 `源 CRS: EPSG:4326`。
+
+而真正的 CRS 解析（`resolve_ingest_srid_async`）对 shanghaicity WKT 是**正确**的——会确定性注册自定义 SRID（91xxxxx），绝不会回退 4326。
+
+### 修复
+1. **`data.py::_detect_and_populate` 增加 `companion_contents` 参数**：对 SHP 伴生文件（`.dbf/.shx/.prj/.cpg` 等），用同 stem 同目录的临时目录写入，使 `_extract_crs` 能读到 `.prj` 投影 WKT。两个 ZIP 解压 SHP 调用点（`upload_file` 与 `merge_chunks`）均传入 `shp_group.companion_contents`。
+2. **前端 `crsLabel` 支持自定义 SRID 显示**：`detected_crs_srid >= 910000`（`custom_crs.CUSTOM_SRID_BASE`）或 `crs_is_custom` 时，不再硬编码显示 `EPSG:913xxx`，而是从 WKT/别名映射为可读中文标签（如 `上海城市坐标系(Beijing54/Krasovsky)`）。
+3. **前端 `crsResolvable` 自动回填**：自定义 SRID 时源坐标系输入框不再回填无法解析的 `EPSG:913xxx`，而是回填后端可解析的 `Custom:shanghaicity` 别名或 WKT 原文。
+4. **新增回归测试** `tests/test_crs_detection_zip.py`（4 用例）：`.prj` 读取、无 `.prj` 时 None、companion 传递后检测到 `.prj`、无 companion 保持原行为。
+
+### 验证
+- `tests/test_crs_detection_zip.py` 4 用例全过；与 `test_transform_engine`/`test_feature_store_transform` 合计 25 用例全过。
+- 用真实 Fiona SHP（shanghaicity WKT）做端到端：带 companion → `detected_crs=PROJCS["ShanghaiCity",...]`；不带 → None（复现旧 bug）。
+- Playwright 浏览器加载 `/app/` 无 JS 错误，`crsLabel`/`crsResolvable` 等在浏览器全局可用且行为正确。
+
+---
+
+## v2.13.0-bugfix — 坐标转换「假东/假北互换」PRJ 定义纠正 (2026-08-31)
+
+**类型**: Bug 修复（自定义投影坐标系变换结果漂移）
+
+### 背景
+用户上传含上海城建坐标（shanghaicity）的样例数据 惈投影转换样例.zip惉 并期望据此优化坐标转换功能。该样例 惈.prj惉 在 惈data.py惉 修复后已能正确识别（惈detected_crs=PROJCS["shanghaicity",...]惉、惈srid=918073惉、惈crs_is_custom=True惉），但用该 惈.prj惉 原文作为源坐标系变换时结果漂移到太平洋（惈lon≈150.9°惉），而用内置 惈Custom:shanghaicity惉 却正确落在上海。经比对确认内置定义与 惈.prj惉 原文的差异：假东/假北互换。
+
+### 根因
+真实上海城建 惈.prj惉 声明 惈False_Easting=-3457147.81, False_Northing=0惉（数学上非标准，等价于 惈x_0=-3457147.81, y_0=0惉）；正确定义应为 惈x_0=0, y_0=-3457147.81惉。惈custom_crs._ensure_registered*惉 入库时经 惈_apply_false_origin_fix惉 → 惈_fix_swapped_false_origin惉 已将此纠正并写入 惈spatial_ref_sys惉 的 惈proj4text惉（惈+x_0=0 +y_0=-3457147.81惉）。但 惈transform_engine.resolve_transform_crs惉 对自定义 SRID 的 惈pyproj_crs = 原始文本（WKT/proj4 原文）惉，pyproj 按未纠正的 惈False_Easting=-3457147.81惉 解析，导致变换漂移。
+
+### 修复（惈app/services/transform_engine.py惉）
+- 新增 惈_pyproj_crs_for(db, res, fallback)惉：当 惈res.is_custom惉 时从 惈spatial_ref_sys惉 按 SRID 查回注册（纠正后）的 惈proj4text惉 作为 pyproj 权威定义，确保 pyproj 与 PostGIS 惈ST_Transform惉 用完全一致的（纠正后）定义。
+- 惈_resolve_generic惉/惈_resolve_custom惉 的 惈is_custom惉 分支改用 惈_pyproj_crs_for惉 取纠正后定义（原文不可用→回退）。
+- 新增回归测试 惈tests/test_transform_engine.py::test_false_origin_swap_must_use_corrected_proj4惉。
+
+### 验证
+- **修复前**：样例 惈.prj惉 原文变换 6 要素→惈lon≈150.9°惉（漂移太平洋，错）；**修复后**：6 要素全部成功，落在上海 惈(121.281, 30.825)惉，与内置定义差异仅 惈Δlon=0.0002°惉（中央经线 121.2751921 vs 121.275 的微系统差，可接受）。
+- 样例 ZIP 的 惈.prj惉 识别（惈srid=918073惉/惈custom=True惉）端到端验证正确。
+- 回归：惈test_transform_engine惉/惈test_crs_detection_zip惉/惈test_feature_store_transform惉 合 26 用例全过（惈test_mdb_integration惉 因 pyodbc 缺失为既有环境问题，与本次无关）。
+---
+
+## v2.13.0 — 统一坐标变换引擎 + 手动输入坐标系修复 (2026-08-28)
+
+**类型**: 功能重构 + Bug 修复
+
+### 变更内容
+
+1. **新增统一坐标变换引擎**（`app/services/transform_engine.py`）：
+   - `ResolvedCRS`：统一解析结果（`srid` 落库/审计 + `pyproj_crs` 交 pyproj 变换），根因是 pyproj 无法识别自定义 SRID 注册号（`EPSG:918984` 报错），故自定义投影坐标系用 **WKT/proj4 原文** 直接可解析。
+   - `resolve_transform_crs()`：统一 CRS 解析，复用 `custom_crs.resolve_ingest_srid_async` 权威链路，兼容 `Custom:code`、纯数字（`4326`）、`EPSG:xxxx`、中文别名（`国家2000`）、WKT、proj4、URN；无法解析回退 4326 并标记 `source=fallback-*`。
+   - `transform_geometry()`：变换前后坐标域校验（地理源超出 ±180/±90 → 告警「疑为投影误标」；目标地理越界 → 告警），保留 Z 维，深拷贝不污染输入；`always_xy=True` 规避轴序颠倒。
+   - `TransformStats`（total/transformed/failed/skipped/warnings）与 `transform_feature_dict/list`、`transform_db_features`（跨三表读取+变换+统计）。
+2. **`spatial.py` `transform_spatial_features` 接入统一引擎**：源 CRS 缺省读 `sf.detected_crs`，解析失败（用户显式指定但无法解析）给出告警而非静默；响应新增 `skipped`/`failed`/`warnings` 字段。
+3. **修复「手动输入坐标系框无效」根因**：旧 `spatial.py` 用 `crs_transform.resolve_crs` 直接解析，无法处理 `Custom:` 前缀与自定义投影坐标系（如上海地方坐标系），静默回退 WGS84 → 手动输入不生效。现统一走 `resolve_transform_crs`，手动输入可真正参与数学变换。
+4. **前端 `index.html`**：`chkAlias()` 手动输入 `shanghaicity`/`shanghai_local`/`Custom:...` 时提示「自定义坐标系识别，将以注册 SRID 参与变换」；`doTx()` 结果展示 `skipped`/`failed` 统计与校验 `warnings`。
+5. **修复「坐标转换结果全为 `[Infinity, Infinity]`」关键 bug**（用户实测）：
+   - **根因**：数据为 CAD/DXF 投影米制大坐标（如规划范围 `3.4e7`），被当作 WGS84(4326) 地理源变换到 Web Mercator(3857) 时，pyproj 对域外坐标返回 `inf` 且**不抛异常**；旧 `_transform_xy` 无 inf/NaN 检测，把 `[inf, inf]` 当成功写入 → 产出全部 `[Infinity, Infinity]` 的损坏 GeoJSON。
+   - **修复**：`transform_geometry` 变换后新增 `_coords_finite()` 校验，结果含非有限值即返回 `None`（计入 `failed`），并给出「源/目标坐标系域不匹配，请核对源坐标系」告警；绝不产出含 inf 的损坏几何。`transform_db_features`/`transform_feature_list` 将此类要素计为 `failed`（而非 `transformed`）。
+   - **顺带修复**：`_transform_coord_tree` 对 GeometryCollection 因空 `coordinates` 提前返回、子几何从不被变换的 bug（现先递归子几何）。
+   - `spatial.py` 全部要素失败时 400 响应附带可诊断原因（含 warnings 与失败计数提示）。
+6. **写回路径收敛**（`feature_store.py`）：无调用者的 `transform_features_by_file` 复用统一引擎（`resolve_transform_crs` + `transform_geometry`），移除重复的裸 pyproj `_transform_coords`/`_transform_xy` 死代码；坐标域失败计入 `failed` 且不写回损坏几何。
+7. **新增单元测试** `tests/test_transform_engine.py`（17 用例）+ `tests/test_feature_store_transform.py`（4 用例，共 21 用例全过）：覆盖自定义 CRS WKT 解析/闭环、地理投影判定、Z 维保留、域校验告警、inf/NaN 拒绝（含 GeometryCollection）、批量失败统计、写回契约。
+
+---
+
+## v2.12.1 — MDB 几何解码与 CRS 修正 + 上传回填修复 (2026-08-28)
+
+**类型**: Bug 修复 + 功能增强
+
+### 变更内容
+
+1. **PGeo SHAPE BLOB 解码器**（新增 `app/services/esri_shapebin.py`）:
+   - 解析 ESRI Personal Geodatabase 的 `SHAPE` 列 BLOB（type 头 + bbox + parts/points + 可选曲线尾），
+     替代错误的 WKB 路径解析
+   - 类型 (raw & 0xFF) / flag (raw & 0xFFFFFF00) 校验：拒绝 WKB 伪装体（`0x00000101`）以触发 WKB 兜底
+   - 多边形环方向 shoelace 判定（`_ring_is_cw`，CW=外环 / CCW=空洞）：2 环 → Polygon 带洞
+     而非 MultiPolygon；无 CW 环时首环作外环，多 CW 环 → MultiPolygon
+2. **MDB CRS 提取**（`mdb_processor.py`）:
+   - 新增 `_load_crs_map()`：读 `GDB_GeomColumns`（TableName→SRID）× `GDB_SpatialRefs`（SRID→SRTEXT）
+   - `crs_srid` / `crs_wkt` 随表数据、`detected_crs`（ESRI WKT）随 stored_file 入库
+   - `data.py` MDB 分支接入 `_ingest_srid(sf, db)`：ESRI WKT（无 AUTHORITY）→ 自定义 SRID
+     （910000–998999, `AUTH_NAME='VCS-CUSTOM'`，如 967453）→ GK 米制坐标不再误存为 WGS84
+3. **`custom_crs.py::_fix_swapped_false_origin` 修复**:
+   - 旧启发式把合法的分带 GK false_easting（41,500,000 = 带号×1e6 + 500k）误判为交换的原点，
+     注册出 `x_0=0/y_0=41500000`，导致 `ST_Transform` 报 "Point outside of projection domain"
+   - 修复：`x0>0 且 (x0-500000)%1000000==0`（分带 GK 形式）时不做交换；上海地方系
+     （`x_0=-3,457,147.81`）不受影响
+4. **MDB 上传父记录元数据回填**（`data.py` MDB 分支）:
+   - 收集 `stats_by_file`，回填子记录 `feature_count`，聚合父记录
+     `feature_count` / `layer_count` / `detected_crs` / `geometry_type`
+   - 子记录 `file_data` 清空（保留 GeoJSON 字节即足够，原始 MDB 不落地）
+   - `db.expire_all()` 后 `await db.refresh(archive_record)`，修复 MissingGreenlet 崩溃
+5. **测试**: 新增 `tests/test_esri_shapebin.py`（12 tests，含真实坐标/环方向/WKB 拒绝）；
+   集成测试增至 28 项（含 SRID 断言）；全套 67 passed（不含 test_api.py 预存环境问题）
+
+### 新增文件
+- `app/services/esri_shapebin.py` — PGeo SHAPE BLOB 解码器
+- `tests/test_esri_shapebin.py` — 解码器单元测试 (12 tests)
+- `tests/fixtures/mdb/sample_migration.mdb` — 真实 MDB 样本（GDB_GeomColumns/SpatialRefs 齐备）
+- `tests/_e2e_upload_check.py` — 端到端上传验证脚本（vcs_test，幂等清理；断言 SRID≥910000 且质心落上海）
+
+### 版本追踪更新
+- `BASELINE.md` — v2.12.1
+- `CONTEXT.md` — v2.12.1
+- `deploy_linux.sh` — v2.12.1
+- `deploy_windows.bat` — v2.12.1
+- `restart.bat` — v2.12.1
+- `app/main.py` — version="2.12.1"
 
 ---
 

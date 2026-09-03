@@ -1,8 +1,8 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-08-27  
-> **当前版本**: v2.12.0
+> **最后更新**: 2026-09-02  
+> **当前版本**: v2.16.0
 
 ---
 
@@ -40,9 +40,9 @@
 ```
 空间质检/
 ├── app/
-│   ├── api/v1/              # 11 个路由模块 (~136 端点, 装饰器静态计数 + 1 WebSocket)
+│   ├── api/v1/              # 11 个路由模块 (~138 端点, 装饰器静态计数 + 1 WebSocket)
 │   │   ├── router.py        # 路由聚合入口
-│   │   ├── convert.py       # 格式转换 (6 endpoints)
+│   │   ├── convert.py       # 格式转换 + 任务管理 (7 endpoints) — v2.14 批量硬删除
 │   │   ├── admin.py         # API Key/分组管理 (12 endpoints)
 │   │   ├── batch.py         # 批量转换 (5 endpoints)
 │   │   ├── quality.py       # 质检报告 (7 endpoints)
@@ -54,7 +54,7 @@
 │   │   ├── spatial.py       # 空间操作 (5 endpoints) — v2.11 transform_results
 │   │   ├── source_data.py   # 源数据管理 (12 endpoints)
 │   │   └── ws.py            # WebSocket 实时推送 (1 endpoint)
-│   ├── services/            # 31 个服务模块 (顶层 25 + quality 子包 6)
+│   ├── services/            # 29 个服务模块 (顶层 23 + quality 子包 6)
 │   │   ├── quality/         # 质检子包 (6 files)
 │   │   │   ├── rule_engine.py    # 规则执行引擎
 │   │   │   ├── rule_generator.py # 规则自动生成
@@ -70,7 +70,6 @@
 │   │   ├── spatial_query.py      # 空间查询
 │   │   ├── feature_store.py      # 要素存储管理
 │   │   ├── topology_checker.py   # 拓扑检查
-│   │   ├── validation_pipeline.py # 校验流水线
 │   │   ├── structure_analyzer.py # 结构分析
 │   │   ├── attribute_processing.py # 属性处理
 │   │   ├── gdb_processor.py      # GDB 文件处理
@@ -79,16 +78,11 @@
 │   │   ├── quality_exporter.py   # 质检报告导出
 │   │   ├── script_generation.py  # ogr2ogr 脚本生成
 │   │   ├── data_standard_parser.py # 数据标准解析
-│   │   ├── data_dedup.py         # 数据去重
-│   │   ├── storage_tier.py       # 存储分层
-│   │   ├── version_control.py    # 版本控制
-│   │   ├── incremental_sync.py   # 增量同步
 │   │   ├── progress_tracker.py   # 进度追踪
-│   │   ├── audit_logger.py       # 审计日志
-│   │   ├── webhook.py            # Webhook 回调
-│   │   ├── obj_parser.py         # OBJ 3D 解析
 │   │   ├── dwg_converter.py      # DWG→DXF 转换 (LibreDWG dwg2dxf 集成)
-│   │   └── mdb_processor.py      # MDB 处理 (ESRI Personal Geodatabase, pyodbc)
+│   │   ├── esri_shapebin.py      # PGeo SHAPE BLOB 解码器 (v2.12.1, 类型/flag 校验 + 环方向)
+│   │   ├── mdb_processor.py      # MDB 处理 (ESRI Personal Geodatabase, pyodbc; v2.12.1 CRS 提取)
+│   │   └── transform_engine.py   # 统一坐标变换引擎 (v2.13, ResolvedCRS + 域校验 + 失败统计)
 │   ├── models/              # 34 个模型类 (映射 32 张表)
 │   ├── schemas/             # Pydantic 请求/响应模型
 │   ├── core/                # 15 个核心模块
@@ -102,7 +96,6 @@
 │   │   ├── logging_setup.py # 结构化日志
 │   │   ├── rate_limit.py    # 速率限制
 │   │   ├── security_middleware.py # 安全响应头
-│   │   ├── services.py      # 服务注册
 │   │   ├── temp_cleanup.py  # 临时文件清理
 │   │   └── trace_middleware.py # 请求追踪
 │   ├── workers/             # Celery 任务
@@ -113,15 +106,16 @@
 │   ├── db/
 │   │   └── session.py       # 异步数据库会话
 │   ├── frontend/            # SPA 前端
-│   │   ├── index.html       # 主页面
+│   │   ├── index.html       # 主页面（v2.16 起主脚本外置）
+│   │   ├── app.js           # 前端主逻辑（v2.16 抽出，原内联 script 5846→1594 行）
 │   │   └── test.html        # API 测试台
 │   ├── config.py            # 应用配置 (pydantic-settings)
 │   └── main.py              # FastAPI 入口
 ├── alembic/                 # 数据库迁移
-├── scripts/                 # 初始化/调试/迁移脚本
+├── scripts/                 # 初始化/调试/迁移/冒烟脚本（含 smoke_convert.py）
 ├── tools/libredwg/          # LibreDWG v0.14 win64 二进制 (dwg2dxf.exe + 运行时 DLL)
-├── tests/                   # pytest 测试套件
-├── docs/                    # 设计文档（revision_history + qc_redesign_v5 + archive/）
+├── tests/                   # pytest 测试套件（含 e2e/ 浏览器级回归）
+├── docs/                    # 设计文档（revision_history + adr/ADR-0001 + review_v2.16.0 + archive/）
 ├── data/                    # 运行时数据 (uploads/outputs/quality_reports)
 ├── docker-compose.yml       # 容器编排
 ├── Dockerfile               # 多阶段构建
@@ -609,15 +603,16 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 
 ---
 
-## 4. API 端点清单 (~139 endpoints, 装饰器静态计数)
+## 4. API 端点清单 (~140 endpoints, 装饰器静态计数)
 
-### 4.1 格式转换 `/api/v1/convert` (6)
+### 4.1 格式转换 `/api/v1/convert` (7)
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | POST | `/convert` | 上传文件并提交转换任务 |
 | GET | `/jobs/{job_id}` | 查询任务详情 |
 | GET | `/jobs` | 列出任务(分页) |
-| DELETE | `/jobs/{job_id}` | 取消/删除任务 |
+| DELETE | `/jobs/{job_id}` | 取消任务（软删除，置为 CANCELLED） |
+| POST | `/jobs/delete` | 批量硬删除任务（仅终态 success/failed/cancelled，运行中拒绝；删除磁盘目录与质检报告）— v2.14 |
 | POST | `/detect` | 格式检测(不完整上传) |
 | GET | `/capabilities` | 查询支持的格式和CRS |
 
@@ -715,6 +710,7 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/data-standards-v2` | 列出标准(分页) |
+| GET | `/data-standards-v2/stats` | 标准汇总统计 v2.15（标准/分类/状态/层组/表/字段/字典/字典项/版本，scope 隔离） |
 | POST | `/data-standards-v2` | 创建标准 |
 | GET | `/data-standards-v2/{id}` | 标准详情(完整树) |
 | PUT | `/data-standards-v2/{id}` | 更新标准 |
@@ -793,9 +789,9 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 ### 4.9 空间操作 `/api/v1/spatial` (5) — v2.11 扩展
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| POST | `/spatial/{file_id}/transform` | CRS 坐标变换（**v2.11 结果写入 transform_results 表，不再原地修改要素**） |
+| POST | `/spatial/{file_id}/transform` | CRS 坐标变换（**v2.11 结果写入 transform_results 表，不再原地修改要素**；**v2.13 接入统一变换引擎**，启用 `resolve_transform_crs` 解析，支持 `Custom:` 前缀/纯数字/中文别名/WKT/proj4，响应新增 `skipped`/`failed`/`warnings` 统计与坐标域校验告警） （bugfix09）转换结果写入时附目标 crs 声明（RFC7946 缺眡即 WGS84） |
 | GET | `/spatial/transform-results` | 坐标转换结果列表（分页、按文件筛选） |
-| GET | `/spatial/transform-results/{result_id}/download` | 下载转换后 GeoJSON 文件 |
+| GET | `/spatial/transform-results/{result_id}/download` | 下载转换结果，`format` 三选一 geojson/shp/gpkg（默认 geojson）。下载时对历史结果自动补/纠正目标 CRS（标准 EPSG 用 EPSG URN，自定义 SRID ≥910000 用 VCS-CUSTOM，避免无效 EPSG URN）；shp 打包 zip 且 `.prj` 取 `spatial_ref_sys.srtext` 完整保留自定义投影（shanghaicity 等） |
 | DELETE | `/spatial/transform-results/{result_id}` | 删除转换结果 |
 | POST | `/spatial/{file_id}/repair` | 几何修复 |
 
@@ -838,16 +834,16 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 ### 5.2 核心服务 `services/`
 | 模块 | 职责 |
 |------|------|
-| `format_detection.py` | 格式自动检测 — GDB/SHP/GeoJSON/KML/DXF/DWG/DGN/MDB 识别（MDB 通过 Magic Bytes `Standard Jet DB` + 扩展名识别，分类为空间格式；DWG 要素解析经 dwg_converter 转换，DGN V7 直接解析、V8 缺 ODA 驱动时优雅降级） |
+| `format_detection.py` | 格式自动检测 — GDB/SHP/GeoJSON/KML/DXF/DWG/DGN/MDB 识别（MDB 通过 Magic Bytes `Standard Jet DB` + 扩展名识别，分类为空间格式；DWG 要素解析经 dwg_converter 转换，DGN V7 直接解析、V8 缺 ODA 驱动时优雅降级；**v2.13-bugfix SHP CRS 检测：`_extract_crs` 依赖同目录同名 `.prj`，ZIP 解压链路由 `data.py._detect_and_populate` 的 `companion_contents` 参数把 `.dbf/.shx/.prj/.cpg` 等一并写入临时目录，避免 `.prj` 缺失致 `detected_crs=None` → SRID 回退 4326**） |
 | `geometry_repair.py` | 几何修复 — buffer(0) + make_valid |
 | `crs_transform.py` | 坐标系变换 — pyproj 投影转换 |
 | `custom_crs.py` (v2.10.5) | 自定义坐标系 SRID 解析/注册 — 无 EPSG 编码的投影坐标系确定性分配 SRID 910000~998999（SHA-256，跨进程稳定）并幂等注册 spatial_ref_sys；含假东/假北互换检测纠正（PostGIS 优先读 srtext，故 WKT/proj4 双修正 + 旧行自愈）、坐标域合理性校验、入库 SRID 防线（地理坐标系下坐标超 ±180/±90 告警） |
+| `export_service.py` (v2.13-bugfix) | 转换结果导出 — 基于 fiona(GDAL/OGR) 实时将 `transform_results.output_data`(GeoJSON) 导出为 GeoJSON / Shapefile(zip) / GeoPackage；SHP `.prj` 用 `spatial_ref_sys.srtext`(WKT) 完整保留自定义投影（shanghaicity 等）、`.dbf` UTF-8 编码中文不丢；同步库在事件循环外线程池执行；`_inject_crs_member` 对自定义 SRID(>=910000) 用 VCS-CUSTOM 命名空间、标准 EPSG 用 `urn:ogc:def:crs:EPSG::<srid>` |
 | `spatial_loader.py` | 空间数据入库 — 要素分表写入 PostGIS；格式路由按扩展名（未知格式走 Fiona 嗅探，不猜测默认格式）；DWG 路径含 CAD 闭合多段线→面语义还原（`_cad_lines_to_polygons`） |
 | `spatial_query.py` | 空间查询 — GeoJSON 输出 |
 | `feature_store.py` | 要素存储管理 — 分区表操作 |
 | `topology_checker.py` | 拓扑检查 — 自相交/重叠/间隙/极大面/极小面检测(v2.10.1 移除 api_key_id 过滤，仅用 stored_file_id；**v2.10.3 面积/距离/长度返回真实米制，前端 km² 输入 ×1e6 转 m²，修正默认阈值 max_area=1e10 / min_area=0.01**；**v2.10.4 改 `ST_Transform(geom,4326)::geography` 为平面投影 `ST_Transform(geom,4549)`（CGCS2000/3度GK，米制），彻底规避 geography 球面面积 `area < 0.0` 致 T09 面裂隙查询抛 InternalServerError 并级联拖垮整次质检 → 500；T03/T04/T06/T07/T08/T09 增加 try/except + db.rollback 隔离，单规则异常不再中断整次检查**；**v2.10.5 米制量算策略重构：硬编码 4549 替换为 `MetricStrategy` 运行期自适应 —— ①原生 SRID 为米制投影 → 原生量算零变换(mode=native)；②地理坐标系 → 按数据质心动选 UTM 带 EPSG:326xx/327xx(mode=utm)；③无法判定 → 兜底 4549(mode=legacy)。修复上海地方坐标系文件误标 4326 时 "transform: Invalid coordinate (2049)" 拖垮 T03/T04/T05/T06/T07/T08/T09 的问题；T05 微短线顺带修复原用度数长度对比米制阈值的单位错配**；**v2.10.5 图层圈定：`run_topology_checks(layer_names=...)` 全部 14 个查询点贯通（9 处 ORM 附加 where + 5 处原生 SQL `_sql_clause` + ANY(:layers)），圈定后所有规则（含 T6-T9 空间关系类）仅在所选图层要素集内计算；None/空=全部图层**；**v2.10.5附7 planar 平面量算模式：无 CRS 的 CAD 本地平面坐标（如 DWG X∈[2.7万],Y∈[-1900]）被盲标 4326 后单点选带产出荒谬 UTM 带（EPSG:32760）致全量 ST_Transform 报 Invalid coordinate 拖垮 T03/T04/T06/T09 —— 新增 mode=planar（零变换直接量算）；`_utm_strategy_for_data` 改全量 bbox 度域校验（任一角 |lon|>180 或 |lat|>90 → planar + 告警）；legacy(4549) 路径全部退役改 planar（对 SRID=0 数据 transform 本就必炸）**) |
 | `api/v1/quality.py` / `api/v1/data.py` | 质检 API 端点。**v2.10.4 修复 `MissingGreenlet` → 500**：`run_quality_check` 运行期间 AsyncSession 会过期 `sf`(StoredFile) 属性，原代码在构建报告时访问 `sf.original_name` 触发同步懒加载（异步会话禁止同步 IO）→ 500；改为加载 `sf` 后立即缓存 `file_name`，上传端点 `db.expire_all()` 前同样缓存文件名 |
-| `validation_pipeline.py` | 校验流水线 — 多步骤校验编排 |
 | `structure_analyzer.py` | 结构分析 — 图层/字段结构解析 |
 | `attribute_processing.py` | 属性处理 — 类型转换/编码处理 |
 | `gdb_processor.py` | GDB 处理 — ESRI Personal GDB 解析 |
@@ -856,18 +852,14 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 | `quality_exporter.py` | 报告导出 — GeoJSON/Excel 违规导出 |
 | `script_generation.py` | 脚本生成 — ogr2ogr 命令行生成 |
 | `data_standard_parser.py` | 标准解析 — Excel/JSON 标准导入解析 |
-| `data_dedup.py` | 数据去重 — 文件哈希去重 |
-| `storage_tier.py` | 存储分层 — BYTEA/文件系统分层 |
-| `version_control.py` | 版本控制 — 标准版本快照/回滚 |
-| `incremental_sync.py` | 增量同步 — 差异更新 |
 | `progress_tracker.py` | 进度追踪 — WebSocket 进度推送 |
-| `audit_logger.py` | 审计日志 — 操作审计记录 |
-| `webhook.py` | Webhook — 任务完成回调 |
 | `obj_parser.py` | OBJ 解析 — 3D 模型解析 |
 | `dwg_converter.py` (v2.10.5) | DWG→DXF 转换 — 调用 LibreDWG dwg2dxf（`tools/libredwg/`，120s 超时），供 spatial_loader 实现 DWG 要素提取；工具缺失/转换失败优雅降级为空 |
-| `mdb_processor.py` (v2.12) | MDB 处理 — ESRI Personal Geodatabase 读取（pyodbc + MS Access Driver），提取空间表为 GeoJSON features；支持 WKB/WKT 两种几何存储格式 |
-| `feature_store.py` | 要素存储管理 — 分区写入/预览查询；**v2.10.5 新增 `aggregate_layer_stats()`**：三分区表 GROUP BY 实时聚合 → stored_file_layers DELETE+INSERT 幂等落表 + update() 刷新文件级三维计数（绕过身份映射）；上传/合并/reindex 四路径挂接，全部 `begin_nested()` SAVEPOINT 隔离，聚合失败不拖垮主事务；**v2.10.6 `transform_features_by_file` / `repair_features_by_file` 事务重构**：移除内部 `commit()`（由调用方统一管理事务），移除 `api_key_id` 过滤（文件级权限已在 API 端校验），修复与后续元数据更新的事务冲突 |
+| `esri_shapebin.py` (v2.12.1) | PGeo SHAPE BLOB 解码器 — 解析 `SHPT_GENERAL*` 二进制几何为 GeoJSON；类型/flag 校验拒绝 WKB 伪装体（`0x00000101`），WKB/WKB 字符串直通；多边形环方向 shoelace 判定（CW=外环/CCW=空洞），2 环 → Polygon+holes 而非 MultiPolygon |
+| `mdb_processor.py` (v2.12) | MDB 处理 — ESRI Personal Geodatabase 读取（pyodbc + MS Access Driver），提取空间表为 GeoJSON features；支持 WKB/WKT/shapebin(PGeo) 几何存储格式；**v2.12.1 新增 `_load_crs_map()`**：读取 `GDB_GeomColumns`（TableName→SRID）× `GDB_SpatialRefs`（SRID→SRTEXT 的 ESRI WKT），`detected_crs` 随 stored_file 入库，使 GK 米制坐标避免被误存为 WGS84 |
+| `feature_store.py` | 要素存储管理 — 分区写入/预览查询；**v2.10.5 新增 `aggregate_layer_stats()`**：三分区表 GROUP BY 实时聚合 → stored_file_layers DELETE+INSERT 幂等落表 + update() 刷新文件级三维计数（绕过身份映射）；上传/合并/reindex 四路径挂接，全部 `begin_nested()` SAVEPOINT 隔离，聚合失败不拖垮主事务；**v2.10.6 `transform_features_by_file` / `repair_features_by_file` 事务重构**：移除内部 `commit()`（由调用方统一管理事务），移除 `api_key_id` 过滤（文件级权限已在 API 端校验），修复与后续元数据更新的事务冲突；**v2.13 `transform_features_by_file` 写回路径收敛到统一引擎**（`resolve_transform_crs` + `transform_geometry`），移除重复裸 pyproj `_transform_coords`/`_transform_xy` 死代码，坐标域失败计入 `failed` 不写回损坏几何 |
 | `spatial_loader.py` | 空间数据入库；**v2.10.5 新增 `_promote_cad_layers()`**：DXF/DWG 要素属性 Layer 提升为 feature.layer_name（fiona 对 CAD 恒报 'entities'）；DXF 直传路径补挂 `_cad_lines_to_polygons`（修复闭合多段线不转面缺陷，与 DWG→DXF 链路同语义） |
+| `transform_engine.py` (v2.13) | **统一坐标变换引擎** — 汇总此前分散的变换逻辑，提供单一入口：`resolve_transform_crs()` 统一解析 CRS（复用 `custom_crs.resolve_ingest_srid_async` 权威链路，返回 `ResolvedCRS`，`srid` 供落库审计、`pyproj_crs` 供 pyproj 变换，自定义投影坐标系用 WKT 原文使 pyproj 直接可解析）；`transform_geometry` 变换前后坐标域校验（识别投影误标地理源、目标越界）+ **inf/NaN 拒绝**（结果含非有限值返回 None 计入 failed，杜绝 `[Infinity, Infinity]` 损坏几何）+ 失败统计；GeometryCollection 子几何正确递归；`TransformStats`（total/transformed/failed/skipped/warnings）；`transform_feature_dict/list` 批量接口；`transform_db_features` 跨三表读取+变换+统计。修复「手动输入坐标系无效」根因（旧 `spatial.py` 用 `resolve_crs` 无法解析 `Custom:` 前缀与自定义投影系，静默回退 WGS84） （v2.13.0-bugfix02）自定义 SRID 时从 spatial_ref_sys 复用注册(纠正后) 的 proj4text 作为 pyproj 定义（解决上海城建 假东/假北互换、变换漂移到太平洋的 bug）|
 
 ---
 
@@ -885,12 +877,9 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 | `fix_gdb_metadata.py` | GDB 元数据修复 | 数据修复 |
 | `cleanup_gdb.py` | GDB 清理 | 数据清理 |
 | `cleanup_orphan_data.py` | 孤儿数据清理 | 数据清理 |
-| `find_gdb.py` | GDB 文件查找 | 调试 |
-| `debug_fiona.py` | Fiona 调试 | 调试 |
-| `debug_gdb.py` | GDB 调试 | 调试 |
-| `debug_shapely.py` | Shapely 调试 | 调试 |
 | `repair_feature_srid.py` (v2.10.5) | 存量要素 SRID 修复 — 对比源文件 CRS 与要素实际 SRID，重标误标数据 + 补全元数据 + 注册自定义坐标系；默认 dry-run，`--apply` 执行，`--file-id` 过滤 | 数据修复 |
 | `backfill_layer_stats.py` (v2.10.5) | 「图层 × 几何类型」统计存量回填 — 从三分区表聚合重建 stored_file_layers + 文件级三维计数；幂等可重复执行；默认 dry-run，`--apply` 执行，`--file-id` 过滤 | 数据回填 |
+| `create_test_db.py` (2026-09-01) | 测试库初始化 — 幂等创建 `vcs_test` + 启用 PostGIS（asyncpg + sync URL，`--url` 可覆盖） | 测试环境准备 |
 
 ---
 
@@ -919,7 +908,6 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 | `logging_setup.py` | 结构化日志 — structlog 配置 |
 | `rate_limit.py` | 速率限制 — slowapi 配置 |
 | `security_middleware.py` | 安全响应头 — CSP/HSTS 等 |
-| `services.py` | 服务注册 — 服务实例管理 |
 | `temp_cleanup.py` | 临时文件清理 — 定期清理 |
 | `trace_middleware.py` | 请求追踪 — TraceID 注入 |
 
@@ -948,7 +936,8 @@ CELERY_RESULT_BACKEND=redis://localhost:6379/1
 
 # 安全
 SECRET_KEY=change-me-in-production
-ADMIN_INIT_KEY=admin-init-change-me
+# 引导密钥（v2.15.1 起强制）：必须为强随机值；缺失/弱口令时应用拒绝启动
+ADMIN_INIT_KEY=<replace-with-strong-random-key>
 
 # 应用
 MAX_UPLOAD_SIZE_MB=500
@@ -975,13 +964,14 @@ SANDBOX_LIMIT=1000
 > `docs/` 采用**精简主目录 + archive 归档**结构。  
 > 历史详细文档已归档至 `docs/archive/`，主目录仅保留汇总和最终交付物。
 
-### 主目录结构（2026-08-21 清理后）
+### 主目录结构（2026-09-01 清理后）
 
 ```
 docs/
-├── revision_history.md      # 版本修订记录汇总（v2.1 → v2.10.2 全版本摘要）
+├── revision_history.md      # 版本修订记录汇总（v2.1 → v2.15.0 全版本摘要）
 ├── qc_redesign_v5.html      # 最终质检页设计原型（v2.6 实现依据）
-└── archive/                  # 历史归档（35 个文件）
+├── stage_report_2026-09-01.md # 项目审查报告 + 清理日志 + 优化建议（2026-09-01）
+└── archive/                  # 历史归档（38 个文件）
     ├── revision_v2_*.md      # 各版本详细修订记录（12 个）
     ├── technical_spec_*.md   # 技术方案（4 个）
     ├── test_manual_*.md      # 测试手册（8 个）
@@ -989,7 +979,11 @@ docs/
     ├── proposal_*.md         # 功能提案
     ├── *-refactor-plan.md    # 重构方案（2 个）
     ├── data-ingestion.md     # 数据入库方案
-    └── environment-notes.md  # 环境说明
+    ├── environment-notes.md  # 环境说明
+    └── legacy_root/          # 2026-09-01 由根目录归档的旧版文档（8 个）
+        ├── overview.md  DEMO.html  VCS_项目进度汇报.html
+        ├── VCS_技术方案.md  VCS_数据标准存储重构方案.md  VCS_质检工作台优化方案.md
+        └── VCS_项目修订全纪录.md  VCS_优化实施记录.md
 ```
 
 ### 文档规则
@@ -1116,15 +1110,31 @@ vcs_net (bridge)
 
 ```
 tests/
-├── test_api.py                    # API 集成测试 + 服务单元测试
-└── test_format_normalization.py   # 几何类型归一化单元测试
+├── conftest.py                       # 共享测试基础设施（engine/test_db/client/api_key_header）
+├── test_api.py                       # API 集成测试 + 服务单元测试（vcs_test 库，34 用例）
+├── test_format_detection_mdb.py      # MDB 格式检测单元测试
+├── test_mdb_processor.py             # MDB processor 单元测试
+├── test_upload_mdb.py                # MDB 上传流程测试
+├── test_crs_detection_zip.py         # ZIP CRS 探测
+├── test_esri_shapebin.py             # PGeo SHAPE BLOB 解码器
+├── test_feature_store_transform.py   # 要素存储变换
+├── test_format_normalization.py      # 几何类型归一化单元测试
+├── test_transfer_engine.py / test_export_service.py / test_transform_result_crs.py  # 变换/导出
+└── integration/
+    ├── test_mdb_integration.py       # MDB 集成（无测试文件时自动跳过）
+    └── (fixtures/mdb/ 测试数据目录)
 ```
+
+`tests/conftest.py`（2026-09-01 新增）承载共享 `_test_engine`/`_TestSession`/`override_get_db`/
+`test_db`/`client`/`api_key_header`：`test_db`（session 级，非 autouse）在 yield 前设置
+`app.dependency_overrides[get_db]` + `create_all`，yield 后 `drop_all` + 清除 override——
+消除 test_api.py 此前模块顶层 import 副作用，integration 测试不受污染。
 
 ### 测试数据库
 
 - **独立测试库**: `vcs_test` (不污染生产库 `vcs_db`)
 - **需要 PostGIS**: JSONB / PostGIS Geometry / LIST 分区表
-- **初始化**: `scripts/create_test_db.py` (如存在)
+- **初始化**: `scripts/create_test_db.py`（幂等：建库 + 启用 PostGIS，需 sync DB 可用）
 
 ### 测试分类
 
@@ -1145,16 +1155,21 @@ tests/
 
 ```bash
 # 需要先启动 PostgreSQL + Redis
-pytest tests/ -v                          # 详细输出
-pytest tests/ -v --cov=app               # 覆盖率
-pytest tests/ -v --cov=app --cov-report=xml  # XML 报告
+.venv\Scripts\python.exe -m pytest tests/ -v                      # 详细输出（全量 144 passed）
+.venv\Scripts\python.exe -m pytest tests/ -v --cov=app           # 覆盖率
+.venv\Scripts\python.exe -m pytest tests/ -v --cov=app --cov-report=xml  # XML 报告
 ```
+
+> 2026-09-01 已修复预存测试缺陷：conftest 共享 fixture 消除 override 副作用
+> （全量 144 passed）；`critical_fields_status` 由 `quality_checker._analyze_critical_fields_legacy`
+> 填充（缺失→present=False）；`TestQuality` 2 用例端点改为 `/api/v1/quality/check/upload`。
 
 ### 测试配置
 
 - **Celery 同步模式**: `task_always_eager=True` (不依赖 Redis/Worker)
 - **异步测试**: pytest-asyncio
-- **Fixtures**: 自动创建/销毁测试库表
+- **loop scope**: `pytest.ini` 统一 `asyncio_default_test_loop_scope=session` / `asyncio_default_fixture_loop_scope=session`（修复 Windows ProactorEventLoop 下模块级 async engine "Event loop is closed"）
+- **Fixtures**: `tests/conftest.py` 提供共享 `test_db`（session 级自动建表/销毁 + override 设置/清除）、`client`（httpx AsyncClient）、`api_key_header`（真实入库的 API Key）
 
 ---
 
@@ -1201,10 +1216,29 @@ pytest tests/ -v --cov=app --cov-report=xml  # XML 报告
 
 ```yaml
 DATABASE_URL: postgresql+asyncpg://vcs:testpass@localhost:5432/vcs_test
+DATABASE_URL_SYNC: postgresql://vcs:testpass@localhost:5432/vcs_test
 REDIS_URL: redis://localhost:6379/0
-API_KEY_INIT: test-init-key
+ADMIN_INIT_KEY: <strong-random>   # 注意变量名是 ADMIN_INIT_KEY（非 API_KEY_INIT）
 DEBUG: "true"
 ```
+
+### 覆盖率基线（v2.15.1 建立，v2.16.0 路由级测试补足）
+
+- **当前基线**: 44% 总覆盖率（`pytest --cov=app`，180 例通过，12.3s）
+- **门槛**: `--cov-fail-under=25`（写入 `pytest.ini` addopts，本地与 CI 一致，低于即失败）
+- **v2.16.0 路由级测试成果**:
+  - 新增 `tests/test_data_routes.py`（15 例）：`data.py` 查询/CRUD/统计/下载/批量/删除/范围隔离
+  - 新增 `tests/test_standard_v2_routes.py`（17 例）：标准/层组/表/字段/字典/字典项/字段-字典关联/版本/发布/导入/导出/模板
+  - **`data_standard_v2.py` 14% → 32%**（达标，已冲至阈值以上）
+  - **`data.py` 13% → 18%**（查询/CRUD 全覆盖；上传解析块 291-1317 行仍未覆盖，见下）
+- **弱覆盖重灾区（待补）**: `data.py` 上传解析块（需 GDAL/fiona 沙箱集成夹具）、`services/spatial_query.py` 0%、`services/quality/rule_engine.py` 0%、`api/v1/ws.py` 14%
+- **策略**: 门槛设低（25%）以先锁定 CI 回归能力，后续分区拉高。
+
+### 全链路冒烟
+
+- **脚本**: `scripts/smoke_convert.py`（健康检查→任务提交→轮询→终态→清理；`--admin-key` / `VCS_SMOKE_ADMIN_KEY` 传参）
+- **CI**: `.github/workflows/ci.yml` 新增 `smoke` job（`docker compose up --build --wait` 起 api+worker+postgres+redis 后跑脚本）
+- **语义**: 任务进入终态（success/failed/cancelled）即视为链路打通；`pending` 卡死算失败。转换执行成败取决于环境 GDAL/worker 是否可用。
 
 ### 安全扫描
 
@@ -1219,10 +1253,10 @@ DEBUG: "true"
 
 ### 当前版本
 
-- **CONTEXT.md**: v2.12.0
-- **deploy_linux.sh**: v2.12.0
-- **deploy_windows.bat**: v2.12.0
-- **restart.bat**: v2.12.0
+- **CONTEXT.md**: v2.16.0
+- **deploy_linux.sh**: v2.16.0
+- **deploy_windows.bat**: v2.16.0
+- **restart.bat**: v2.16.0
 
 ### 版本追踪位置
 
@@ -1244,8 +1278,22 @@ DEBUG: "true"
 4. [ ] `deploy_windows.bat` — 标题版本号
 5. [ ] `restart.bat` — 标题版本号
 6. [ ] `app/main.py` — FastAPI version 字段
-7. [ ] 如有数据库变更 — `alembic` 迁移脚本
-8. [ ] 如有新功能 — 更新 BASELINE.md 对应章节
+7. [ ] `docs/revision_history.md` — 追加当前版本修订条目
+8. [ ] 如有数据库变更 — `alembic` 迁移脚本
+9. [ ] 如有新功能 — 更新 BASELINE.md 对应章节
+
+---
+
+## 17. 技术债追踪
+
+> 理由、权衡与拆分路线详见 `docs/adr/ADR-0001-route-split-needs-tests-first.md`。
+
+| 债务 | 描述 | 路线 |
+|------|------|------|
+| 巨型路由文件 | `api/v1/data.py`(2357 行) / `api/v1/data_standard_v2.py`(3645 行) | 先补路由级测试（依托覆盖门槛分批提升），再按小节切为 `api/v1/<x>/` 包子模块；每小节独立提交+绿测试 |
+| 路由级覆盖空白 | `data.py` 13%、`data_standard_v2.py` 14%（仅 stats 有测试） | 目标先提至 30%+，重点补 `/data/{id}` 族与标准 CRUD |
+| 前端 CDN 依赖 | `index.html` 依赖 unpkg Leaflet（css+js） | 视离线部署需求决定是否内联（v2.16 起主脚本已外置 app.js） |
+| 批量 `except Exception` | 全库 100+ 处吞异常 | 区分业务错误码与 5xx 完整 traceback；best-effort 用 `contextlib.suppress` |
 
 ---
 

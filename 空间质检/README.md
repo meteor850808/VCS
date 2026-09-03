@@ -727,7 +727,7 @@ curl -X POST -H "X-API-Key: vcs_xxx" http://127.0.0.1:45679/api/v1/quality-rules
 |---|---|---|
 | `DATABASE_URL` | `sqlite+aiosqlite:///...` | PostgreSQL 连接串（async） |
 | `REDIS_URL` | `redis://localhost:6379/0` | Redis 连接串 |
-| `ADMIN_INIT_KEY` | `admin-init-change-me` | 管理接口密钥 |
+| `ADMIN_INIT_KEY` | （必填，无默认） | 管理接口密钥；缺失/弱口令应用拒绝启动（v2.16 起） |
 | `MAX_UPLOAD_SIZE_MB` | 500 | 单文件最大上传（MB） |
 | `MAX_DATA_STORE_SIZE_MB` | 200 | 数据存储文件最大（MB） |
 | `MAX_BATCH_SIZE` | 50 | 批量转换最大文件数 |

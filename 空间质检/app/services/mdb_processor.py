@@ -5,7 +5,8 @@
 设计说明：
 - MDB 是 ESRI Personal Geodatabase 格式（.mdb），基于 Microsoft Access。
 - 使用 pyodbc + Microsoft Access Driver (ODBC) 连接读取。
-- 空间数据存储在 'Shape' / 'Geom' / 'Geometry' 列中（WKB 格式）。
+- 空间数据存储在 'Shape' / 'Geom' / 'Geometry' 列中，编码为
+  ESRI shapebin BLOB（即 shapefile 二进制片段），而非 OGC WKB。
 - 每个空间表提取为一组 GeoJSON features，用于后续入库 PostGIS。
 """
 
@@ -13,7 +14,19 @@ import json
 import logging
 from typing import Any
 
+from app.services.esri_shapebin import decode_esri_shapebin
+
 logger = logging.getLogger(__name__)
+
+# ESRI 系统表前缀/后缀（不包含用户空间数据）
+_ESRI_SYSTEM_PREFIXES = ('GDB_', 'MSys', 'SDE_')
+_ESRI_SYSTEM_SUFFIXES = ('_SHAPE_Index', '_Shape_Index', '_SHAPE_INDEX')
+
+
+def _is_esri_system_table(table_name: str) -> bool:
+    """判断是否为 ESRI 内建系统表（不包含用户空间数据）。"""
+    return (table_name.startswith(_ESRI_SYSTEM_PREFIXES)
+            or table_name.endswith(_ESRI_SYSTEM_SUFFIXES))
 
 
 def extract_mdb_features(mdb_path: str) -> list[dict[str, Any]]:
@@ -34,18 +47,20 @@ def extract_mdb_features(mdb_path: str) -> list[dict[str, Any]]:
         conn = pyodbc.connect(conn_str)
         cursor = conn.cursor()
 
+        crs_map = _load_crs_map(cursor)
+
         tables = [row.table_name for row in cursor.tables(tableType='TABLE')]
         logger.info(f"Found {len(tables)} tables in MDB: {tables}")
 
         for table_name in tables:
-            if table_name.startswith('MSys'):
+            if _is_esri_system_table(table_name):
                 continue
 
             try:
                 cursor.execute(f"SELECT * FROM [{table_name}]")
                 columns = [desc[0] for desc in cursor.description]
 
-                has_shape = any(col.lower() in ('shape', 'geom', 'geometry') for col in columns)
+                has_shape = any(_is_geometry_column(col) for col in columns)
                 if not has_shape:
                     logger.debug(f"Table {table_name} has no geometry column, skipping")
                     continue
@@ -57,9 +72,11 @@ def extract_mdb_features(mdb_path: str) -> list[dict[str, Any]]:
                     row_dict = dict(zip(columns, row))
 
                     shape_data = None
+                    shape_col = None
                     for col in columns:
-                        if col.lower() in ('shape', 'geom', 'geometry'):
+                        if _is_geometry_column(col):
                             shape_data = row_dict[col]
+                            shape_col = col
                             break
 
                     if shape_data is None:
@@ -70,7 +87,10 @@ def extract_mdb_features(mdb_path: str) -> list[dict[str, Any]]:
                         continue
 
                     properties = {k: v for k, v in row_dict.items()
-                                 if k.lower() not in ('shape', 'geom', 'geometry')}
+                                 if not _is_geometry_column(k)}
+
+                    # 修正 pyodbc 返回的 bytes 类型，确保 JSON 可序列化
+                    properties = _serializable_properties(properties)
 
                     features.append({
                         "type": "Feature",
@@ -81,11 +101,15 @@ def extract_mdb_features(mdb_path: str) -> list[dict[str, Any]]:
                 if features:
                     geometry_type = _detect_geometry_type(features)
 
+                    crs_srid, crs_wkt = crs_map.get(table_name, (None, None))
+
                     results.append({
                         "table_name": table_name,
                         "geometry_type": geometry_type,
                         "features": features,
-                        "fields": columns
+                        "fields": columns,
+                        "crs_srid": crs_srid,
+                        "crs_wkt": crs_wkt,
                     })
                     logger.info(f"Extracted {len(features)} features from table {table_name}")
 
@@ -100,6 +124,43 @@ def extract_mdb_features(mdb_path: str) -> list[dict[str, Any]]:
         raise
 
     return results
+
+
+def _load_crs_map(cursor) -> dict[str, tuple[int | None, str | None]]:
+    """从 GDB_GeomColumns × GDB_SpatialRefs 读取各空间表的坐标系。
+
+    返回 {table_name: (srid, srtext)}。GDB_GeomColumns 存放
+    TableName → SRID 映射；GDB_SpatialRefs 存放 SRID → SRTEXT (ESRI WKT)。
+
+    PGeo 坐标以投影米为单位直接存储（不经 FalseX/XYUnits 换算），
+    但坐标系定义（SRTEXT）必须随数据一起入库，否则 PostGIS 会误判为
+    WGS84 (4326) 导致下游变换错误。
+    """
+    result: dict[str, tuple[int | None, str | None]] = {}
+
+    # SRID → SRTEXT 字典
+    srid_to_srtext: dict[int, str] = {}
+    try:
+        cursor.execute("SELECT SRID, SRTEXT FROM GDB_SpatialRefs")
+        for srid, srtext in cursor.fetchall():
+            if srid is not None:
+                srid_to_srtext[int(srid)] = str(srtext or "")
+    except Exception as e:
+        logger.warning(f"Failed to read GDB_SpatialRefs: {e}")
+
+    # TableName → SRID 映射（只关心用户空间表）
+    try:
+        cursor.execute("SELECT TableName, SRID FROM GDB_GeomColumns")
+        for table_name, srid in cursor.fetchall():
+            if table_name is None:
+                continue
+            tname = str(table_name)
+            srid_int = int(srid) if srid is not None else None
+            result[tname] = (srid_int, srid_to_srtext.get(srid_int))
+    except Exception as e:
+        logger.warning(f"Failed to read GDB_GeomColumns: {e}")
+
+    return result
 
 
 def extract_mdb_to_stored_files(
@@ -140,6 +201,7 @@ def extract_mdb_to_stored_files(
         features = table_data["features"]
         geometry_type = table_data.get("geometry_type", "Unknown")
         fields = table_data.get("fields", [])
+        crs_wkt = table_data.get("crs_wkt")
 
         geojson_dict = {
             "type": "FeatureCollection",
@@ -170,34 +232,69 @@ def extract_mdb_to_stored_files(
             "file_format": "GeoJSON",
             "field_schema": {"fields": [{"name": f, "type": "string"} for f in fields]},
         }
+        # MDB 内部的坐标系定义（ESRI WKT，来自 GDB_SpatialRefs.SRTEXT）。
+        # 交给 resolve_ingest_srid 映射 EPSG 或注册自定义 SRID，
+        # 避免 GK 米制坐标被当作 WGS84 入库。
+        if crs_wkt:
+            stored_file_dict["detected_crs"] = crs_wkt
+
         results.append({"stored_file": stored_file_dict, "features": features})
 
     return results
 
 
+def _is_geometry_column(col: str) -> bool:
+    """判断是否为几何列。"""
+    return col.lower() in ('shape', 'geom', 'geometry')
+
+
+def _serializable_properties(properties: dict) -> dict:
+    """将属性值转换为 JSON 可序列化类型。
+
+    pyodbc 对某些字段（如 OLE Object 列）会返回 bytes，
+    直接 json.dumps 会失败，这里统一转换。
+    """
+    result = {}
+    for k, v in properties.items():
+        if isinstance(v, bytes):
+            result[k] = v.hex()
+        elif isinstance(v, (int, float, str, bool)) or v is None:
+            result[k] = v
+        else:
+            result[k] = str(v)
+    return result
+
+
 def _convert_shape_to_geojson(shape_data: Any) -> dict | None:
-    """将 Shape 列数据转换为 GeoJSON geometry。
+    """将 PGeo SHAPE 列数据（ESRI shapebin BLOB）转换为 GeoJSON geometry。
 
     Args:
-        shape_data: Shape 列数据（WKB bytes, WKT string, or Shapely geometry object）
+        shape_data: SHAPE 列数据（shapebin bytes / WKB bytes / WKT str）
 
     Returns:
         GeoJSON geometry dict or None
     """
     try:
-        import shapely
+        if isinstance(shape_data, (bytes, bytearray, memoryview)):
+            data = bytes(shape_data)
+            # 优先按 PGeo shapebin 解码；若类型字节为 0x01 开头且后续
+            # 是标准 WKB 结构（可能来自 GDB_Items 等），回退到 WKB 尝试
+            geom = decode_esri_shapebin(data)
+            if geom is not None:
+                return geom
 
-        if isinstance(shape_data, bytes):
+            # 回退：standard WKB（误差容错）
             from shapely import wkb
-            geom = wkb.loads(shape_data)
+            geom = wkb.loads(data)
+            return json.loads(geom.to_geojson() if hasattr(geom, 'to_geojson')
+                              else __import__('shapely').to_geojson(geom))
         elif isinstance(shape_data, str):
             from shapely import wkt
+            import shapely
             geom = wkt.loads(shape_data)
+            return json.loads(shapely.to_geojson(geom))
         else:
-            from shapely import wkb
-            geom = wkb.loads(bytes(shape_data))
-
-        return json.loads(shapely.to_geojson(geom))
+            return None
     except Exception as e:
         logger.debug(f"Failed to convert shape data: {e}")
         return None

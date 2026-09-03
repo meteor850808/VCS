@@ -333,6 +333,17 @@ class TestMdbUploadFlowIntegration:
             assert "fields" in table
             assert len(table["features"]) > 0, f"Table {table['table_name']} should have features"
 
+    def test_mdb_processor_extracts_crs(self):
+        """MDB processor 能从 GDB_SpatialRefs 提取坐标系（SRTEXT）。"""
+        from app.services.mdb_processor import extract_mdb_features
+        tables = extract_mdb_features(str(self.mdb_path))
+        assert tables, "Expected at least one spatial table"
+        for table in tables:
+            crs_wkt = table.get("crs_wkt")
+            assert crs_wkt, f"Table {table['table_name']} should carry ESRI WKT from GDB_SpatialRefs"
+            # 投影 WKT（GK 米制）或地理 WKT 均可，但必须可识别
+            assert crs_wkt.startswith(("PROJCS[", "GEOGCS[")), crs_wkt[:60]
+
     def test_mdb_stored_files_creation(self):
         """MDB 转 StoredFile 成功。"""
         from app.services.mdb_processor import extract_mdb_to_stored_files
@@ -348,8 +359,9 @@ class TestMdbUploadFlowIntegration:
             assert "stored_file" in result
             assert "features" in result
             sf = result["stored_file"]
-            assert sf.original_name.endswith(".geojson")
-            assert sf.file_size > 0
+            # stored_file 是 dict（由调用方构造 StoredFile），非 ORM 对象
+            assert sf["original_name"].endswith(".geojson")
+            assert sf["file_size"] > 0
 
     def test_mdb_upload_flow_via_api(self):
         """完整 MDB 上传流程（通过 API 端点）。"""

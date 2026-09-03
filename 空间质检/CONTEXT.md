@@ -1,8 +1,8 @@
 # VCS 空间质检 — 项目压缩上下文
 
 > **详细基准线**: 见 `BASELINE.md` — 完整的数据库表结构、API 端点、服务模块清单。  
-> **版本**: v2.12.0  
-> **最后更新**: 2026-08-27
+> **版本**: v2.16.0  
+> **最后更新**: 2026-09-02
 
 ### 🎯 核心定位
 **矢量数据质检微服务** — 集格式转换、坐标系变换、质量检查、空间数据存储于一体。
@@ -21,16 +21,16 @@
 空间质检/
 ├── app/
 │   ├── api/v1/          # 11个路由模块 (~111 REST端点 + 1 WebSocket)
-│   ├── services/        # 27个服务模块 + quality/子包(6 files)
+│   ├── services/        # 23个服务模块 + quality/子包(6 files, 2026-09-01 清理7个死代码模块)
 │   ├── models/          # 20个ORM模型 (26物理表)
 │   ├── schemas/         # Pydantic 请求/响应模型
-│   ├── core/            # 15个核心模块(认证/缓存/安全等)
+│   ├── core/            # 12个核心模块(2026-09-01 清理 services.py)
 │   ├── frontend/        # SPA前端
 │   └── workers/         # Celery任务
 ├── alembic/             # 数据库迁移
-├── scripts/             # 初始化/调试/迁移脚本 (22 files)
+├── scripts/             # 初始化/迁移/修复工具脚本 (15 files: 13 py + ps1/bat)
 ├── tests/               # pytest 测试套件
-└── docs/                # 设计文档（revision_history + archive/ 30 个归档文件）
+└── docs/                # 设计文档（revision_history + archive/ 38 个归档文件）
 ```
 
 ### 🔑 核心功能模块
@@ -69,4 +69,4 @@ docker-compose up -d
 - **32** 数据库物理表
 - **27** 服务模块
 - **21** ORM 模型
-- **22** 脚本文件
+- **14** 脚本文件

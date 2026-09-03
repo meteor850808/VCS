@@ -1,0 +1,66 @@
+# ── Python ──────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.coverage
+.coverage.*
+htmlcov/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.bandit-cache/
+
+# ── 环境与密钥（绝不追踪） ─────────────────────────────
+.env
+.env.local
+.env.*.local
+*.env
+!*.env.example
+!env.example
+
+# ── 数据库与数据文件 ──────────────────────────────────
+*.db
+*.sqlite
+*.sqlite3
+uploads/
+sandbox/
+*.gdb/
+raw_uploads/
+
+# ── 运行时日志 / 后台产物 ─────────────────────────────
+server_out.log
+server_err.log
+uvicorn_out.log
+uvicorn_err.log
+worker_out.log
+worker_err.log
+nohup.out
+*.log
+
+# ── 前端 / 构建产物 ───────────────────────────────────
+node_modules/
+dist/
+*.min.js
+*.map
+
+# ── IDE / OS ───────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# ── 性能分析 ──────────────────────────────────────────
+perf/
+profile/
+*.prof
+*.pstats
+
+# ── 原型 / 临时 ───────────────────────────────────────
+scratch/
+tmp/
