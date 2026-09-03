@@ -1291,9 +1291,10 @@ DEBUG: "true"
 | 债务 | 描述 | 路线 |
 |------|------|------|
 | 巨型路由文件 | `api/v1/data.py`(2357 行) / `api/v1/data_standard_v2.py`(3645 行) | 先补路由级测试（依托覆盖门槛分批提升），再按小节切为 `api/v1/<x>/` 包子模块；每小节独立提交+绿测试 |
-| 路由级覆盖空白 | `data.py` 13%、`data_standard_v2.py` 14%（仅 stats 有测试） | 目标先提至 30%+，重点补 `/data/{id}` 族与标准 CRUD |
+| 路由级覆盖空白 | `data_standard_v2.py` 已 32%（达标可直接拆包）；`data.py` 18%（查询/CRUD 已盖，**上传解析块 291-1317 需 GDAL/fiona 集成夹具**） | `data_standard_v2` 按 assets/standards/layers/tables/fields/dictionaries/versions 子模块拆分；`data.py` 需先建 GDAL 沙箱夹具再拆 upload 小节（登记，本环境缺 GDAL） |
 | 前端 CDN 依赖 | `index.html` 依赖 unpkg Leaflet（css+js） | 视离线部署需求决定是否内联（v2.16 起主脚本已外置 app.js） |
 | 批量 `except Exception` | 全库 100+ 处吞异常 | 区分业务错误码与 5xx 完整 traceback；best-effort 用 `contextlib.suppress` |
+| 第三方二进制运行时不入库 | `tools/libredwg/`（~35MB DWGTools DLL/EXE）被 .gitignore 排除，为 DWG 转换运行依赖 | 已建 `tools/README.md` 说明获取来源；部署时按 README vendor 或镜像 apt 安装 `libredwg-utils`（登记） |
 
 ---
 
