@@ -130,6 +130,37 @@ app/main.py 均已升至 v2.16.0。
 
 ---
 
+### P3 · real-fiona 上传沙箱 + ws.py 100% + 静默吞异常审计 (2026-09-04)
+
+**类型**: 测试覆盖（P2c data.py upload 沙箱 + ws.py 异常分支）+ 代码健壮性（except 审计）
+
+#### P2c · `data.py` upload 真实 fiona 沙箱测试
+- 新增 `tests/test_data_upload_p2c.py`（18 例，全部通过）：真实 GeoJSON 上传建空间要素、standard_id 关联、geometry mismatch 400、standard table 自动匹配、upload check hash 命中/未命中、chunk upload/merge、overwrite-by-name 删旧、ZIP 含 GeoJSON 解析子系统、ZIP 仅 CSV 不触发空间子任务、空文件名 422、auto_create_standard geometry override、reindex no-file-data 410 / 404 / with-file-data 触发加载。
+- 覆盖率：`data.py` **25% → 34%**。
+- 关键洞察/修复：
+  - `detect_format` for GeoJSON 返回 `data_type='unknown'`（非 `'geometry'`）——正确系统行为
+  - merge 端点返回 **200**（无 `status_code=201`）
+  - `db_session.get()` 返回 ORM 缓存陈旧对象 → 用 `select()` 查询验证删除
+  - `_load_all_features_to_spatial_async` 内部创建独立子会话，与 `_TestSession` patch 存在事件循环竞争 → mock 该函数验证 reindex 主流程
+
+#### P2c · `ws.py` 100% 异常分支
+- 新增 `test_redis_unavailable_loop_exception`（触发 118-119 except）与 `test_heartbeat_exception_breaks`（触发 152-153 except）→ `ws.py` 96% → **100%**（全套件内无逻辑遗漏；独立运行时结构行 23-28/45-53 需真实 Redis 触发）
+
+#### P3 · 静默吞异常审计
+- 审计 `app/` 全部 **70 处** `except Exception` → **11 处静默吞异常（无日志）全部修复**。
+- 高优先（数据正确性）：
+  - `crs_transform.py`：CRS 变换失败静默返回原坐标 → 数据可能错位
+  - `feature_store.py` CRS transform/geometry repair：批量操作丢要素无痕迹
+  - `transform_engine.py`：批量坐标变换丢要素无痕迹 + proj4 查询失败
+- 中优先：`core/cache.py` GET/SET、`core/deps.py` apikey 缓存、`ws.py` 消息转发、`spatial.py` CRS 注入、`topology_checker.py` irregularity、`attribute_processing.py` CSV 读取
+- 补 logger 到 5 文件：deps/attribute_processing/crs_transform/feature_store/transform_engine
+- 其余 59 处为 SAFE（已重抛/已日志）或 ACCEPTABLE（优雅降级）——保持原样
+
+#### 回归结果
+273 passed / 4 失败（pyodbc 预存）/ 总覆盖率 **51%**。
+
+---
+
 ## v2.14.0 — 任务看板重做（汇总概览 + Kanban 任务管理）+ 批量硬删除 (2026-09-02)
 
 **类型**: 功能迭代（前端任务看板大改 + 后端新增硬删除端点）

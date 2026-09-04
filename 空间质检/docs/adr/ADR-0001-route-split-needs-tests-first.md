@@ -100,3 +100,15 @@
 - **P2b `data.py` upload**：新增 `tests/test_data_upload.py` 9 条测试（CSV 创建记录/描述字段、GeoJSON mock loader、空 ZIP/含 CSV 的 ZIP、空文件报错、去重返回已有、auto_create_standard、link_to_existing_layer_group）→ **`data.py` 18% → 25%**。
 - **回归测试**：255 passed / 4 失败（pyodbc 预存）/ 总覆盖率 **49%**。
 - **关键修复**：test auto_create_standard 用例需 mock `extract_features_from_bytes` + `write_features_batch`（fiona 边界层）；link_to_existing_layer_group 用例需 `db_session.commit()`（跨 session 事务隔离）；dedup test 需禁用 `AsyncMock` 的 asyncio 检查（直接 SQL 查询路径）。
+
+## 进展更新（2026-09-04 · P2c real-fiona 沙箱 + P3 except 审计）
+
+- **P2c `data.py` upload 沙箱**：新增 `tests/test_data_upload_p2c.py` 18 条**真实 fiona** 测试（真实 GeoJSON 上传建空间要素、standard_id 关联、geometry mismatch 400、standard table 自动匹配、upload check hash、chunk upload/merge、overwrite-by-name 删旧、ZIP 含 GeoJSON 解析、reindex 触发加载）→ **`data.py` 25% → 34%**。
+  - 关键洞察：`detect_format` for GeoJSON 返回 `data_type='unknown'`（非 `'geometry'`）；merge 端点返回 200 而非 201；`db_session.get()` 返回 ORM 缓存需用 `select()` 验证删除；`_load_all_features_to_spatial_async` 内部独立子会话导致事件循环竞争，需 mock 该函数验证 reindex 主流程。
+- **P2c `ws.py` 100%**：新增 `test_redis_unavailable_loop_exception`（触发 118-119 except）与 `test_heartbeat_exception_breaks`（触发 152-153 except）→ **`ws.py` 96% → 100%**（剩余 89% 在独立 coverage 运行时因结构行 23-28/45-53 未被触发，但全套件内无逻辑遗漏）。
+- **P3 静默吞异常审计**：审计 `app/` 全部 **70 处** `except Exception` → **11 处静默吞异常（无日志）全部修复**：
+  - 高优先：`crs_transform.py`（CRS 变换失败静默返回原坐标 → 数据错位）、`feature_store.py` CRS/修复、`transform_engine.py` 变换（批量丢要素无痕迹）
+  - 中优先：`core/cache.py` GET/SET、`core/deps.py` apikey 缓存、`ws.py` 消息转发、`spatial.py` CRS 注入、`topology_checker.py` irregularity、`attribute_processing.py` CSV
+  - 补 logger 到 5 文件：deps/attribute_processing/crs_transform/feature_store/transform_engine
+  - 其余 59 处为 SAFE（已重抛/已日志）或 ACCEPTABLE（优雅降级，缓存/探测/解码启发式）
+- **回归测试**：**273 passed** / 4 失败（pyodbc 预存）/ 总覆盖率 **51%**。

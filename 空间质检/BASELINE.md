@@ -1,7 +1,7 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-04 · P2 ws.py + data.py upload 覆盖完成  
+> **最后更新**: 2026-09-04 · P2c ws.py 100% + 18 real-fiona tests + P3 except audit  
 > **当前版本**: v2.16.0
 
 ---
@@ -1234,7 +1234,7 @@ DEBUG: "true"
 
 ### 覆盖率基线（v2.15.1 建立，v2.16.0 路由级测试 + P0 服务层测试补足）
 
-- **当前基线**: 49% 总覆盖率（`pytest --cov=app`，255 例通过）
+- **当前基线**: 51% 总覆盖率（`pytest --cov=app`，273 例通过）
 - **门槛**: `--cov-fail-under=25`（写入 `pytest.ini` addopts，本地与 CI 一致，低于即失败）
 - **v2.16.0 路由级测试成果**:
   - 新增 `tests/test_data_routes.py`（15 例）：`data.py` 查询/CRUD/统计/下载/批量/删除/范围隔离
@@ -1250,7 +1250,14 @@ DEBUG: "true"
   - P2a 新增 8 例覆盖 auth exception、Redis unavailable、batch_job_id channel、no-channels error、heartbeat、message forwarding exception、WebSocketDisconnect、generic exception → **`ws.py` 80% → 96%**
 - **P2b data.py upload 路由级测试**（2026-09-04）:
   - 新增 `tests/test_data_upload.py`（9 例）：CSV/GeoJSON/ZIP 上传 + 去重 + auto_create_standard + layer_group 关联 → **`data.py` 18% → 25%**
-- **弱覆盖重灾区（待补）**: `data.py` upload 后半段 + CRUD 子端点、`ws.py` 4 行异常分支
+- **P2c data.py upload 沙箱测试 + ws.py 异常分支**（2026-09-04）:
+  - 新增 `tests/test_data_upload_p2c.py`（18 例）：真实 GeoJSON 上传 + geometry mismatch + standard table auto-pick + upload check + chunk upload + overwrite-by-name + archive with vector + reindex → **`data.py` 25% → 34%**
+  - `ws.py` 新增 2 例覆盖 exceptions 异常分支 → **100%**（Redis loop exception + heartbeat send exception）
+- **P3 静默吞异常审计**（2026-09-04）:
+  - 审计 `app/` 70 处 `except Exception`，其中 **11 处静默吞异常（无日志）全部修复**：
+    - `core/cache.py` GET/SET、`core/deps.py` apikey 缓存、`attribute_processing.py` CSV、`crs_transform.py` CRS 变换、`feature_store.py` CRS+修复、`spatial.py` CRS 注入、`ws.py` 消息转发、`topology_checker.py` irregularity、`transform_engine.py` proj4+变换
+  - 新增 logger 到 5 个文件（deps/attribute_processing/crs_transform/feature_store/transform_engine）
+  - 其余 59 处为 SAFE（已重抛/已记录）或 ACCEPTABLE（优雅降级）
 - **策略**: 门槛设低（25%）以先锁定 CI 回归能力，后续分区拉高。
 
 ### 全链路冒烟
