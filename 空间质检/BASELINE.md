@@ -1,7 +1,7 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-04 · P1 data_standard_v2 拆包完成  
+> **最后更新**: 2026-09-04 · P2 ws.py + data.py upload 覆盖完成  
 > **当前版本**: v2.16.0
 
 ---
@@ -1234,21 +1234,23 @@ DEBUG: "true"
 
 ### 覆盖率基线（v2.15.1 建立，v2.16.0 路由级测试 + P0 服务层测试补足）
 
-- **当前基线**: 46.85% 总覆盖率（`pytest --cov=app`，242 例通过，9.08s）
+- **当前基线**: 49% 总覆盖率（`pytest --cov=app`，255 例通过）
 - **门槛**: `--cov-fail-under=25`（写入 `pytest.ini` addopts，本地与 CI 一致，低于即失败）
 - **v2.16.0 路由级测试成果**:
   - 新增 `tests/test_data_routes.py`（15 例）：`data.py` 查询/CRUD/统计/下载/批量/删除/范围隔离
   - 新增 `tests/test_standard_v2_routes.py`（17 例）：标准/层组/表/字段/字典/字典项/字段-字典关联/版本/发布/导入/导出/模板
-  - **`data_standard_v2.py` 14% → 32%**（达标，已冲至阈值以上）
-  - **`data.py` 13% → 18%**（查询/CRUD 全覆盖；上传解析块 291-1317 行仍未覆盖，见下）
+  - **`data_standard_v2.py` 14% → 32%**（达标，已拆包为 `data_standard_v2/` 包 10 子模块）
 - **P0 服务层测试成果**（消灭 0% 文件）:
-  - 新增 `tests/test_rule_engine.py`（34 例）：**`rule_engine.py` 0% → 100%**（四类规则 checker + 通配符/字段查找 + 分发 + 类型推断 + 结果序列化）
-  - 新增 `tests/test_spatial_query.py`（14 例，fake async session 驱动）：**`spatial_query.py` 0% → 100%**（bbox/knn/relation/stats 的 SQL 生成 + 结果映射 + 无效 relation ValueError）
-  - 新增 `tests/test_ws_guard.py`（3 例）：**`ws.py` 14% → 25%**（连接上限 1013 / Redis 不可用 / 计数增减）
-  - 新增 `tests/test_ws_flow.py`（6 例，fake websocket + monkeypatch `AsyncSessionLocal`/`aioredis.from_url`）：**`ws.py` 25% → 80%**（`_handle_ws` 全流程：握手→鉴权→订阅→消息转发→断开清理）
-  - 新增 `tests/test_schemas_ws.py`（5 例）：**`app/schemas/ws.py` 0% → 100%**（WSMessage/WSCommand/WSResponse 序列化 + 鉴权事件模型）
-  - 消灭两处 0% 黑箱，总覆盖 44% → 46.85%
-- **弱覆盖重灾区（待补）**: `data.py` 上传解析块（需 GDAL/fiona 沙箱集成夹具）、`ws.py` 剩余 22 行（Redis pubsub 转发，需 aioredis mock）
+  - 新增 `tests/test_rule_engine.py`（34 例）：**`rule_engine.py` 0% → 100%**
+  - 新增 `tests/test_spatial_query.py`（14 例）：**`spatial_query.py` 0% → 100%**
+  - 新增 `tests/test_ws_guard.py`（3 例）：**`ws.py` 14% → 25%**
+  - 新增 `tests/test_ws_flow.py`（14 例，含 P2a 新增 8 例）：**`ws.py` 25% → 96%**
+  - 新增 `tests/test_schemas_ws.py`（5 例）：**`schemas/ws.py` 0% → 100%**
+- **P2a ws.py 覆盖提升**（2026-09-04）:
+  - P2a 新增 8 例覆盖 auth exception、Redis unavailable、batch_job_id channel、no-channels error、heartbeat、message forwarding exception、WebSocketDisconnect、generic exception → **`ws.py` 80% → 96%**
+- **P2b data.py upload 路由级测试**（2026-09-04）:
+  - 新增 `tests/test_data_upload.py`（9 例）：CSV/GeoJSON/ZIP 上传 + 去重 + auto_create_standard + layer_group 关联 → **`data.py` 18% → 25%**
+- **弱覆盖重灾区（待补）**: `data.py` upload 后半段 + CRUD 子端点、`ws.py` 4 行异常分支
 - **策略**: 门槛设低（25%）以先锁定 CI 回归能力，后续分区拉高。
 
 ### 全链路冒烟
@@ -1308,11 +1310,11 @@ DEBUG: "true"
 | 债务 | 描述 | 路线 |
 |------|------|------|
 | 巨型路由文件 | ~~`api/v1/data_standard_v2.py`(3645 行)`~~ → **已拆包** `api/v1/data_standard_v2/` (10 子模块)；`api/v1/data.py`(2357 行) | ~~先补路由级测试~~ → data_standard_v2 已按子模块拆分并绿测试通过；`data.py` 需先建 GDAL 沙箱夹具再拆 upload 小节 |
-| 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；`data.py` 18%（上传解析块 291-1317 需 GDAL/fiona 集成夹具） | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；`data.py` 需先建 GDAL 沙箱夹具再拆 upload 小节（登记，本环境缺 GDAL） |
+| 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；~~`data.py` 18%~~ → **25%**（P2b upload 覆盖已部分落地） | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；`data.py` 上传块已增 9 条路由级测试（CSV/GeoJSON/ZIP/dedup/autoCreateStandard/layerGroup link），剩余 upload 后半段 + CRUD 子端点待覆盖 |
 | 前端 CDN 依赖 | `index.html` 依赖 unpkg Leaflet（css+js） | 视离线部署需求决定是否内联（v2.16 起主脚本已外置 app.js） |
 | 批量 `except Exception` | 全库 100+ 处吞异常 | 区分业务错误码与 5xx 完整 traceback；best-effort 用 `contextlib.suppress` |
 | 第三方二进制运行时不入库 | `tools/libredwg/`（~35MB DWGTools DLL/EXE）被 .gitignore 排除，为 DWG 转换运行依赖 | 已建 `tools/README.md` 说明获取来源；部署时按 README vendor 或镜像 apt 安装 `libredwg-utils`（登记） |
-| WebSocket 剩余 Redis pubsub 未盖 | `ws.py` 80%（守卫+全流程已盖），剩余 22 行是 Redis pubsub 消息转发（97-170）需 aioredis mock | 建 mock aioredis.from_url 返回假 pubsub，覆盖 subscribe/message callback（登记，本环境 Redis pubsub 集成未建） |
+| WebSocket 剩余 Redis pubsub 未盖 | ~~`ws.py` 80%~~ → **P2a 完成 96%**（仅 4 行异常分支未盖：118-119, 152-153） | 建 mock aioredis.from_url 返回假 pubsub，覆盖 subscribe/message callback（登记，本环境 Redis pubsub 集成未建） |
 
 ---
 

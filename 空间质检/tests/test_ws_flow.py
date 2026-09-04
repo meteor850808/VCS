@@ -1,4 +1,4 @@
-"""P0: WebSocket 完整 _handle_ws 流程测试 — 用 fake websocket + monkeypatch 隔离 DB/Redis。
+"""P0/P2a: WebSocket 完整 _handle_ws 流程测试 — 用 fake websocket + monkeypatch 隔离 DB/Redis。
 
 覆盖 app/api/v1/ws.py _handle_ws 的握手与订阅各分支（不触碰真实 DB/Redis）：
 - 握手超时（asyncio.wait_for TimeoutError）→ 1008 + error 消息
@@ -7,15 +7,24 @@
 - 无效 API Key（DB 查无）→ 1008 + error
 - 鉴权通过 + Redis 不可用 → warning 消息 + 保持连接直到断开
 - 完整订阅流程：握手成功 + Redis 可用 → connected + 订阅 + 消息转发 + 断开清理
+- [P2a] 鉴权异常（DB 报错）→ 1011 + error
+- [P2a] batch_job_id 通道路径
+- [P2a] 无 job_id/batch_job_id → 错误
+- [P2a] heartbeat 任务体执行
+- [P2a] 消息转发异常（非 JSON data）
+- [P2a] WebSocketDisconnect 异常
+- [P2a] 通用 Exception 异常
 """
 
 import asyncio
 import json
 
 import pytest
+from fastapi import status
 
 from starlette.websockets import WebSocketState
 
+from app.config import settings
 import app.api.v1.ws as ws_module
 from app.api.v1.ws import _handle_ws
 
@@ -226,3 +235,225 @@ class TestFullFlow:
         assert pubsub.subscribed == ["progress:job:j1"]
         assert pubsub.unsubscribed == ["progress:job:j1"]
         assert redis.closed is True
+
+
+# ── P2a: 补充覆盖 ws.py 剩余分支 ─────────────────────────────
+
+@pytest.mark.asyncio
+class TestP2aCoverage:
+    """覆盖 ws.py lines 97-100, 118-119, 126, 129-134, 148-153, 162-163, 167-170。"""
+
+    async def test_auth_exception_1011(self, monkeypatch):
+        """lines 97-100: session.execute 抛异常 → 1011 + '鉴权失败'"""
+        _pass_through_wait_for(monkeypatch)
+
+        class _BrokenSession:
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *exc):
+                return False
+            async def execute(self, *a, **kw):
+                raise RuntimeError("DB connection lost")
+
+        monkeypatch.setattr("app.db.session.AsyncSessionLocal", _FakeAsyncSessionLocal(_BrokenSession()))
+        ws = _FakeWebSocket(received=[{"api_key": "key", "job_id": "j1"}])
+        await _handle_ws(ws)
+        assert ws.sent[-1]["type"] == "error"
+        assert "鉴权失败" in ws.sent[-1]["message"]
+        assert ws.closed_with[0] == status.WS_1011_INTERNAL_ERROR
+
+    async def test_redis_unavailable_loop_iteration(self, monkeypatch):
+        """lines 118-119: Redis 不可用 → while 循环体执行至少一次后断开"""
+        _patch_auth(monkeypatch, result_obj=_FakeRow())
+        monkeypatch.setattr(ws_module, "_get_redis_pubsub", lambda: None)
+        ws = _FakeWebSocket(received=[{"api_key": "valid", "job_id": "j1"}])
+
+        call_count = 0
+        async def fake_sleep(_):
+            nonlocal call_count
+            call_count += 1
+            if call_count >= 2:
+                ws.client_state = WebSocketState.DISCONNECTED
+
+        monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+        await _handle_ws(ws)
+        assert call_count >= 2  # 循环体至少执行了2次
+
+    async def test_batch_job_id_channel(self, monkeypatch):
+        """line 126: batch_job_id 路径 → 订阅 progress:batch:{batch_job_id}"""
+        class _FakePubsub:
+            def __init__(self):
+                self.subscribed = []
+                self.unsubscribed = []
+                self.frames = [
+                    {"type": "subscribe", "channel": "progress:batch:b1"},
+                    {"type": "message", "channel": "progress:batch:b1", "data": json.dumps({"done": True})},
+                ]
+            async def subscribe(self, *ch):
+                self.subscribed = list(ch)
+            async def unsubscribe(self, *ch):
+                self.unsubscribed = list(ch)
+            def listen(self):
+                async def gen():
+                    for f in self.frames:
+                        yield f
+                return gen()
+
+        class _FakeRedis:
+            def __init__(self, ps):
+                self._ps = ps
+            def pubsub(self):
+                return self._ps
+            async def aclose(self):
+                pass
+
+        _patch_auth(monkeypatch, result_obj=_FakeRow())
+        monkeypatch.setattr(ws_module, "_get_redis_pubsub", lambda: _FakeRedis(_FakePubsub()))
+        ws = _FakeWebSocket(received=[{"api_key": "valid", "batch_job_id": "b1"}])
+        await _handle_ws(ws)
+        connected = [m for m in ws.sent if m.get("type") == "connected"]
+        assert connected[0]["channels"] == ["progress:batch:b1"]
+
+    async def test_no_channels_error(self, monkeypatch):
+        """lines 129-134: 无 job_id 也无 batch_job_id → 错误 + close"""
+        _patch_auth(monkeypatch, result_obj=_FakeRow())
+        monkeypatch.setattr(ws_module, "_get_redis_pubsub", lambda: object())
+        ws = _FakeWebSocket(received=[{"api_key": "valid"}])
+        await _handle_ws(ws)
+        assert ws.sent[-1]["type"] == "error"
+        assert "job_id" in ws.sent[-1]["message"]
+        assert ws.closed_with is not None
+
+    async def test_heartbeat_executes(self, monkeypatch):
+        """lines 148-153: heartbeat 任务体实际执行（发送 heartbeat 消息）"""
+        class _FakePubsub:
+            def __init__(self):
+                self.subscribed = []
+                self.unsubscribed = []
+            async def subscribe(self, *ch):
+                self.subscribed = list(ch)
+            async def unsubscribe(self, *ch):
+                self.unsubscribed = list(ch)
+            def listen(self):
+                async def gen():
+                    # 发一条 message 后等 heartbeat 触发
+                    yield {"type": "subscribe", "channel": "progress:job:j1"}
+                    yield {"type": "message", "channel": "progress:job:j1", "data": json.dumps({"pct": 10})}
+                    # 等足够时间让 heartbeat 任务触发
+                    await asyncio.sleep(0.05)
+                return gen()
+
+        class _FakeRedis:
+            def __init__(self, ps):
+                self._ps = ps
+            def pubsub(self):
+                return self._ps
+            async def aclose(self):
+                pass
+
+        _patch_auth(monkeypatch, result_obj=_FakeRow())
+        monkeypatch.setattr(ws_module, "_get_redis_pubsub", lambda: _FakeRedis(_FakePubsub()))
+        # 让 heartbeat interval 极短
+        monkeypatch.setattr(settings, "ws_heartbeat_interval", 0.01)
+        ws = _FakeWebSocket(received=[{"api_key": "valid", "job_id": "j1"}])
+        await _handle_ws(ws)
+        heartbeats = [m for m in ws.sent if m.get("type") == "heartbeat"]
+        assert heartbeats, "heartbeat 消息应被发送"
+
+    async def test_message_forwarding_exception(self, monkeypatch):
+        """lines 162-163: message.data 不是合法 JSON → 异常被静默吞掉"""
+        class _FakePubsub:
+            def __init__(self):
+                self.subscribed = []
+                self.unsubscribed = []
+            async def subscribe(self, *ch):
+                self.subscribed = list(ch)
+            async def unsubscribe(self, *ch):
+                self.unsubscribed = list(ch)
+            def listen(self):
+                async def gen():
+                    yield {"type": "subscribe", "channel": "progress:job:j1"}
+                    yield {"type": "message", "channel": "progress:job:j1", "data": b"not-json-data"}
+                return gen()
+
+        class _FakeRedis:
+            def __init__(self, ps):
+                self._ps = ps
+            def pubsub(self):
+                return self._ps
+            async def aclose(self):
+                pass
+
+        _patch_auth(monkeypatch, result_obj=_FakeRow())
+        monkeypatch.setattr(ws_module, "_get_redis_pubsub", lambda: _FakeRedis(_FakePubsub()))
+        ws = _FakeWebSocket(received=[{"api_key": "valid", "job_id": "j1"}])
+        await _handle_ws(ws)
+        # 不应崩溃，异常被静默处理
+        connected = [m for m in ws.sent if m.get("type") == "connected"]
+        assert connected
+
+    async def test_websocket_disconnect_handler(self, monkeypatch):
+        """lines 167-168: pubsub.listen 中抛 WebSocketDisconnect → 日志记录"""
+        from fastapi.websockets import WebSocketDisconnect
+
+        class _FakePubsub:
+            def __init__(self):
+                self.subscribed = []
+                self.unsubscribed = []
+            async def subscribe(self, *ch):
+                self.subscribed = list(ch)
+            async def unsubscribe(self, *ch):
+                self.unsubscribed = list(ch)
+            def listen(self):
+                async def gen():
+                    yield {"type": "subscribe", "channel": "progress:job:j1"}
+                    raise WebSocketDisconnect(code=1000)
+                return gen()
+
+        class _FakeRedis:
+            def __init__(self, ps):
+                self._ps = ps
+            def pubsub(self):
+                return self._ps
+            async def aclose(self):
+                pass
+
+        _patch_auth(monkeypatch, result_obj=_FakeRow())
+        monkeypatch.setattr(ws_module, "_get_redis_pubsub", lambda: _FakeRedis(_FakePubsub()))
+        ws = _FakeWebSocket(received=[{"api_key": "valid", "job_id": "j1"}])
+        await _handle_ws(ws)
+        # 不应崩溃，WebSocketDisconnect 被捕获
+        connected = [m for m in ws.sent if m.get("type") == "connected"]
+        assert connected
+
+    async def test_generic_exception_handler(self, monkeypatch):
+        """lines 169-170: pubsub.listen 中抛 RuntimeError → 日志记录"""
+        class _FakePubsub:
+            def __init__(self):
+                self.subscribed = []
+                self.unsubscribed = []
+            async def subscribe(self, *ch):
+                self.subscribed = list(ch)
+            async def unsubscribe(self, *ch):
+                self.unsubscribed = list(ch)
+            def listen(self):
+                async def gen():
+                    yield {"type": "subscribe", "channel": "progress:job:j1"}
+                    raise RuntimeError("Redis connection lost")
+                return gen()
+
+        class _FakeRedis:
+            def __init__(self, ps):
+                self._ps = ps
+            def pubsub(self):
+                return self._ps
+            async def aclose(self):
+                pass
+
+        _patch_auth(monkeypatch, result_obj=_FakeRow())
+        monkeypatch.setattr(ws_module, "_get_redis_pubsub", lambda: _FakeRedis(_FakePubsub()))
+        ws = _FakeWebSocket(received=[{"api_key": "valid", "job_id": "j1"}])
+        await _handle_ws(ws)
+        # 不应崩溃，异常被日志记录
+        connected = [m for m in ws.sent if m.get("type") == "connected"]
+        assert connected

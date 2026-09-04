@@ -91,5 +91,12 @@
 
 ### 剩余债务
 
-- `ws.py` Redis pubsub 22 行（97-170）未覆盖。
-- `data.py`（2357 行 / 18%）拆分仍需先建 GDAL 沙箱夹具。
+- `ws.py` Redis pubsub 4 行（118-119, 152-153）异常分支未覆盖，需 aioredis mock。
+- `data.py`（2357 行 / 25%）拆分仍需先建 GDAL 沙箱夹具。
+
+## 进展更新（2026-09-04 · P2a ws.py + P2b data.py upload 覆盖）
+
+- **P2a `ws.py`**：新增 `tests/test_ws_flow.py` 8 条测试（auth exception、Redis unavailable loop、batch_job_id channel、no-channels error、heartbeat body、message forwarding exception、WebSocketDisconnect、generic exception）→ **`ws.py` 80% → 96%**（仅 4 行异常分支未盖：118-119, 152-153）。
+- **P2b `data.py` upload**：新增 `tests/test_data_upload.py` 9 条测试（CSV 创建记录/描述字段、GeoJSON mock loader、空 ZIP/含 CSV 的 ZIP、空文件报错、去重返回已有、auto_create_standard、link_to_existing_layer_group）→ **`data.py` 18% → 25%**。
+- **回归测试**：255 passed / 4 失败（pyodbc 预存）/ 总覆盖率 **49%**。
+- **关键修复**：test auto_create_standard 用例需 mock `extract_features_from_bytes` + `write_features_batch`（fiona 边界层）；link_to_existing_layer_group 用例需 `db_session.commit()`（跨 session 事务隔离）；dedup test 需禁用 `AsyncMock` 的 asyncio 检查（直接 SQL 查询路径）。

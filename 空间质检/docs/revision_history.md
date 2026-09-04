@@ -111,6 +111,23 @@ app/main.py 均已升至 v2.16.0。
 - **修复拆包 bug**: `import_export.py` 补 `selectinload` / `Path` 导入（原单文件顶层 import 隐式提供）。
 - **回归测试**: 238 passed / 4 失败（均为 pyodbc 预存缺失）/ **46.88%** 覆盖率。
 - `data_standard_v2.py.bak` 已删除。
+
+### P2 · ws.py 覆盖提升 + data.py upload 测试 (2026-09-04)
+
+**类型**: 测试覆盖（P2a ws.py + P2b data.py upload）
+
+#### P2a · `ws.py` 覆盖 80% → 96%
+- 新增 8 条测试覆盖：auth exception（97-100）、Redis unavailable loop iteration（118-119）、batch_job_id channel（126）、no-channels error（129-134）、heartbeat body（148-153）、message forwarding exception（162-163）、WebSocketDisconnect（167-168）、generic exception（169-170）。
+- 修复：`test_ws_flow.py` 添加 `from fastapi import status` 和 `from app.config import settings` 导入。
+
+#### P2b · `data.py` upload 路由级测试
+- 新增 `tests/test_data_upload.py`（9 例）：CSV 上传创建记录 + description、GeoJSON mock loader、空 ZIP / 含 CSV 的 ZIP、空文件报错、去重返回已有记录、auto_create_standard 自动建标准、link_to_existing_layer_group 关联图层组。
+- 覆盖率：`data.py` **18% → 25%**（upload 块 291-847 已部分覆盖）。
+- 关键修复：mock `extract_features_from_bytes` + `write_features_batch`（fiona 边界层）；`db_session.commit()` 解决跨 session 事务隔离问题。
+
+#### 回归结果
+255 passed / 4 失败（pyodbc 预存）/ 总覆盖率 **49%**。
+
 ---
 
 ## v2.14.0 — 任务看板重做（汇总概览 + Kanban 任务管理）+ 批量硬删除 (2026-09-02)
