@@ -1222,16 +1222,21 @@ ADMIN_INIT_KEY: <strong-random>   # 注意变量名是 ADMIN_INIT_KEY（非 API_
 DEBUG: "true"
 ```
 
-### 覆盖率基线（v2.15.1 建立，v2.16.0 路由级测试补足）
+### 覆盖率基线（v2.15.1 建立，v2.16.0 路由级测试 + P0 服务层测试补足）
 
-- **当前基线**: 44% 总覆盖率（`pytest --cov=app`，180 例通过，12.3s）
+- **当前基线**: 46% 总覆盖率（`pytest --cov=app`，231 例通过，10.8s）
 - **门槛**: `--cov-fail-under=25`（写入 `pytest.ini` addopts，本地与 CI 一致，低于即失败）
 - **v2.16.0 路由级测试成果**:
   - 新增 `tests/test_data_routes.py`（15 例）：`data.py` 查询/CRUD/统计/下载/批量/删除/范围隔离
   - 新增 `tests/test_standard_v2_routes.py`（17 例）：标准/层组/表/字段/字典/字典项/字段-字典关联/版本/发布/导入/导出/模板
   - **`data_standard_v2.py` 14% → 32%**（达标，已冲至阈值以上）
   - **`data.py` 13% → 18%**（查询/CRUD 全覆盖；上传解析块 291-1317 行仍未覆盖，见下）
-- **弱覆盖重灾区（待补）**: `data.py` 上传解析块（需 GDAL/fiona 沙箱集成夹具）、`services/spatial_query.py` 0%、`services/quality/rule_engine.py` 0%、`api/v1/ws.py` 14%
+- **P0 服务层测试成果**（消灭 0% 文件）:
+  - 新增 `tests/test_rule_engine.py`（34 例）：**`rule_engine.py` 0% → 100%**（四类规则 checker + 通配符/字段查找 + 分发 + 类型推断 + 结果序列化）
+  - 新增 `tests/test_spatial_query.py`（14 例，fake async session 驱动）：**`spatial_query.py` 0% → 100%**（bbox/knn/relation/stats 的 SQL 生成 + 结果映射 + 无效 relation ValueError）
+  - 新增 `tests/test_ws_guard.py`（3 例）：**`ws.py` 14% → 25%**（连接上限 1013 / Redis 不可用 / 计数增减；完整 `_handle_ws` 鉴权+订阅流程归集成测试）
+  - 消除两处 0% 黑箱，总覆盖 44% → 46%
+- **弱覆盖重灾区（待补）**: `data.py` 上传解析块（需 GDAL/fiona 沙箱集成夹具）、`ws.py` 完整 `_handle_ws`（需 TestClient WS + 真实 DB/Redis 集成夹具）、`app/schemas/ws.py` 0%
 - **策略**: 门槛设低（25%）以先锁定 CI 回归能力，后续分区拉高。
 
 ### 全链路冒烟
@@ -1295,6 +1300,7 @@ DEBUG: "true"
 | 前端 CDN 依赖 | `index.html` 依赖 unpkg Leaflet（css+js） | 视离线部署需求决定是否内联（v2.16 起主脚本已外置 app.js） |
 | 批量 `except Exception` | 全库 100+ 处吞异常 | 区分业务错误码与 5xx 完整 traceback；best-effort 用 `contextlib.suppress` |
 | 第三方二进制运行时不入库 | `tools/libredwg/`（~35MB DWGTools DLL/EXE）被 .gitignore 排除，为 DWG 转换运行依赖 | 已建 `tools/README.md` 说明获取来源；部署时按 README vendor 或镜像 apt 安装 `libredwg-utils`（登记） |
+| WebSocket 完整 `_handle_ws` 未盖 | `ws.py` 25%（守卫已盖），鉴权+Re做Pub/Sub 主流程（58-175）需真实 WS+DB+Redis 集成夹具 | 建 `@pytest.integration` TestClient WS 用例，向 `vcs_test` 库写一次性 key 后走握手→订阅→断开（登记，本环境 WS/Redis 集成未建） |
 
 ---
 

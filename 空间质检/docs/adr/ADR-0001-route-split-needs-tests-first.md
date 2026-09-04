@@ -49,3 +49,11 @@
   - **`data.py` 13% → 18%**（查询/CRUD/统计/下载/批量/删除/范围隔离全覆盖；**上传解析块 291-1317 仍空**，因本地缺 GDAL/fiona 沙箱夹具，为后续拆包前置）。
 - **据此路线**：`data_standard_v2.py` 现已达拆分安全水位（>30%），**可作为下一批次按子模块（assets/standards/layers/tables/fields/dictionaries/versions）拆分**，每子模块拆后跑绿测试即可合并。
 - `data.py` 拆分仍需先补上传解析块集成夹具（引入独立 GDAL 环境或 mock fiona/ogr 的 fixture），再按 `stats/upload/query` 小节拆分。
+
+## 进展更新（2026-09-04 · P0 服务层测试批次）
+
+- 新增 3 个服务层测试文件，消灭 0% 黑箱：
+  - `tests/test_rule_engine.py`（34 例）→ **`rule_engine.py` 0% → 100%**（四类规则 checker + 通配符/字段查找 + `execute_rules` 分发/字段缺失分支 + `_infer_type` + `to_dict`）。
+  - `tests/test_spatial_query.py`（14 例，fake async session）→ **`spatial_query.py` 0% → 100%**（bbox/knn/relation/stats 的 SQL 生成 + 结果映射 + 无效 relation → ValueError）。
+  - `tests/test_ws_guard.py`（3 例）→ **`ws.py` 14% → 25%**（连接上限 1013 / `_get_redis_pubsub` 不可用 / 计数增减）。
+- 总覆盖 44% → **46%**（231 例全绿）。`spatial_query.py`/`rule_engine.py` 已从拆包/重构风险面清除。
