@@ -1,6 +1,9 @@
 """CRS 坐标变换 — pyproj 集成 + 中文别名解析 + 文件 CRS 提取。"""
 
+import logging
 from dataclasses import dataclass
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -110,7 +113,8 @@ def transform_coords(x: float, y: float, src_crs: str, dst_crs: str) -> tuple[fl
         transformer = Transformer.from_crs(src_crs, dst_crs, always_xy=True)
         nx, ny = transformer.transform(x, y)
         return float(nx), float(ny)
-    except Exception:
+    except Exception as e:
+        logger.warning("CRS 变换失败 %s -> %s: %s", src_crs, dst_crs, e)
         return x, y
 
 

@@ -1,5 +1,6 @@
 """FastAPI 依赖注入（鉴权等）。"""
 
+import logging
 from fastapi import Depends, HTTPException, Security, status
 from fastapi.security import APIKeyHeader
 from sqlalchemy import select
@@ -9,6 +10,8 @@ from app.core.auth_context import AuthContext
 from app.core.security import hash_api_key
 from app.db.session import get_db
 from app.models.api_key import ApiKey
+
+logger = logging.getLogger(__name__)
 
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
@@ -80,7 +83,7 @@ async def authenticated(
         r = await get_redis()
         if r is not None:
             await r.setex(f"apikey:{key_hash}", 60, key.id.encode())
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug("apikey cache write failed for %s: %s", key_hash, e)
 
     return await AuthContext.resolve(db, key)

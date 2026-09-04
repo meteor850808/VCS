@@ -7,8 +7,11 @@ v2.10 变更（分区化）：
 - 移除 max_features 截断（流式全量入库）
 """
 
+import logging
 import uuid
 from typing import AsyncIterator
+
+logger = logging.getLogger(__name__)
 
 from geoalchemy2 import functions as geo_func
 from geoalchemy2 import WKTElement
@@ -427,9 +430,9 @@ async def transform_features_by_file(
                 new_wkt = shape(new_geom).wkt
                 feat.geometry = WKTElement(new_wkt, srid=target_srid)
                 transformed += 1
-            except Exception:
+            except Exception as e:
+                logger.warning("feature CRS transform failed: %s", e)
                 failed += 1
-                continue
 
     return {"transformed": transformed, "total": total, "failed": failed}
 
@@ -476,7 +479,8 @@ async def repair_features_by_file(
                 if new_geom and not new_geom.is_empty:
                     feat.geometry = WKTElement(new_geom.wkt, srid=feat_srid)
                     fixed += 1
-            except Exception:
+            except Exception as e:
+                logger.warning("feature geometry repair failed: %s", e)
                 continue
 
     return {"repaired": fixed, "total": total}

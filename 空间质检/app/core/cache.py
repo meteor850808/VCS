@@ -13,7 +13,10 @@ import asyncio
 import functools
 import json
 import hashlib
+import logging
 from typing import Callable
+
+logger = logging.getLogger(__name__)
 
 try:
     import redis.asyncio as aioredis
@@ -69,14 +72,14 @@ def cached(ttl: int = 300, prefix: str = "cache"):
                 cached_data = await r.get(cache_key)
                 if cached_data:
                     return json.loads(cached_data)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug("cache GET failed for %s: %s", cache_key, e)
 
             result = await func(*args, **kwargs)
             try:
                 await r.set(cache_key, json.dumps(result, default=str), ex=ttl)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug("cache SET failed for %s: %s", cache_key, e)
 
             return result
         return wrapper

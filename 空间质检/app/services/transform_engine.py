@@ -21,9 +21,12 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 
 import pyproj
+
+logger = logging.getLogger(__name__)
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -124,8 +127,8 @@ async def _pyproj_crs_for(
         )).mappings().first()
         if row and row["proj4text"]:
             return row["proj4text"]
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug("proj4 lookup failed for SRID %s: %s", res.srid if hasattr(res, 'srid') else "?", e)
     return fallback
 
 
@@ -525,9 +528,9 @@ async def transform_db_features(
                     "properties": props,
                 })
                 stats.transformed += 1
-            except Exception:
+            except Exception as e:
+                logger.warning("feature coordinate transform failed: %s", e)
                 stats.failed += 1
-                continue
 
     stats.warnings = warnings
     return features_geojson, stats

@@ -262,8 +262,8 @@ class TestP2aCoverage:
         assert "鉴权失败" in ws.sent[-1]["message"]
         assert ws.closed_with[0] == status.WS_1011_INTERNAL_ERROR
 
-    async def test_redis_unavailable_loop_iteration(self, monkeypatch):
-        """lines 118-119: Redis 不可用 → while 循环体执行至少一次后断开"""
+    async def test_redis_unavailable_loop_exception(self, monkeypatch):
+        """lines 118-119: Redis 不可用 → while 循环中异常被 except Exception 捕获后退出"""
         _patch_auth(monkeypatch, result_obj=_FakeRow())
         monkeypatch.setattr(ws_module, "_get_redis_pubsub", lambda: None)
         ws = _FakeWebSocket(received=[{"api_key": "valid", "job_id": "j1"}])
@@ -273,11 +273,11 @@ class TestP2aCoverage:
             nonlocal call_count
             call_count += 1
             if call_count >= 2:
-                ws.client_state = WebSocketState.DISCONNECTED
+                raise OSError("simulated socket error")
 
         monkeypatch.setattr(asyncio, "sleep", fake_sleep)
         await _handle_ws(ws)
-        assert call_count >= 2  # 循环体至少执行了2次
+        assert call_count >= 2  # 循环体至少执行了2次后异常退出
 
     async def test_batch_job_id_channel(self, monkeypatch):
         """line 126: batch_job_id 路径 → 订阅 progress:batch:{batch_job_id}"""
@@ -324,8 +324,8 @@ class TestP2aCoverage:
         assert "job_id" in ws.sent[-1]["message"]
         assert ws.closed_with is not None
 
-    async def test_heartbeat_executes(self, monkeypatch):
-        """lines 148-153: heartbeat 任务体实际执行（发送 heartbeat 消息）"""
+    async def test_heartbeat_exception_breaks(self, monkeypatch):
+        """lines 152-153: heartbeat send_json 抛异常 → except Exception: break"""
         class _FakePubsub:
             def __init__(self):
                 self.subscribed = []
@@ -336,10 +336,8 @@ class TestP2aCoverage:
                 self.unsubscribed = list(ch)
             def listen(self):
                 async def gen():
-                    # 发一条 message 后等 heartbeat 触发
                     yield {"type": "subscribe", "channel": "progress:job:j1"}
                     yield {"type": "message", "channel": "progress:job:j1", "data": json.dumps({"pct": 10})}
-                    # 等足够时间让 heartbeat 任务触发
                     await asyncio.sleep(0.05)
                 return gen()
 
@@ -353,12 +351,23 @@ class TestP2aCoverage:
 
         _patch_auth(monkeypatch, result_obj=_FakeRow())
         monkeypatch.setattr(ws_module, "_get_redis_pubsub", lambda: _FakeRedis(_FakePubsub()))
-        # 让 heartbeat interval 极短
         monkeypatch.setattr(settings, "ws_heartbeat_interval", 0.01)
-        ws = _FakeWebSocket(received=[{"api_key": "valid", "job_id": "j1"}])
+
+        send_count = 0
+        original_ws_class = _FakeWebSocket
+        class _FailingSendWS(_FakeWebSocket):
+            async def send_json(self, data):
+                nonlocal send_count
+                if data.get("type") == "heartbeat":
+                    send_count += 1
+                    if send_count >= 2:
+                        raise OSError("send failed")
+                await super().send_json(data)
+
+        ws = _FailingSendWS(received=[{"api_key": "valid", "job_id": "j1"}])
         await _handle_ws(ws)
-        heartbeats = [m for m in ws.sent if m.get("type") == "heartbeat"]
-        assert heartbeats, "heartbeat 消息应被发送"
+        # heartbeat 应发送过至少1次，然后异常 break
+        assert send_count >= 1
 
     async def test_message_forwarding_exception(self, monkeypatch):
         """lines 162-163: message.data 不是合法 JSON → 异常被静默吞掉"""

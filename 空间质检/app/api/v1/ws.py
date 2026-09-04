@@ -159,8 +159,8 @@ async def _handle_ws(websocket: WebSocket):
                 try:
                     payload = json.loads(message['data'])
                     await websocket.send_json(payload)
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning("WS 消息转发失败: %s", e)
             if message['type'] == 'subscribe':
                 continue
 

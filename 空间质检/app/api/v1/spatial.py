@@ -193,8 +193,8 @@ def _inject_crs_member(payload: bytes, target_srid: int | None) -> bytes:
                     fc["crs"] = {"type": "name",
                                  "properties": {"name": f"urn:ogc:def:crs:EPSG::{target_srid}"}}
                     return json.dumps(fc, ensure_ascii=False).encode("utf-8")
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug("GeoJSON CRS 注入失败: %s", e)
     return payload
 
 

@@ -801,7 +801,8 @@ async def run_topology_checks(
                         if convexity < conv_thresh:
                             irregular_count += 1
                             irregular_indices.append(r.feature_index)
-            except Exception:
+            except Exception as e:
+                logger.debug("irregularity check failed for feature %s: %s", r.feature_index, e)
                 continue
 
         if irregular_count > 0:

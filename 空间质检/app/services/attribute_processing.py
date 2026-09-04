@@ -1,10 +1,13 @@
 """属性处理 — DBF/CSV/GeoJSON 读取、编码检测、关键字段保护。"""
 
 import csv
+import logging
 import os
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -190,8 +193,8 @@ def _process_csv(
                 total += 1
                 if len(sample) < 100:
                     sample.append(dict(row))
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning("CSV 读取失败: %s", e)
 
     if preserve_critical:
         select_fields = _ensure_critical_fields(select_fields)
