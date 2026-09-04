@@ -57,3 +57,11 @@
   - `tests/test_spatial_query.py`（14 例，fake async session）→ **`spatial_query.py` 0% → 100%**（bbox/knn/relation/stats 的 SQL 生成 + 结果映射 + 无效 relation → ValueError）。
   - `tests/test_ws_guard.py`（3 例）→ **`ws.py` 14% → 25%**（连接上限 1013 / `_get_redis_pubsub` 不可用 / 计数增减）。
 - 总覆盖 44% → **46%**（231 例全绿）。`spatial_query.py`/`rule_engine.py` 已从拆包/重构风险面清除。
+
+## 进展更新（2026-09-04 · P0c-f WebSocket 测试批次）
+
+- 新增 `tests/test_ws_flow.py`（6 例，fake websocket + monkeypatch `AsyncSessionLocal`/`aioredis.from_url`）：**`ws.py` 25% → 80%**（`_handle_ws` 全流程：握手→鉴权→订阅→消息转发→断开清理）。
+- 新增 `tests/test_schemas_ws.py`（5 例）：**`app/schemas/ws.py` 0% → 100%**（WSMessage/WSCommand/WSResponse 序列化 + 鉴权成功/错误事件模型）。
+- 总覆盖 46% → **46.85%**（242 例全绿，9.08s）。
+- **根因诊断**：测试套件曾出现 "每例 ~6s" 的假性挂起（300s 超时无输出），定位为 **Redis 服务中断** → `app/core/deps.py` 的 `authenticated` 依赖 Redis 缓存读写，每次请求 socket_connect_timeout 阻塞 ~6s × 2 = ~12s。Redis 重启后恢复 ~0.04s/例。
+- ws.py 剩余 22 行（97-170）为 Redis pubsub 消息转发，需 aioredis mock 基础设施，登记为下一批次。

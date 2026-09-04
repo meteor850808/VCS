@@ -1,7 +1,7 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-02  
+> **最后更新**: 2026-09-04  
 > **当前版本**: v2.16.0
 
 ---
@@ -1224,7 +1224,7 @@ DEBUG: "true"
 
 ### 覆盖率基线（v2.15.1 建立，v2.16.0 路由级测试 + P0 服务层测试补足）
 
-- **当前基线**: 46% 总覆盖率（`pytest --cov=app`，231 例通过，10.8s）
+- **当前基线**: 46.85% 总覆盖率（`pytest --cov=app`，242 例通过，9.08s）
 - **门槛**: `--cov-fail-under=25`（写入 `pytest.ini` addopts，本地与 CI 一致，低于即失败）
 - **v2.16.0 路由级测试成果**:
   - 新增 `tests/test_data_routes.py`（15 例）：`data.py` 查询/CRUD/统计/下载/批量/删除/范围隔离
@@ -1234,9 +1234,11 @@ DEBUG: "true"
 - **P0 服务层测试成果**（消灭 0% 文件）:
   - 新增 `tests/test_rule_engine.py`（34 例）：**`rule_engine.py` 0% → 100%**（四类规则 checker + 通配符/字段查找 + 分发 + 类型推断 + 结果序列化）
   - 新增 `tests/test_spatial_query.py`（14 例，fake async session 驱动）：**`spatial_query.py` 0% → 100%**（bbox/knn/relation/stats 的 SQL 生成 + 结果映射 + 无效 relation ValueError）
-  - 新增 `tests/test_ws_guard.py`（3 例）：**`ws.py` 14% → 25%**（连接上限 1013 / Redis 不可用 / 计数增减；完整 `_handle_ws` 鉴权+订阅流程归集成测试）
-  - 消除两处 0% 黑箱，总覆盖 44% → 46%
-- **弱覆盖重灾区（待补）**: `data.py` 上传解析块（需 GDAL/fiona 沙箱集成夹具）、`ws.py` 完整 `_handle_ws`（需 TestClient WS + 真实 DB/Redis 集成夹具）、`app/schemas/ws.py` 0%
+  - 新增 `tests/test_ws_guard.py`（3 例）：**`ws.py` 14% → 25%**（连接上限 1013 / Redis 不可用 / 计数增减）
+  - 新增 `tests/test_ws_flow.py`（6 例，fake websocket + monkeypatch `AsyncSessionLocal`/`aioredis.from_url`）：**`ws.py` 25% → 80%**（`_handle_ws` 全流程：握手→鉴权→订阅→消息转发→断开清理）
+  - 新增 `tests/test_schemas_ws.py`（5 例）：**`app/schemas/ws.py` 0% → 100%**（WSMessage/WSCommand/WSResponse 序列化 + 鉴权事件模型）
+  - 消灭两处 0% 黑箱，总覆盖 44% → 46.85%
+- **弱覆盖重灾区（待补）**: `data.py` 上传解析块（需 GDAL/fiona 沙箱集成夹具）、`ws.py` 剩余 22 行（Redis pubsub 转发，需 aioredis mock）
 - **策略**: 门槛设低（25%）以先锁定 CI 回归能力，后续分区拉高。
 
 ### 全链路冒烟
@@ -1300,7 +1302,7 @@ DEBUG: "true"
 | 前端 CDN 依赖 | `index.html` 依赖 unpkg Leaflet（css+js） | 视离线部署需求决定是否内联（v2.16 起主脚本已外置 app.js） |
 | 批量 `except Exception` | 全库 100+ 处吞异常 | 区分业务错误码与 5xx 完整 traceback；best-effort 用 `contextlib.suppress` |
 | 第三方二进制运行时不入库 | `tools/libredwg/`（~35MB DWGTools DLL/EXE）被 .gitignore 排除，为 DWG 转换运行依赖 | 已建 `tools/README.md` 说明获取来源；部署时按 README vendor 或镜像 apt 安装 `libredwg-utils`（登记） |
-| WebSocket 完整 `_handle_ws` 未盖 | `ws.py` 25%（守卫已盖），鉴权+Re做Pub/Sub 主流程（58-175）需真实 WS+DB+Redis 集成夹具 | 建 `@pytest.integration` TestClient WS 用例，向 `vcs_test` 库写一次性 key 后走握手→订阅→断开（登记，本环境 WS/Redis 集成未建） |
+| WebSocket 剩余 Redis pubsub 未盖 | `ws.py` 80%（守卫+全流程已盖），剩余 22 行是 Redis pubsub 消息转发（97-170）需 aioredis mock | 建 mock aioredis.from_url 返回假 pubsub，覆盖 subscribe/message callback（登记，本环境 Redis pubsub 集成未建） |
 
 ---
 
