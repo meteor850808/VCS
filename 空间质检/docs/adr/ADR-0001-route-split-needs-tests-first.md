@@ -65,3 +65,31 @@
 - 总覆盖 46% → **46.85%**（242 例全绿，9.08s）。
 - **根因诊断**：测试套件曾出现 "每例 ~6s" 的假性挂起（300s 超时无输出），定位为 **Redis 服务中断** → `app/core/deps.py` 的 `authenticated` 依赖 Redis 缓存读写，每次请求 socket_connect_timeout 阻塞 ~6s × 2 = ~12s。Redis 重启后恢复 ~0.04s/例。
 - ws.py 剩余 22 行（97-170）为 Redis pubsub 消息转发，需 aioredis mock 基础设施，登记为下一批次。
+
+## 进展更新（2026-09-04 · P1 `data_standard_v2.py` 拆包完成）
+
+- **`data_standard_v2.py`（3645 行 / 54 路由）已拆分为 `app/api/v1/data_standard_v2/` 包**，10 个子模块：
+
+| 子模块 | 路由数 | 职责 | 合并后覆盖率 |
+|--------|--------|------|-------------|
+| `_common.py` | 0 | 共享工具函数/常量/重载/reload | 52% |
+| `standards.py` | 6 | 标准 CRUD + stats | 52% |
+| `layers.py` | 7 | 层组 CRUD + move/copy | 24% |
+| `tables.py` | 8 | 数据表 CRUD + attach/detach | 33% |
+| `fields.py` | 5 | 字段 CRUD + reorder | 57% |
+| `dictionaries.py` | 10 | 字典 CRUD + 条目 + share | 34% |
+| `field_links.py` | 4 | 字段-字典关联 CRUD | 51% |
+| `versions.py` | 5 | 版本对比/回滚/publish | 38% |
+| `import_export.py` | 8 | 导入/导出/模板 | 35% |
+| `__init__.py` | — | 路由聚合 (按注册序) | — |
+
+- **关键约束**：路径注册顺序已验证（静态路径 `/stats`/`/import`/`/export`/`/template` 先于 `/{standard_id}`），与原单文件一致。`router.py` 无需改动（Python 包导入自动解析）。
+- **发现并修复的 bug**：`import_export.py` 缺失 `selectinload` 导入；`import_export.py` 缺失 `Path` 导入（原文件由顶层 import 隐式提供）。
+- **测试结果**：全量回归 238 通过 / 4 失败（全为 pyodbc 预存缺失，非 P1 回归）/ 总覆盖率 **46.88%**。
+- `data_standard_v2.py.bak` 已删除。
+- **ADR 决策已兑现**：先补路由级测试（17%→32%），再按子模块拆分，每小节绿测试后合并——本 ADR 关于 `data_standard_v2.py` 的拆分路线已闭环。
+
+### 剩余债务
+
+- `ws.py` Redis pubsub 22 行（97-170）未覆盖。
+- `data.py`（2357 行 / 18%）拆分仍需先建 GDAL 沙箱夹具。

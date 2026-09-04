@@ -1,7 +1,7 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-04  
+> **最后更新**: 2026-09-04 · P1 data_standard_v2 拆包完成  
 > **当前版本**: v2.16.0
 
 ---
@@ -50,7 +50,17 @@
 │   │   ├── quality_plans.py # 质检方案 CRUD (6 endpoints) — v2.10
 │   │   ├── data.py          # 数据存储 v2.4 (18 endpoints)
 │   │   ├── data_standards.py # 数据标准 v1 (5 endpoints)
-│   │   ├── data_standard_v2.py # 数据标准 v2 (40+ endpoints)
+│   │   ├── data_standard_v2/  # 数据标准 v2 包 (54 endpoints, 10 子模块)
+│   │   │   ├── __init__.py    # 路由聚合 (54 routes, 按注册序导入)
+│   │   │   ├── _common.py     # 共享工具函数/常量/重载
+│   │   │   ├── standards.py   # 标准 CRUD (6 routes)
+│   │   │   ├── layers.py      # 层组 CRUD + move/copy (7 routes)
+│   │   │   ├── tables.py      # 数据表 CRUD + attach/detach (8 routes)
+│   │   │   ├── fields.py      # 字段 CRUD + reorder (5 routes)
+│   │   │   ├── dictionaries.py # 字典 CRUD + 条目 + share (10 routes)
+│   │   │   ├── field_links.py # 字段-字典关联 CRUD (4 routes)
+│   │   │   ├── versions.py    # 版本对比/回滚/publish (5 routes)
+│   │   │   └── import_export.py # 导入/导出/模板 (8 routes)
 │   │   ├── spatial.py       # 空间操作 (5 endpoints) — v2.11 transform_results
 │   │   ├── source_data.py   # 源数据管理 (12 endpoints)
 │   │   └── ws.py            # WebSocket 实时推送 (1 endpoint)
@@ -1297,8 +1307,8 @@ DEBUG: "true"
 
 | 债务 | 描述 | 路线 |
 |------|------|------|
-| 巨型路由文件 | `api/v1/data.py`(2357 行) / `api/v1/data_standard_v2.py`(3645 行) | 先补路由级测试（依托覆盖门槛分批提升），再按小节切为 `api/v1/<x>/` 包子模块；每小节独立提交+绿测试 |
-| 路由级覆盖空白 | `data_standard_v2.py` 已 32%（达标可直接拆包）；`data.py` 18%（查询/CRUD 已盖，**上传解析块 291-1317 需 GDAL/fiona 集成夹具**） | `data_standard_v2` 按 assets/standards/layers/tables/fields/dictionaries/versions 子模块拆分；`data.py` 需先建 GDAL 沙箱夹具再拆 upload 小节（登记，本环境缺 GDAL） |
+| 巨型路由文件 | ~~`api/v1/data_standard_v2.py`(3645 行)`~~ → **已拆包** `api/v1/data_standard_v2/` (10 子模块)；`api/v1/data.py`(2357 行) | ~~先补路由级测试~~ → data_standard_v2 已按子模块拆分并绿测试通过；`data.py` 需先建 GDAL 沙箱夹具再拆 upload 小节 |
+| 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；`data.py` 18%（上传解析块 291-1317 需 GDAL/fiona 集成夹具） | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；`data.py` 需先建 GDAL 沙箱夹具再拆 upload 小节（登记，本环境缺 GDAL） |
 | 前端 CDN 依赖 | `index.html` 依赖 unpkg Leaflet（css+js） | 视离线部署需求决定是否内联（v2.16 起主脚本已外置 app.js） |
 | 批量 `except Exception` | 全库 100+ 处吞异常 | 区分业务错误码与 5xx 完整 traceback；best-effort 用 `contextlib.suppress` |
 | 第三方二进制运行时不入库 | `tools/libredwg/`（~35MB DWGTools DLL/EXE）被 .gitignore 排除，为 DWG 转换运行依赖 | 已建 `tools/README.md` 说明获取来源；部署时按 README vendor 或镜像 apt 安装 `libredwg-utils`（登记） |

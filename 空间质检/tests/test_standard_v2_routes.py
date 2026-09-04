@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""app/api/v1/data_standard_v2.py 路由级回归测试（补路由级覆盖：14% → 30%+ 目标）。
+"""app/api/v1/data_standard_v2/ 路由级回归测试（P1 拆包后 54 路由回归）。
 
-data_standard_v2.py 是最庞大的路由文件（3645 行 / ~54 路由，只有 stats 被测试）。
+原 data_standard_v2.py（3645 行）已拆分为 app/api/v1/data_standard_v2/ 包（10 子模块）。
 本文件以 conftest 的 async client + db_session + api_key_header 驱动标准/层组/表/
 字段/字典/字典项/字段-字典关联/版本/模板/发布的 CRUD 与查询端点。
 

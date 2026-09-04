@@ -1,7 +1,7 @@
 # VCS 空间质检 — 版本修订记录汇总
 
 > **维护规则**: 每次发版追加新版本段落，不修改旧段落。  
-> **最后更新**: 2026-09-02  
+> **最后更新**: 2026-09-04  
 > **当前版本**: v2.16.0
 
 ---
@@ -88,6 +88,29 @@ app/main.py 均已升至 v2.16.0。
 - 后台转换任务在本地 sandbox 环境因 ogr2ogr 依赖问题终态为 failed（既有问题，非本版引入）；E2E 因此按实际卡片所在列动态定位列头全选，验证客户端交互不受影响。
 
 *版本号同步*：BASELINE.md / CONTEXT.md / deploy_linux.sh / deploy_windows.bat / restart.bat / app/main.py 均已升至 v2.15.0。
+
+### P1 · `data_standard_v2.py` 拆包完成（2026-09-04）
+
+**类型**: 架构重构（单文件拆分，无功能变更）
+
+- **`app/api/v1/data_standard_v2.py`（3645 行 / 54 路由）拆为 `app/api/v1/data_standard_v2/` 包**，10 子模块：
+  | 子模块 | 路由 | 职责 |
+  |--------|------|------|
+  | `_common.py` | — | 共享工具/常量/reload/validate_context_* |
+  | `standards.py` | 6 | 标准 CRUD + stats |
+  | `layers.py` | 7 | 层组 CRUD + move/copy |
+  | `tables.py` | 8 | 数据表 CRUD + attach/detach |
+  | `fields.py` | 5 | 字段 CRUD + reorder |
+  | `dictionaries.py` | 10 | 字典 CRUD + 条目 + share |
+  | `field_links.py` | 4 | 字段-字典关联 CRUD |
+  | `versions.py` | 5 | 版本对比/回滚/publish + snapshot |
+  | `import_export.py` | 8 | 导入/导出/模板 |
+  | `__init__.py` | — | 路由聚合，注册顺序与原文件一致 |
+
+- **关键约束**: 静态路径 (`/stats` `/import` `/export` `/template`) 先于 `/{standard_id}`，与原单文件一致。`router.py` 无需改动。
+- **修复拆包 bug**: `import_export.py` 补 `selectinload` / `Path` 导入（原单文件顶层 import 隐式提供）。
+- **回归测试**: 238 passed / 4 失败（均为 pyodbc 预存缺失）/ **46.88%** 覆盖率。
+- `data_standard_v2.py.bak` 已删除。
 ---
 
 ## v2.14.0 — 任务看板重做（汇总概览 + Kanban 任务管理）+ 批量硬删除 (2026-09-02)
