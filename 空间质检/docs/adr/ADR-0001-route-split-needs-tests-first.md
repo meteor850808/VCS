@@ -168,3 +168,12 @@
 - **平台经验追加**：嵌套 helper 不可直接 import（`_categorize` 为 `crs_catalog` 内嵌函数）→ 用真实库查询驱动外部行为；catalog 未打桩会真实把自定义 SRID 注册进 spatial_ref_sys → 断言「库无行」须动态选 srid；`_run_sync` executor 内同步调用的桩须用 `MagicMock`（AsyncMock 泄漏 coroutine → `'coroutine' object has no attribute 'encode'`）；删除断言用 `select(func.count())` 直读库绕开 identity map（`expire_all()+get()` 反而触发 MissingGreenlet）。
 - **回归**：**577 passed**（+30，pyodbc 4 例预存失败除外）/ 总覆盖率 **70.92%**。
 - **对 ADR 的启示**：路由级低覆盖清单再收一档——剩余 `data_standards.py` 30%、`source_data.py` 27%、`import_export.py` 38%。`data.py`（真值 59%）拆分仍锁定；下一自然目标 `data_standards.py`（30%）或 `source_data.py`（27%）。
+
+## 进展更新（2026-09-07 · P5f source_data.py 路由级 100%）
+
+- **新增 `tests/test_source_data_routes.py`（40 例）** → **`source_data.py` 27% → 100%**（144 语句全清）：
+  - **第 4 处「无测试覆盖→逻辑静默失效」实证**：字典端点仍是 v2.1"迁移后将被 StandardDictionary 替代"的半迁移遗留——探针实测 `GET|POST /source-dictionaries/*` 直接 500（`selectinload(SourceDictionary.items)` → `AttributeError: type object 'SourceDictionary' has no attribute 'items'`），list 的 `item_count` 恒 0（`DictionaryItem.dict_id` FK 已指向新表 `standard_dictionaries`）。按迁移意图修复：字典端点迁移到 `StandardDictionary`（schema 名保留 `SourceDictionary*`）。**字典相关 API 在生产中存在一律 500/计数恒 0 的已坏状态**——此前上层用它做数据浏览时展示为空,却无人深究。
+  - **红用例驱动的连坐修复（3 处）**：① `FieldDictLink.dict_id` FK 仍指向旧表 `source_dictionaries` → 字典迁至新表后关联必外键违约（asyncpg `ForeignKeyViolationError`）→ 改指 `standard_dictionaries.id`（生产库须 Alembic/手动 ALTER，已记入 BASELINE §17 技术债务）；② `add_source_field` 返回未加载 `dict_links` 的对象 → 201 响应序列化 `MissingGreenlet` → 改为 commit 后重查 + `selectinload`；③ **同名路径注册竞速遮蔽**：`DELETE /field-dict-links/{link_id}` 在 data_standard_v2 子路由 `field_links.py` 与 source_data 各有一份，v2 先注册（router.py 注释"v2 路由必须在 source_data 之前注册"）→ 旧 `unlink_field_dict` 永远不可达，HTTP 实际打 v2 语义（查 `standard_field_dict_links`）。测试用 mask 用例固化该事实，legacy 实现以**函数级直调**（`await unlink_field_dict(link_id, db, api_key)`）覆盖其行。
+  - **平台经验追加**：`test_db` 为 **session 级共享库**（非逐测重建）→ 全表 `func.count()` / `==n` 列表断言会被同文件前序测试（及全量回归中其他文件）残留数据污染（单跑通过、全文件跑崩正是此症状）→ 一律按**本测试自建 id** 过滤或 `>=` 断言；被遮蔽路由无法经 HTTP 达 → 函数级直调（传真实 `AsyncSession` + `ApiKey` 实例）是唯一的行覆盖通道；fix 后须同步 `FieldDictLink` 之类 FK 模型才能让 `create_all`（session 级重建 vcs_test）生效。
+- **回归**：**617 passed**（+40，pyodbc 4 例预存失败除外）/ 总覆盖率 **71.95%**。
+- **对 ADR 的启示**：路由级低覆盖清单再收一档——剩余 `data_standards.py` 30%、`import_export.py` 38%。`data.py`（真值 59%）拆分仍锁定；下一自然目标 `data_standards.py`（30%）。

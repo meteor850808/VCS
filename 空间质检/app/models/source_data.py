@@ -132,7 +132,7 @@ class FieldDictLink(Base):
     )
     field: Mapped["SourceField"] = relationship("SourceField", back_populates="dict_links")
     dict_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("source_dictionaries.id", ondelete="CASCADE"),
+        String(36), ForeignKey("standard_dictionaries.id", ondelete="CASCADE"),
         nullable=False
     )
     filter_condition: Mapped[str | None] = mapped_column(

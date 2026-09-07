@@ -1,7 +1,7 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-07 · P5e spatial.py 路由 100%  
+> **最后更新**: 2026-09-07 · P5f source_data.py 路由 100%  
 > **当前版本**: v2.16.0
 
 ---
@@ -62,7 +62,7 @@
 │   │   │   ├── versions.py    # 版本对比/回滚/publish (5 routes)
 │   │   │   └── import_export.py # 导入/导出/模板 (8 routes)
 │   │   ├── spatial.py       # 空间操作 (5 endpoints) — v2.11 transform_results
-│   │   ├── source_data.py   # 源数据管理 (12 endpoints)
+│   │   ├── source_data.py   # 源数据管理 (13 endpoints) — P5f 100%
 │   │   └── ws.py            # WebSocket 实时推送 (1 endpoint)
 │   ├── services/            # 29 个服务模块 (顶层 23 + quality 子包 6)
 │   │   ├── quality/         # 质检子包 (6 files)
@@ -1239,7 +1239,7 @@ DEBUG: "true"
 > async 代码覆盖率被系统性低估（实测同一 handler 测试 quality.py 18% → 28%）。
 > 修正后全量数值整体上移，与旧数值**不可直接比较**（见下方各版本记录均标注测量口径）。
 
-- **当前基线**: **71%** 总覆盖率（`pytest --cov=app --cov-config=.coveragerc`，**577 例通过**；4 例 pyodbc 预存失败除外）
+- **当前基线**: **72%** 总覆盖率（`pytest --cov=app --cov-config=.coveragerc`，**617 例通过**；4 例 pyodbc 预存失败除外）
 - **门槛**: `--cov-fail-under=25`（写入 `pytest.ini` addopts，本地与 CI 一致，低于即失败）
 - **v2.16.0 路由级测试成果**:
   - 新增 `tests/test_data_routes.py`（15 例）：`data.py` 查询/CRUD/统计/下载/批量/删除/范围隔离
@@ -1299,6 +1299,14 @@ DEBUG: "true"
   - 覆盖缺口留档：**无常留缺口**（本轮实现 100%，含防御兜底可达性证明）
   - 测试要点：`_categorize` 为嵌套函数不可直接 import → 靠真实 `spatial_ref_sys` 查询驱动全部分支；catalog 未打桩时会真实 `resolve_transform_crs` **把内置自定义 SRID 注册入库** → 断言自定义 wkt 时须动态挑一个不在库的 `>=910000` srid；下载端点的 shp/gpkg 桩在 `_run_sync` executor 内被**同步调用** → 用 `MagicMock(return_value=bytes)` 而非 AsyncMock；删除断言用 `select(func.count())` 直读库避开 identity map 缓存
   - 全量回归：**577 passed**（4 例 pyodbc 预存失败除外），总覆盖率 68.99% → **70.92%**
+- **P5f source_data.py 路由级 100%**（v2.16.0 持续推进，2026-09-07）:
+  - 新增 `tests/test_source_data_routes.py`（40 例）：**`source_data.py` 27% → 100%**（144 语句全清）
+  - 覆盖端点：源数据表（列表含 field_count 子查询/详情 fetch 级联目录/创建含字段/更新逐字段/删除级联字段/404/越权 404 隔离/add-field 201/404）、字典（列表含 item_count/搜索/详情 items 展开/越权 403 隔离/创建含条目/批量 add-items/删除级联条目/404）、字段-字典关联（link 201/field 404、v2 遮蔽事实固化、legacy 函数级直达、404）
+  - **修复静默失效（第 4 处，半迁移遗留）**：字典端点仍引用旧模型 `SourceDictionary`。探针实测 `selectinload(SourceDictionary.items)` 直报 `AttributeError`（模型无 items 关系）、list item_count 恒 0（`DictionaryItem.dict_id` 外键指向新表 `standard_dictionaries`）。按模型注释"迁移后将被 StandardDictionary 替代"迁移字典端点到 `StandardDictionary`（schema 名保留 `SourceDictionary*`）
+  - **配套静默失效（TDD 红用例驱动发现，3 处一并修复）**：① `FieldDictLink.dict_id` 外键仍指向旧表 `source_dictionaries` → 修复后字典在 `standard_dictionaries`，关联必外键违约 → 改指 `standard_dictionaries.id`；② `add_source_field` 返回未加载 `dict_links` 的对象 → 201 响应序列化 `MissingGreenlet` → 改为 commit 后重查 + `selectinload`（与 get/update 一致）；③ `DELETE /field-dict-links/{link_id}` 被 data_standard_v2 同名路由**遮蔽**（v2 先注册）→ HTTP 层永远到达不了旧 `unlink_field_dict`，该 legacy 实现以**函数级直调**测试覆盖其行，并用 mask 测试固化"HTTP 打到 v2 语义"的 API 事实（勿把 v2 表现为旧删除）
+  - 测试要点：`test_db` 为 session 级共享库 → 所有 count/列表断言**不得全表计数**，必须按本测试自建 id 过滤（`where(table_id/dict_id/id …)`），列表断言 `>=` 而非 `==`；被遮蔽路由无法以 HTTP 达 → 直接 `await unlink_field_dict(link_id, db, api_key)` 覆盖行；共用 helper `_create_key/_make_table/_make_field/_make_dict/_make_item/_link_setup`
+  - 覆盖缺口留档：**无常留缺口**（本轮实现 100%）
+  - 全量回归：**617 passed**（4 例 pyodbc 预存失败除外），总覆盖率 **71.95%**
 - **策略**: 门槛设低（25%）以先锁定 CI 回归能力，后续分区拉高。
 
 ### 全链路冒烟
@@ -1358,7 +1366,8 @@ DEBUG: "true"
 | 债务 | 描述 | 路线 |
 |------|------|------|
 | 巨型路由文件 | ~~`api/v1/data_standard_v2.py`(3645 行)`~~ → **已拆包** `api/v1/data_standard_v2/` (10 子模块)；`api/v1/data.py`(2357 行) | ~~先补路由级测试~~ → data_standard_v2 已按子模块拆分并绿测试通过；`data.py` 需先建 GDAL 沙箱夹具再拆 upload 小节 |
-| 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；~~`data.py` 18%~~ → **59%（P5c 测量修正后真值；旧口径 34%）**；~~`quality.py` 27%~~ → **99%（P5c，剩 3 行不可达留档）**；~~`batch.py` 30%~~ → **100%（P5d）**；~~`spatial.py` 29%~~ → **100%（P5e）** | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；`data.py` 上传块已增 9 条路由级测试（CSV/GeoJSON/ZIP/dedup/autoCreateStandard/layerGroup link），剩余 upload 后半段 + CRUD 子端点待覆盖；P5e 后剩余低覆盖路由：`data_standards.py` 30%、`source_data.py` 27%、`import_export.py` 38% |
+| 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；~~`data.py` 18%~~ → **59%（P5c 测量修正后真值；旧口径 34%）**；~~`quality.py` 27%~~ → **99%（P5c，剩 3 行不可达留档）**；~~`batch.py` 30%~~ → **100%（P5d）**；~~`spatial.py` 29%~~ → **100%（P5e）**；~~`source_data.py` 27%~~ → **100%（P5f）** | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；`data.py` 上传块已增 9 条路由级测试（CSV/GeoJSON/ZIP/dedup/autoCreateStandard/layerGroup link），剩余 upload 后半段 + CRUD 子端点待覆盖；P5f 后剩余低覆盖路由：`data_standards.py` 30%、`import_export.py` 38% |
+| 半迁移残留（source_data 字典/关联） | v2.1「迁移后将被 StandardDictionary 替代」遗留 3 处：① 字典端点旧模型（本轮已迁 `StandardDictionary`）；② `FieldDictLink.dict_id` FK 由 `source_dictionaries.id` 改指 `standard_dictionaries.id`——**生产库需 Alembic 迁移/手动 `ALTER TABLE field_dict_links DROP CONSTRAINT …; ADD CONSTRAINT … FOREIGN KEY (dict_id) REFERENCES standard_dictionaries(id) ON DELETE CASCADE`**（vcs_test 由 create_all 重建已生效）；③ `DELETE /field-dict-links/{link_id}` 同名路由被 v2 遮蔽（历史行为，测试已固化） | 生产库升级时执行 FK 变更 SQL；后续可清理旧 `SourceDictionary` 模型与旧表 `source_dictionaries`（前端 v2 字典流已走 v2 接口） |
 | 前端 CDN 依赖 | `index.html` 依赖 unpkg Leaflet（css+js） | 视离线部署需求决定是否内联（v2.16 起主脚本已外置 app.js） |
 | 批量 `except Exception` | 全库 100+ 处吞异常 | 区分业务错误码与 5xx 完整 traceback；best-effort 用 `contextlib.suppress` |
 | 第三方二进制运行时不入库 | `tools/libredwg/`（~35MB DWGTools DLL/EXE）被 .gitignore 排除，为 DWG 转换运行依赖 | 已建 `tools/README.md` 说明获取来源；部署时按 README vendor 或镜像 apt 安装 `libredwg-utils`（登记） |

@@ -12,9 +12,10 @@ from app.core.deps import authenticated
 from app.db.session import get_db
 from app.models.api_key import ApiKey
 from app.models.source_data import (
-    SourceTable, SourceField, SourceDictionary,
+    SourceTable, SourceField,
     FieldDictLink,
 )
+from app.models.standard_dictionary import StandardDictionary
 from app.models.dictionary_item import DictionaryItem
 from app.schemas.source_data import (
     SourceTableResponse, SourceTableBrief, SourceTableCreate, SourceTableUpdate,
@@ -176,7 +177,10 @@ async def add_source_field(
     )
     db.add(field)
     await db.commit()
-    return field
+    q = select(SourceField).where(SourceField.id == field.id).options(
+        selectinload(SourceField.dict_links)
+    )
+    return (await db.execute(q)).scalar_one()
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -189,17 +193,17 @@ async def list_dictionaries(
     db: AsyncSession = Depends(get_db),
     api_key: ApiKey = Depends(authenticated),
 ):
-    q = select(SourceDictionary).where(
-        (api_key.scope_clause(SourceDictionary)) | (SourceDictionary.is_system == True)
+    q = select(StandardDictionary).where(
+        (api_key.scope_clause(StandardDictionary)) | (StandardDictionary.is_system == True)
     )
     if search:
-        q = q.where(SourceDictionary.dict_name.ilike(f"%{search}%"))
-    q = q.order_by(SourceDictionary.dict_name)
+        q = q.where(StandardDictionary.dict_name.ilike(f"%{search}%"))
+    q = q.order_by(StandardDictionary.dict_name)
     # 子查询计算条目数（避免 async greenlet 问题）
     item_subq = (
         select(func.count()).select_from(DictionaryItem)
-        .where(DictionaryItem.dict_id == SourceDictionary.id)
-        .correlate(SourceDictionary)
+        .where(DictionaryItem.dict_id == StandardDictionary.id)
+        .correlate(StandardDictionary)
         .scalar_subquery()
     )
     q = q.add_columns(item_subq.label("ic"))
@@ -221,8 +225,8 @@ async def get_dictionary(
     db: AsyncSession = Depends(get_db),
     api_key: ApiKey = Depends(authenticated),
 ):
-    q = select(SourceDictionary).where(SourceDictionary.id == dict_id).options(
-        selectinload(SourceDictionary.items)
+    q = select(StandardDictionary).where(StandardDictionary.id == dict_id).options(
+        selectinload(StandardDictionary.items)
     )
     result = await db.execute(q)
     d = result.scalar_one_or_none()
@@ -240,7 +244,7 @@ async def create_dictionary(
     db: AsyncSession = Depends(get_db),
     api_key: ApiKey = Depends(authenticated),
 ):
-    d = SourceDictionary(
+    d = StandardDictionary(
         id=str(uuid.uuid4()), api_key_id=api_key.id,
         dict_name=body.dict_name, dict_code=body.dict_code,
         description=body.description,
@@ -255,8 +259,8 @@ async def create_dictionary(
         )
         db.add(di)
     await db.commit()
-    q = select(SourceDictionary).where(SourceDictionary.id == d.id).options(
-        selectinload(SourceDictionary.items)
+    q = select(StandardDictionary).where(StandardDictionary.id == d.id).options(
+        selectinload(StandardDictionary.items)
     )
     return (await db.execute(q)).scalar_one()
 
@@ -268,7 +272,7 @@ async def add_dict_items(
     db: AsyncSession = Depends(get_db),
     api_key: ApiKey = Depends(authenticated),
 ):
-    d = await db.get(SourceDictionary, dict_id)
+    d = await db.get(StandardDictionary, dict_id)
     if not d:
         raise HTTPException(status_code=404, detail="字典不存在")
     if not api_key.owns(d) and not d.is_system:
@@ -293,7 +297,7 @@ async def delete_dictionary(
     db: AsyncSession = Depends(get_db),
     api_key: ApiKey = Depends(authenticated),
 ):
-    d = await db.get(SourceDictionary, dict_id)
+    d = await db.get(StandardDictionary, dict_id)
     if not d or not api_key.owns(d):
         raise HTTPException(status_code=404, detail="字典不存在")
     await db.delete(d)
