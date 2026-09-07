@@ -112,3 +112,13 @@
   - 补 logger 到 5 文件：deps/attribute_processing/crs_transform/feature_store/transform_engine
   - 其余 59 处为 SAFE（已重抛/已日志）或 ACCEPTABLE（优雅降级，缓存/探测/解码启发式）
 - **回归测试**：**273 passed** / 4 失败（pyodbc 预存）/ 总覆盖率 **51%**。
+
+## 进展更新（2026-09-07 · P4 纯 Python 0% 文件全清）
+
+- **新增 4 个测试文件（62 例）**：
+  - `tests/test_obj_parser.py`（12 例）→ **`obj_parser.py` 0% → 100%**
+  - `tests/test_scoring.py`（16 例）→ **`quality/scoring.py` 0% → 100%**
+  - `tests/test_geometry_repair.py`（22 例）→ **`geometry_repair.py` 18% → 100%**（含 monkeypatch 确定性覆盖 buffer/make_valid 防御分支：shapely 2.x 中 `buffer(0)` 几乎不抛异常、`make_valid` 在 NaN 坐标抛 GEOSException）
+  - `tests/test_progress_tracker.py`（12 例）→ **`progress_tracker.py` 19% → 94%**（仅剩真实 Redis 连接 19-22 行）
+- **回归测试**：**335 passed** / 4 失败（pyodbc 预存）/ 总覆盖率 **54%**。
+- **对 ADR 的启示**：剩余低覆盖大文件（`data.py` 34%、`import_export.py` 35%、`layers.py` 24%、`quality.py` 27%、`spatial.py` 29%、`topology_checker.py` 13%、`dwg_converter.py` 0%）中，除 `dwg_converter.py`（需 GDAL DXF）与 `topology_checker.py`（复杂几何）外，均可复用 P4 的纯函数 test pattern 继续拉高——`data.py` 拆分仍按本 ADR 锁定，待路由级测试覆盖再议。

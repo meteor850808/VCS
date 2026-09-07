@@ -1,7 +1,7 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-04 · P2c ws.py 100% + 18 real-fiona tests + P3 except audit  
+> **最后更新**: 2026-09-07 · P4 纯 Python 0% 文件全清（obj_parser/scoring/geometry_repair 100%，progress_tracker 94%）  
 > **当前版本**: v2.16.0
 
 ---
@@ -1234,7 +1234,7 @@ DEBUG: "true"
 
 ### 覆盖率基线（v2.15.1 建立，v2.16.0 路由级测试 + P0 服务层测试补足）
 
-- **当前基线**: 51% 总覆盖率（`pytest --cov=app`，273 例通过）
+- **当前基线**: 54% 总覆盖率（`pytest --cov=app`，335 例通过）
 - **门槛**: `--cov-fail-under=25`（写入 `pytest.ini` addopts，本地与 CI 一致，低于即失败）
 - **v2.16.0 路由级测试成果**:
   - 新增 `tests/test_data_routes.py`（15 例）：`data.py` 查询/CRUD/统计/下载/批量/删除/范围隔离
@@ -1258,6 +1258,12 @@ DEBUG: "true"
     - `core/cache.py` GET/SET、`core/deps.py` apikey 缓存、`attribute_processing.py` CSV、`crs_transform.py` CRS 变换、`feature_store.py` CRS+修复、`spatial.py` CRS 注入、`ws.py` 消息转发、`topology_checker.py` irregularity、`transform_engine.py` proj4+变换
   - 新增 logger 到 5 个文件（deps/attribute_processing/crs_transform/feature_store/transform_engine）
   - 其余 59 处为 SAFE（已重抛/已记录）或 ACCEPTABLE（优雅降级）
+- **P4 纯 Python 0%/低覆盖文件全清**（2026-09-07）:
+  - 新增 `tests/test_obj_parser.py`（12 例）：**`obj_parser.py` 0% → 100%**（OBJ 解析/三种面索引格式/默认对象/畸形行跳过/字节输入/tempfile 清理）
+  - 新增 `tests/test_scoring.py`（16 例）：**`quality/scoring.py` 0% → 100%**（clamp/加权总分/时限 30 天上限/自定义权重/颜色阈值）
+  - 新增 `tests/test_geometry_repair.py`（22 例）：**`geometry_repair.py` 18% → 100%**（4 策略/自相交自动修复/纳秒异常回退/环方向右手定则/要素计数比对）
+  - 新增 `tests/test_progress_tracker.py`（12 例）：**`progress_tracker.py` 19% → 94%**（仅剩 19-22 真实 Redis 连接行；发布/批量/订阅/GeneratorExit 清理全覆盖）
+  - 关键洞察：shapely 2.x 中 `buffer(0)` 极少失败、`make_valid` 在 NaN 坐标时抛 GEOSException → 89-99/105-107 防御分支用 monkeypatch 确定性覆盖；`_ring_is_clockwise` 用 (Δx)(y2+y1) 面积公式，>0 即顺时针
 - **策略**: 门槛设低（25%）以先锁定 CI 回归能力，后续分区拉高。
 
 ### 全链路冒烟

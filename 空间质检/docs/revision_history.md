@@ -161,6 +161,27 @@ app/main.py 均已升至 v2.16.0。
 
 ---
 
+### P4 · 纯 Python 0% 文件全清（obj_parser/scoring/geometry_repair/progress_tracker）(2026-09-07)
+
+**类型**: 测试覆盖（消灭剩余无 GDAL 依赖的 0%/低覆盖服务文件）
+
+- 新增 `tests/test_obj_parser.py`（12 例）：**`obj_parser.py` 0% → 100%**
+  - OBJ 顶点/面/组解析、`v`/`v//vn`/`v/vt` 三种面索引格式、无 `o` 时默认对象命名、畸形行（缺 z/非数字/vn/vt 非法/空 f/o/usemtl）跳过、字节输入 + 控制字符、文件不存在返回空、`obj_to_geojson_features` 质心 Point 输出、tempfile 清理
+  - 洞察：空 `o` 语句仍会创建默认命名对象（`object_N`），不忽略
+- 新增 `tests/test_scoring.py`（16 例）：**`quality/scoring.py` 0% → 100%**
+  - `_clamp` 边界、加权总分、时限 30 天封顶、自定义权重、负比率钳制、`score_color` 0.85/0.6 阈值、`round()` 浮点四舍五入语义（0.87655 → 0.8765）
+- 新增 `tests/test_geometry_repair.py`（22 例）：**`geometry_repair.py` 18% → 100%**
+  - AUTO_FIX/ISOLATE/DROP/RAISE 四策略、自相交 bowtie 自动修复、无几何要素保留/丢弃、shapely 缺失回退、**buffer(0) 与 make_valid 双异常回退**（monkeypatch `_BoomGeom` 确定性触发）、**make_valid 成功路径**（buffer 产出无效时回退）、外环 CCW/内环 CW 右手定则修正、MultiPolygon 带洞、要素计数比对
+  - 实证：shapely 2.1.2 中 `buffer(0)` 对 NaN 坐标不抛异常、`make_valid` 抛 GEOSException；`_ring_is_clockwise` 用 Σ(Δx)(y2+y1) 面积公式，>0 判顺时针
+- 新增 `tests/test_progress_tracker.py`（12 例）：**`progress_tracker.py` 19% → 94%**
+  - Redis import 失败（monkeypatch `__import__`）→ 返回 None + 警告日志；`publish_progress` 单/双通道（job+batch 双发布、payload 一致）；批量更新；Redis 连接异常日志；`subscribe_job_progress` 无 Redis 时 yield error 帧并正常结束（第二次迭代 StopAsyncIteration）；消息帧转发 + `finally` 清理（unsubscribe/close）；GeneratorExit 提前关闭清理；listen() 异常向上传播但仍清理
+
+#### 回归结果
+**335 passed** / 4 失败（pyodbc 预存）/ 总覆盖率 **54%**（+3%）。纯 Python 服务文件 0% 清零：
+`obj_parser` 100%、`scoring` 100%、`geometry_repair` 100%、`progress_tracker` 94%（仅剩真实 Redis 连接 19-22 行）。
+
+---
+
 ## v2.14.0 — 任务看板重做（汇总概览 + Kanban 任务管理）+ 批量硬删除 (2026-09-02)
 
 **类型**: 功能迭代（前端任务看板大改 + 后端新增硬删除端点）
