@@ -255,6 +255,25 @@ app/main.py 均已升至 v2.16.0。
   - `isinstance(s, int)` 布尔注意：`True` 也是 int（样本语义仅影响展示，不影响判定逻辑）
 - 全量回归：**530 passed**（4 例 pyodbc 预存失败除外：test_mdb_processor 1 + integration 3）/ 总覆盖率 **68.24%**（10176 语句，missed 3232，新测量口径）
 
+### P5d · batch.py 路由级 100%（2026-09-07）
+
+**类型**: 测试覆盖（批量转换路由全清）
+
+- 新增 `tests/test_batch_routes.py`（17 例）：**`batch.py` 30% → 100%**（106 语句全清）
+  - `POST /batch/convert`：Redis 可用 → `run_conversion.apply_async(task_id=jid)` 并行提交（202 + BatchJob/ConversionJob 落库 + 2 次提交 + task_id 与子任务 id 一一对应）；Redis 不可用 → 降级进程内 `apply(args=[jid], task_id=jid)`（`max_retries` 先置 0 后恢复原值，message 含「已进程内执行」）；降级中 `apply` 抛异常 → 内部 except 捕获仍 202；超过 `settings.max_batch_size` → 413
+  - `GET /batch/{id}`：详情（含 success_count/duration_seconds 字段）、404、越权 404（scope 隔离）
+  - `GET /batch`：created_at 倒序（需显式设置不同 created_at，同事务同毫秒排序不稳定）、分页 page/page_size
+  - `DELETE /batch/{id}`：RUNNING 且带 celery_task_id 子任务 → `celery_app.control.revoke(task_id, terminate=True)` + batch/子任务全量 CANCELLED；非 RUNNING 或无 task_id → 不 revoke；404
+  - `GET /batch/{id}/jobs`：子任务列表（asc 排序）、空列表
+  - `_redis_available`：ping=True→True、ping 抛异常→False、`import redis` 失败→False（桩 `redis.from_url` / `builtins.__import__`）
+- 平台经验：
+  - 批次提交写真实磁盘：`patch.object(settings, "upload_dir", str(tmp_path))` 隔离；`settings.output_dir` 只拼字符串不写盘，无需处理
+  - **`Task.apply(args=..., task_id=...)` 的 `args` 是关键字参数**：mock 记录在 `call_args.kwargs["args"]`（首个位置参数为空），不是 `.args[0]`
+  - **先 `flush()` 生成 batch.id 再挂子任务**：`_make_child(batch_id=batch.id)` 在 flush 前 batch.id 为 None → 子任务 `batch_job_id` 存 NULL → 列表/取消查询全部落空（3 个用例同源踩坑）
+  - **expire_on_commit=False 下 identity map 缓存旧状态**：路由用独立会话把 status 改 CANCELLED 后，测试会话 `get()` 命中缓存返回旧对象 → 须 `await db_session.refresh(batch/child)` 再断言（探针确认 revoke 本身正常、路由响应 204）
+  - `revoke` 打桩：`patch("app.workers.celery_app.celery_app", new=MagicMock())`（函数内 `from … import celery_app` 每次从模块属性取，patch 生效；若直接 patch 目标方法可能打不到）
+- 全量回归：**547 passed**（+17，4 例 pyodbc 预存失败除外）/ 总覆盖率 **68.99%**（10176 语句，missed 3156）
+
 ---
 
 ## v2.14.0 — 任务看板重做（汇总概览 + Kanban 任务管理）+ 批量硬删除 (2026-09-02)

@@ -153,3 +153,10 @@
 - **再次强化本 ADR 立场**：此前基于"路由层 36%"判断"data.py 覆盖不足待拆"——其中相当部分是**测量黑洞**而非真实缺陷。修正测量后，`data.py` 59%、`field_links.py` 92%、`standards.py` 94%、`fields.py` 84%、`quality.py` 99%，路由安全网比评估的坚实得多。剩余真实低覆盖路由为 `spatial.py` 29%、`batch.py` 30%、`data_standards.py` 30%、`source_data.py` 27%、`import_export.py` 38%。
 - **回归**：**530 passed**（pyodbc 4 例预存失败除外）/ 总覆盖率 **68.24%**（10176 语句 / missed 3232，新测量口径；旧口径 57% / missed 4380 不可直接比较）。
 - **对 ADR 的启示**：测量先于动刀——修正测量工具（覆盖率并发追踪）是路由拆分的前置条件。`data.py` 拆分仍维持锁定，但其紧迫性因测量修正而降低（真值 59%）；下一阶段优先补 `spatial.py`/`batch.py` 等真实低覆盖文件。
+
+## 进展更新（2026-09-07 · P5d batch.py 路由级 100%）
+
+- **新增 `tests/test_batch_routes.py`（17 例）** → **`batch.py` 30% → 100%**（106 语句全清，含 `_redis_available` 探测三态）：其中 `POST /batch/convert` 双分支最重——Redis 可用走 `apply_async` 并行提交、Redis 不可用降级进程内 `apply`（`max_retries` 保护/恢复）；取消路径对 RUNNING+celery_task_id 子任务 `control.revoke(terminate=True)`。
+- **平台经验（路由测试的通用陷阱，逐步沉淀中）**：`Task.apply(args=…)` 的 `args` 是关键字参数（mock 记录于 `.kwargs`）;先 `flush()` 生成主键 ID 再挂子任务 FK（否则存 NULL 查询全落空）;`expire_on_commit=False` 下 identity map 缓存旧状态须 `refresh` 才能看到路由侧独立会话的写改;函数内 `from … import celery_app` 需 patch 模块属性且 `new=MagicMock()`。
+- **回归**：**547 passed**（+17，pyodbc 4 例预存失败除外）/ 总覆盖率 **68.99%**（10176 语句 / missed 3156）。
+- **对 ADR 的启示**：路由层低覆盖清单再收一档——剩余 `spatial.py` 29%、`data_standards.py` 30%、`source_data.py` 27%、`import_export.py` 38%。`data.py`（真值 59%）拆分仍锁定；下一个自然目标是 `spatial.py`（188 语句，分管空间查询，与已 100% 的 `spatial_query.py` 服务层衔接）。
