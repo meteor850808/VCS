@@ -1,5 +1,6 @@
 """ogr2ogr / Fiona 脚本生成与沙箱执行。"""
 
+import json
 import shlex
 import sys
 from dataclasses import dataclass, field

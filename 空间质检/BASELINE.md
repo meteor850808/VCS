@@ -1,7 +1,7 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-07 · P5 topology_checker 100%（修复 T2 死代码 bug）  
+> **最后更新**: 2026-09-07 · P5b script_generation/quality_exporter/workers 全覆盖（修复 json/cleanup 2 个 bug）  
 > **当前版本**: v2.16.0
 
 ---
@@ -1234,7 +1234,7 @@ DEBUG: "true"
 
 ### 覆盖率基线（v2.15.1 建立，v2.16.0 路由级测试 + P0 服务层测试补足）
 
-- **当前基线**: 57% 总覆盖率（`pytest --cov=app`，391 例通过）
+- **当前基线**: 57% 总覆盖率（`pytest --cov=app`，434 例通过；4 例 pyodbc 预存失败除外）
 - **门槛**: `--cov-fail-under=25`（写入 `pytest.ini` addopts，本地与 CI 一致，低于即失败）
 - **v2.16.0 路由级测试成果**:
   - 新增 `tests/test_data_routes.py`（15 例）：`data.py` 查询/CRUD/统计/下载/批量/删除/范围隔离
@@ -1269,6 +1269,13 @@ DEBUG: "true"
   - 覆盖：米制量算策略（native/planar/UTM 选带/南半球/越界钳制）、`_make_result`/`_summarize`、T1/T2/T3/T4/T5/T6/T7/T8/T9/T10/T11/T12/T13 全规则、单规则 SQL 异常回滚、图层圈定（`=ANY` 原生 SQL + `IN` ORM）、config=None 默认、无效 geometry_type
   - **修复死代码 bug（T2）**：`run_topology_checks` 自相交循环守卫 `if gtype not in active_rules and gtype not in [r.rule_code for r in results]` 恒为 True（gtype 为 "line"/"polygon"，永不在规则名集合中）→ T2 查询从不执行、自相交规则为死代码。修正为 `if gtype not in check_models: continue`。TDD 红用例先行证明，修复后 0→2 条结果。
   - 测试技巧：`FakeTopologyDB` 按 SQL 子串分流（handler 顺序即优先级），SQLAlchemy ORM 查询用 `literal_binds` 编译成 SQL 字符串后匹配；T8/T9 需将 `ST_Intersection`/`ST_UNION` matcher 置于 `ST_Length`/`ST_IsEmpty` 之前（避免子串误匹配）；凹面凸度样例用 `CROSS_WKT`（shapely 实算凸度 0.28 < 0.3）
+- **P5b 服务/workers 全覆盖（v2.16.0 持续推进，2026-09-07）**:
+  - 新增 `tests/test_script_generation.py`（45 例）：**`script_generation.py` 20% → 99%**（239/265 为结构性不可达防御分支留档）；**修复潜在 bug**：`generate_fiona_script` 带 `select_fields` 时 `NameError: json is not defined`（模块缺 `import json`）
+  - 新增 `tests/test_quality_exporter.py`（23 例）：**`quality_exporter.py` 8% → 100%**（GeoJSON 三出口/汇总 Feature/samples 去重/几何批量查询/异常降级/Excel 导出；`json.loads` 对 bytes 抛 `UnicodeDecodeError` 不在捕获集 — 用 `json.loads(123)` 走 TypeError 分支）
+  - 新增 `tests/test_batch_tasks.py`（7 例）：**`batch_tasks.py` 15% → 100%**（`orchestrate_batch` 全分支：SUCCESS/PARTIAL/FAILED/找不到批量/apply_async 或 get 异常；注意 `create_engine`/`sessionmaker`/`publish_batch_update` 均为函数内导入 → 必须 patch `sqlalchemy.*` 与 `progress_tracker.*` 而非模块属性）
+  - 新增 `tests/test_tasks_worker.py`（27 例）：**`tasks.py` 25% → 100%**（5 步流水线/6 分支/低置信度警告/dbf 缺失/GeoJSON 修复/沙箱失败/重试语义——`self.request.retries` 用 `push_request(retries=99)` 控制；`self.retry` 用 `patch.object(T.run_conversion, 'retry')` stub）
+  - 新增 `tests/test_beat_schedule.py`（11 例）：**`celery_app.py` 74% → 100%**（kombu/RedisBackend 协议补丁桩函数验证 + 导入失败 except 分支用 `sys.modules[..]=None` 触发）；**`beat_schedule.py` 32% → 95%**（43-44 内层 except 仅 stat 竞态可达留档）；**修复真实 bug**：Python 3.12 `Path.is_dir()` 对 EACCES 重新抛出（仅吞 ENOENT/ENOTDIR/EBADF），原代码未包裹 `is_dir()`，权限受限目录会让整个清理任务崩溃 → 外层加 `try/except OSError: continue`
+  - 全量回归：**434 passed**（4 例 pyodbc 预存失败除外）
 - **策略**: 门槛设低（25%）以先锁定 CI 回归能力，后续分区拉高。
 
 ### 全链路冒烟

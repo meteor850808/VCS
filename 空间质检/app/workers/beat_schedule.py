@@ -27,7 +27,13 @@ def cleanup_temp_files():
         if not base.exists():
             continue
         for entry in base.iterdir():
-            if entry.is_dir():
+            try:
+                entry_is_dir = entry.is_dir()
+            except OSError:
+                # Path.is_dir() 只吞 ENOENT/ENOTDIR/EBADF，EACCES 等会抛出 →
+                # 无法 stat 的条目直接跳过，避免整个清理任务崩溃
+                continue
+            if entry_is_dir:
                 try:
                     mtime = entry.stat().st_mtime
                     if mtime < cutoff:

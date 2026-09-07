@@ -206,6 +206,30 @@ app/main.py 均已升至 v2.16.0。
 **355 passed**（未计入 pyodbc 依赖的 4 例 MDB 测试，预存失败与本次无关）/ 总覆盖率 **57%**（+3%）。
 随 P5 完成后可覆盖清单：`topology_checker` 100%（340 语句）。
 
+### P5b · 服务/workers 全覆盖：script_generation/quality_exporter/batch_tasks/tasks/beat/celery（2026-09-07）
+
+**类型**: 测试覆盖 + Bug 修复（作业编排/导出/定时任务链路全清）
+
+- 新增 `tests/test_script_generation.py`（45 例）：**`script_generation.py` 20% → 99%**（134 语句，239/265 为结构性不可达防御分支留档：Python `BoolOp` 仅 And/Or，`_safe_to_js` 对 Call/Attribute/Subscript 必先抛 ValueError 故 `ast.walk` 二次确认无法触发）
+  - **修复潜在 bug**：`generate_fiona_script` 带 `select_fields` 时抛 `NameError: json is not defined`——模块顶层未 `import json`（`json.dumps` 只在函数内使用，生产路径只要选字段导出即崩溃）
+  - `_safe_where_to_js` 边界：`type="A"`→`(props.get("type") == 'A')`、`name in [...]`→ IN 元组、三元链/属性访问/下标/`is`/`not`/二元算术/UNICODE→None、AND/OR 连接带首尾空格
+  - `sandbox_execute`：临时文件用 `patch("tempfile.gettempdir")` 验证清理（`Path` 是函数内导入，patch 模块属性无效）
+- 新增 `tests/test_quality_exporter.py`（23 例）：**`quality_exporter.py` 8% → 100%**
+  - `_fetch_violation_geometry`：空索引短路/三表轮询/首胜保留/非法 JSON→None/`json.loads(123)` 走 TypeError 分支（注意：bytes 无效编码抛 `UnicodeDecodeError` 不在 `(JSONDecodeError, TypeError)` 捕获集）
+  - GeoJSON 导出：拓扑索引逐个 Feature + 无索引汇总、属性 samples 去重、旧版 issues、几何获取异常→日志降级（geometry=None）、非 dict/非 int 跳过；Excel：表头/三类行/font/首 20 索引豁免
+- 新增 `tests/test_batch_tasks.py`（7 例）：**`batch_tasks.py` 15% → 100%**
+  - `orchestrate_batch`：全路径 SUCCESS（success_count/finished_at/两次 publish running+success）/PARTIAL/全败 FAILED（"所有子任务均失败"）/批量不存在早退/apply_async 或 get 抛异常→FAILED+仅 running 发布
+  - 关键坑：`create_engine`/`sessionmaker`/`publish_batch_update` 均为**函数内导入**（模块级无此属性）→ 必须 patch `sqlalchemy.create_engine`/`sqlalchemy.orm.sessionmaker`/`app.services.progress_tracker.publish_batch_update`
+- 新增 `tests/test_tasks_worker.py`（27 例）：**`tasks.py` 25% → 100%**
+  - `run_conversion` 5 步流水线：格式识别（低置信度警告）/CRS/属性（dbf 缺失跳过、异常跳过）/GeoJSON 几何修复（count 不匹配警告、异常跳过）/脚本生成（fiona vs ogr2ogr）+ 沙箱预执行（失败警告）+ 完整执行 + 成功终态（6→5 步 publish：GeoJSON 无 dbf 时属性步不发）
+  - 错误语义：`_get_job` 在 try 之外→ValueError 直抛不标记 FAILED；try 内异常→FAILED + retry（`self.request.retries < max_retries` 时调 `self.retry(exc)`，通过 `patch.object(T.run_conversion, "retry")` stub；`push_request(retries=99)` 控制 max_retries 分支→直接 raise exc）
+  - 辅助函数：`_run_full_conversion` 两分支（ogr2ogr subprocess/Fiona 脚本临时文件 finally 清理）、`_find_attr_file`、`_load_geojson_features`（FC/单 Feature/其他/坏 JSON）、`_get_job`、模块级引擎配置断言
+- 新增 `tests/test_beat_schedule.py`（11 例）：**`celery_app.py` 74% → 100%**、**`beat_schedule.py` 32% → 95%**（43-44 内层 except 仅 stat 竞态可达留档）
+  - Redis 协议补丁：kombu `_connparams` 与 `RedisBackend.__init__` 用桩函数作为"原始实现"验证注入 `protocol=2` 行为；两个 except 分支用"删模块属性 + `sys.modules[name]=None`"触发 `ImportError`（`__import__` patch 因 from-import 走属性短路而无效）
+  - **修复真实 bug**：Python 3.12 `Path.is_dir()` 只吞 `ENOENT/ENOTDIR/EBADF`，EACCES（权限受限目录）会重新抛出——`cleanup_temp_files` 原代码仅包住第二次 `stat()` 与 `rmtree`，未包 `is_dir()`，遇权限目录整个定时任务崩溃 → 外层加 `try/except OSError: continue`
+- 平台经验：`unittest.mock` 的 Mock **不是描述符**，`patch(cls.attr, side_effect=fn)` 不会绑定实例（self 缺失）；需 `patch.object(cls, "attr", new=fn)` 传入普通函数才能走描述符绑定
+- 全量回归：**434 passed**（4 例 pyodbc 预存失败除外）/ 总覆盖率 57%（10176 语句，missed 4380）
+
 ---
 
 ## v2.14.0 — 任务看板重做（汇总概览 + Kanban 任务管理）+ 批量硬删除 (2026-09-02)

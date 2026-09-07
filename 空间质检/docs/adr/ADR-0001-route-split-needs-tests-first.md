@@ -132,3 +132,16 @@
 - **修复死代码 bug（T2 自相交）**：`run_topology_checks` 自相交循环守卫 `if gtype not in active_rules and gtype not in [r.rule_code for r in results]: continue` **恒为 True**（gtype="line"/"polygon" 永不在规则名集合）→ T2 查询从不执行，自相交规则是死代码。TDD 红用例先行证明（修复前 0 条结果），改为 `if gtype not in check_models: continue` 后恢复 2 条（line+polygon）。此 bug 从 v2.x 引入后一直未触发——恰好反证了无测试覆盖时逻辑静默失效的风险，强化本 ADR「先测试再动刀」的立场。
 - **回归**：**354 passed**（未跑 pyodbc 4 例失败）/ 总覆盖率 **57%**（P5 新增 55 例 + T2 修复；`topology_checker.py` 从 13% 贡献约 3.3 个百分点）。
 - **对 ADR 的启示**：`topology_checker.py` 已 100%，剩余低覆盖大文件集中在路由/ORM 层（`data.py` 34%、`import_export.py` 35%、`layers.py` 24%、`quality.py` 27%、`spatial.py` 29%）与 GDAL 阻塞的 `dwg_converter.py` 0%——`data.py` 拆分仍按本 ADR 锁定，待路由级测试充分覆盖再议。
+
+## 进展更新（2026-09-07 · P5b 服务/workers 全覆盖 + 无测试覆盖期静默失效再证实）
+
+- **新增 113 例测试**，4 个服务/worker 模块达到/接近 100%：
+  - `script_generation.py` 20% → **99%**（45 例；239/265 结构性不可达防御行留档）
+  - `quality_exporter.py` 8% → **100%**（23 例）
+  - `batch_tasks.py` 15% → **100%**（7 例）；`tasks.py` 25% → **100%**（27 例）
+  - `celery_app.py` 74% → **100%**（11 例含 beat_schedule 32%→95%）
+- **再次证实本 ADR 立场（两处静默失效）**：
+  1. `generate_fiona_script` 带 `select_fields` → `NameError: json is not defined`（模块顶层缺 `import json`，仅函数内使用）。此前路径从未被测试触达，导出选字段功能在"看起来正常"的外表下必崩。
+  2. `cleanup_temp_files` 未包裹 `Path.is_dir()`（Python 3.12 对 EACCES 重新抛出，仅吞 ENOENT/ENOTDIR/EBADF）→ 目录遇到权限受限即让整个定时清理任务崩溃。两者都是无覆盖→静默失效的活证据。
+- **回归**：**434 passed**（pyodbc 4 例预存失败除外）/ 总覆盖率 57%（10176 语句）。
+- **对 ADR 的启示**：`tasks.py`/`batch_tasks.py` 的函数内导入模式（`from x import y` 在函数体）意味着 patch 目标必须是 `sqlalchemy.*`/`progress_tracker.*` 源模块而非 `app.workers.*` 属性——批量任务编排与转换流水线已被测试安全网覆盖，`data.py` 拆分仍维持锁定。
