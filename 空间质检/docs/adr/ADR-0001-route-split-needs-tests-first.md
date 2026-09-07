@@ -145,3 +145,11 @@
   2. `cleanup_temp_files` 未包裹 `Path.is_dir()`（Python 3.12 对 EACCES 重新抛出，仅吞 ENOENT/ENOTDIR/EBADF）→ 目录遇到权限受限即让整个定时清理任务崩溃。两者都是无覆盖→静默失效的活证据。
 - **回归**：**434 passed**（pyodbc 4 例预存失败除外）/ 总覆盖率 57%（10176 语句）。
 - **对 ADR 的启示**：`tasks.py`/`batch_tasks.py` 的函数内导入模式（`from x import y` 在函数体）意味着 patch 目标必须是 `sqlalchemy.*`/`progress_tracker.*` 源模块而非 `app.workers.*` 属性——批量任务编排与转换流水线已被测试安全网覆盖，`data.py` 拆分仍维持锁定。
+
+## 进展更新（2026-09-07 · P5c quality.py 路由级 99% + 测量修正）
+
+- **新增 `tests/test_quality_routes.py`（27 例）** → **`quality.py` 27% → 99%**（269 语句，剩 3 行留档：108-109 S4 放行需 LIST 分区造数、245 上传空文件名与 840 批量删空被 FastAPI 请求门禁挡成不可达）：POST /quality/check 双分支、check/upload 三态（新 orchestrator 200 / 异常回退 404 / 旧 check_quality 回退 200）、详情派生、HTML 即时生成、JSON 下载、列表分页、导出（GeoJSON/Excel）、三种删除。
+- **📐 测量修正（本 ADR 相关的最重要发现）**：新增 `.coveragerc` 启用 `[run] concurrency = greenlet,thread`。根因：asyncpg/SQLAlchemy async 用 greenlet 切换，默认 coverage 不追踪切换后的执行体 → **async 路由 handler 从未被覆盖率统计**，路由层安全网的实际贡献被系统性低估——"P5 前 data.py 34%"其实是真值 59%（本 ADR 133 行的风险表基于低估口径）。
+- **再次强化本 ADR 立场**：此前基于"路由层 36%"判断"data.py 覆盖不足待拆"——其中相当部分是**测量黑洞**而非真实缺陷。修正测量后，`data.py` 59%、`field_links.py` 92%、`standards.py` 94%、`fields.py` 84%、`quality.py` 99%，路由安全网比评估的坚实得多。剩余真实低覆盖路由为 `spatial.py` 29%、`batch.py` 30%、`data_standards.py` 30%、`source_data.py` 27%、`import_export.py` 38%。
+- **回归**：**530 passed**（pyodbc 4 例预存失败除外）/ 总覆盖率 **68.24%**（10176 语句 / missed 3232，新测量口径；旧口径 57% / missed 4380 不可直接比较）。
+- **对 ADR 的启示**：测量先于动刀——修正测量工具（覆盖率并发追踪）是路由拆分的前置条件。`data.py` 拆分仍维持锁定，但其紧迫性因测量修正而降低（真值 59%）；下一阶段优先补 `spatial.py`/`batch.py` 等真实低覆盖文件。

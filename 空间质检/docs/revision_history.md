@@ -230,6 +230,31 @@ app/main.py 均已升至 v2.16.0。
 - 平台经验：`unittest.mock` 的 Mock **不是描述符**，`patch(cls.attr, side_effect=fn)` 不会绑定实例（self 缺失）；需 `patch.object(cls, "attr", new=fn)` 传入普通函数才能走描述符绑定
 - 全量回归：**434 passed**（4 例 pyodbc 预存失败除外）/ 总覆盖率 57%（10176 语句，missed 4380）
 
+### P5c · quality.py 路由级 99% + 覆盖率测量修正（greenlet 并发追踪）（2026-09-07）
+
+**类型**: 测试覆盖（路由层安全网）+ 测量基础设施修复
+
+- **📐 测量修正（重要）**: 新增 `.coveragerc` 启用 `[run] concurrency = greenlet,thread`
+  - 根因：SQLAlchemy async（asyncpg）在 `greenlet_spawn` 中切换执行，默认 coverage **不追踪 greenlet 切换后的执行体**，导致 async 路由 handler 的实际代码行完全不统计
+  - 证据：同一 handler 测试，quality.py 实测 18% → 28%（启用后）；full 套件 data.py 34%→59%（真值）
+  - 影响：全量覆盖从旧口径 57%（missed 4380）→ 新口径 **68.24%**（missed 3232），两者不可直接比较；pytest.ini 的 `--cov-fail-under=25` 门槛远低于新值，CI 仍安全
+- 新增 `tests/test_quality_routes.py`（27 例）：**`quality.py` 27% → 99%**（269 语句）
+  - `POST /quality/check`：有要素文件 200（含 QualityReport 落库 + report.html/json 落地路径断言）、越权/不存在 404、feature_count=0 且分表无实际要素 → 400 拒检（防空报告满分）、他人文件 404、topology_config 自定义 enabled_rules/tolerances 解析
+  - `POST /quality/check/upload`：新 orchestrator（data_standard_id → `run_quality_check` 打桩）200 + topology_config JSON 解析；orchestrator 抛异常 → 回退旧接口 → 标准不可达（load_standard_fields 权限校验返 None）→ 404；未指定标准 → 真实 `check_quality` 回退 200；坏 topology JSON → 400
+  - `GET /quality/{id}`：违规样本派生（int→feature_index / 其它→sample 语义）、严重度分布兜底、违规总数、pass/skip 状态行跳过、无违规空结果、404
+  - `GET /quality/{id}/html`：即时生成含五维 SVG 仪表、全零分触发红色阈值 + sev-ok、pass 行跳过样本循环、404
+  - `GET /quality/{id}/json`：附件头下载、无 json_report_path → 404
+  - `GET /quality`：倒序 + 分页 + issues_count/五维评分
+  - `GET /quality/{id}/export`：GeoJSON（打桩 `export_violations_geojson`，Content-Disposition 头）、Excel（桩函数写真实 xlsx）、404
+  - `DELETE` 单条 / `batch-delete` / `delete-all`（scope 隔离断言）
+  - 留档 3 行：108-109 S4 放行（feature_count=0 但分表有要素 → 需建 LIST 物理分区造数，成本过高）、245 上传空文件名（FastAPI `File(...)` 422 门禁先拦截，不可达）、840 batch-delete 空列表（`Form(...)` 必填，不可达）
+- 平台经验：
+  - **测试 Key 必须 `await db_session.commit()`**：`_create_key` 仅 `flush()` 时，`authenticated` 依赖（独立会话）查不到未提交数据 → 请求 401（首版 4 个用例踩坑）
+  - upload 新 orchestrator 路径会写临时 StoredFile：其 `standard_id` 有 FK → 必须造真实 DataStandard 行，不能传假 id
+  - 详情/HTML 端点会对**所有** dict 行做 `CheckItemResult(**r)` 反序列化（含 pass 行）→ 造数需满足 schema 全必填字段（rule_code/rule_name/status/severity），否则 500
+  - `isinstance(s, int)` 布尔注意：`True` 也是 int（样本语义仅影响展示，不影响判定逻辑）
+- 全量回归：**530 passed**（4 例 pyodbc 预存失败除外：test_mdb_processor 1 + integration 3）/ 总覆盖率 **68.24%**（10176 语句，missed 3232，新测量口径）
+
 ---
 
 ## v2.14.0 — 任务看板重做（汇总概览 + Kanban 任务管理）+ 批量硬删除 (2026-09-02)

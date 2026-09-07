@@ -1,7 +1,7 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-07 · P5b script_generation/quality_exporter/workers 全覆盖（修复 json/cleanup 2 个 bug）  
+> **最后更新**: 2026-09-07 · P5c quality.py 路由 99% + 覆盖率测量修正（greenlet 并发追踪）  
 > **当前版本**: v2.16.0
 
 ---
@@ -1234,7 +1234,12 @@ DEBUG: "true"
 
 ### 覆盖率基线（v2.15.1 建立，v2.16.0 路由级测试 + P0 服务层测试补足）
 
-- **当前基线**: 57% 总覆盖率（`pytest --cov=app`，434 例通过；4 例 pyodbc 预存失败除外）
+> **⚠️ P5c 测量修正（重要）**: 新增 `.coveragerc` 启用 `[run] concurrency = greenlet,thread`。
+> 此前 coverage 未追踪 greenlet 切换，**async 路由 handler 的执行体不被统计** → 路由/服务层的
+> async 代码覆盖率被系统性低估（实测同一 handler 测试 quality.py 18% → 28%）。
+> 修正后全量数值整体上移，与旧数值**不可直接比较**（见下方各版本记录均标注测量口径）。
+
+- **当前基线**: **68%** 总覆盖率（`pytest --cov=app --cov-config=.coveragerc`，**530 例通过**；4 例 pyodbc 预存失败除外；10176 语句 / missed 3232）
 - **门槛**: `--cov-fail-under=25`（写入 `pytest.ini` addopts，本地与 CI 一致，低于即失败）
 - **v2.16.0 路由级测试成果**:
   - 新增 `tests/test_data_routes.py`（15 例）：`data.py` 查询/CRUD/统计/下载/批量/删除/范围隔离
@@ -1276,6 +1281,12 @@ DEBUG: "true"
   - 新增 `tests/test_tasks_worker.py`（27 例）：**`tasks.py` 25% → 100%**（5 步流水线/6 分支/低置信度警告/dbf 缺失/GeoJSON 修复/沙箱失败/重试语义——`self.request.retries` 用 `push_request(retries=99)` 控制；`self.retry` 用 `patch.object(T.run_conversion, 'retry')` stub）
   - 新增 `tests/test_beat_schedule.py`（11 例）：**`celery_app.py` 74% → 100%**（kombu/RedisBackend 协议补丁桩函数验证 + 导入失败 except 分支用 `sys.modules[..]=None` 触发）；**`beat_schedule.py` 32% → 95%**（43-44 内层 except 仅 stat 竞态可达留档）；**修复真实 bug**：Python 3.12 `Path.is_dir()` 对 EACCES 重新抛出（仅吞 ENOENT/ENOTDIR/EBADF），原代码未包裹 `is_dir()`，权限受限目录会让整个清理任务崩溃 → 外层加 `try/except OSError: continue`
   - 全量回归：**434 passed**（4 例 pyodbc 预存失败除外）
+- **P5c quality.py 路由级 99% + 覆盖率测量修正**（v2.16.0 持续推进，2026-09-07）:
+  - 📐 **测量修正**：新增 `.coveragerc`（`[run] concurrency = greenlet,thread`）。实测：同一 handler 测试下 quality.py 18%→28%，证明此前 async 路由 handler 未被统计。修正后 **data.py 34%→59%（真值）**、全量 57%→68%。
+  - 新增 `tests/test_quality_routes.py`（27 例）：**`quality.py` 27% → 99%**（269 语句，仅剩 108-109 S4 放行/245 上传空文件名/840 批量删空 3 行：前者需 LIST 分区造数，后两者 FastAPI 请求门禁不可达——已留档）
+  - 覆盖端点：`POST /quality/check`（有要素 200/越权 404/无要素 400 拒检/topology_config 自定义容差解析）、`POST /quality/check/upload`（新 orchestrator 200、orchestrator 异常回退→标准不可达 404、旧 check_quality 回退 200、坏 topology JSON 400）、详情（违规样本派生/严重度分布/违规总数）、HTML 即时生成（全零分红色阈值/pass 行跳过/404）、JSON 下载（附件头/无路径 404）、列表（倒序/分页）、导出（GeoJSON/Excel/404）、单删/batch-delete/delete-all
+  - 测试要点：vcs_test 真实 PostGIS + dependency_overrides；打桩隔离服务（`run_quality_check`/`export_violations_geojson`/`export_violations_excel` 用 AsyncMock/桩函数）；测试 Key 必须 `commit`（`authenticated` 依赖走独立会话，仅 flush 不可见）
+  - 全量回归：**530 passed**（4 例 pyodbc 预存失败除外）
 - **策略**: 门槛设低（25%）以先锁定 CI 回归能力，后续分区拉高。
 
 ### 全链路冒烟
@@ -1335,7 +1346,7 @@ DEBUG: "true"
 | 债务 | 描述 | 路线 |
 |------|------|------|
 | 巨型路由文件 | ~~`api/v1/data_standard_v2.py`(3645 行)`~~ → **已拆包** `api/v1/data_standard_v2/` (10 子模块)；`api/v1/data.py`(2357 行) | ~~先补路由级测试~~ → data_standard_v2 已按子模块拆分并绿测试通过；`data.py` 需先建 GDAL 沙箱夹具再拆 upload 小节 |
-| 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；~~`data.py` 18%~~ → **25%**（P2b upload 覆盖已部分落地） | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；`data.py` 上传块已增 9 条路由级测试（CSV/GeoJSON/ZIP/dedup/autoCreateStandard/layerGroup link），剩余 upload 后半段 + CRUD 子端点待覆盖 |
+| 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；~~`data.py` 18%~~ → **59%（P5c 测量修正后真值；旧口径 34%）**；~~`quality.py` 27%~~ → **99%（P5c，剩 3 行不可达留档）** | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；`data.py` 上传块已增 9 条路由级测试（CSV/GeoJSON/ZIP/dedup/autoCreateStandard/layerGroup link），剩余 upload 后半段 + CRUD 子端点待覆盖；P5c 后剩余低覆盖路由：`spatial.py` 29%、`data_standards.py` 30%、`batch.py` 30%、`source_data.py` 27%、`import_export.py` 38% |
 | 前端 CDN 依赖 | `index.html` 依赖 unpkg Leaflet（css+js） | 视离线部署需求决定是否内联（v2.16 起主脚本已外置 app.js） |
 | 批量 `except Exception` | 全库 100+ 处吞异常 | 区分业务错误码与 5xx 完整 traceback；best-effort 用 `contextlib.suppress` |
 | 第三方二进制运行时不入库 | `tools/libredwg/`（~35MB DWGTools DLL/EXE）被 .gitignore 排除，为 DWG 转换运行依赖 | 已建 `tools/README.md` 说明获取来源；部署时按 README vendor 或镜像 apt 安装 `libredwg-utils`（登记） |
