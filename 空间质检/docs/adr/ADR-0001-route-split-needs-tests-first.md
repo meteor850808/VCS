@@ -122,3 +122,13 @@
   - `tests/test_progress_tracker.py`（12 例）→ **`progress_tracker.py` 19% → 94%**（仅剩真实 Redis 连接 19-22 行）
 - **回归测试**：**335 passed** / 4 失败（pyodbc 预存）/ 总覆盖率 **54%**。
 - **对 ADR 的启示**：剩余低覆盖大文件（`data.py` 34%、`import_export.py` 35%、`layers.py` 24%、`quality.py` 27%、`spatial.py` 29%、`topology_checker.py` 13%、`dwg_converter.py` 0%）中，除 `dwg_converter.py`（需 GDAL DXF）与 `topology_checker.py`（复杂几何）外，均可复用 P4 的纯函数 test pattern 继续拉高——`data.py` 拆分仍按本 ADR 锁定，待路由级测试覆盖再议。
+
+## 进展更新（2026-09-07 · P5 topology_checker 100% + T2 死代码修复）
+
+- **新增 `tests/test_topology_checker.py`（55 例）** → **`topology_checker.py` 13% → 100%**（340 语句全清）：
+  - 米制量算策略：`resolve_metric_strategy` 三态（native/planar/utm 动态选带/SRID 4326→20210→32649、3857-ft→32721、南半球、过度钳制 32660/32601）
+  - `_make_result`/`_summarize`（by_severity 仅统计 fail 状态；`detail=` kwargs 语义）
+  - T1~T13 全规则 + 单规则 SQL 异常→error 回滚、图层圈定（原生 SQL `=ANY(:layers)` 与 ORM `IN` 两套）、config=None 默认、无效 geometry_type
+- **修复死代码 bug（T2 自相交）**：`run_topology_checks` 自相交循环守卫 `if gtype not in active_rules and gtype not in [r.rule_code for r in results]: continue` **恒为 True**（gtype="line"/"polygon" 永不在规则名集合）→ T2 查询从不执行，自相交规则是死代码。TDD 红用例先行证明（修复前 0 条结果），改为 `if gtype not in check_models: continue` 后恢复 2 条（line+polygon）。此 bug 从 v2.x 引入后一直未触发——恰好反证了无测试覆盖时逻辑静默失效的风险，强化本 ADR「先测试再动刀」的立场。
+- **回归**：**354 passed**（未跑 pyodbc 4 例失败）/ 总覆盖率 **57%**（P5 新增 55 例 + T2 修复；`topology_checker.py` 从 13% 贡献约 3.3 个百分点）。
+- **对 ADR 的启示**：`topology_checker.py` 已 100%，剩余低覆盖大文件集中在路由/ORM 层（`data.py` 34%、`import_export.py` 35%、`layers.py` 24%、`quality.py` 27%、`spatial.py` 29%）与 GDAL 阻塞的 `dwg_converter.py` 0%——`data.py` 拆分仍按本 ADR 锁定，待路由级测试充分覆盖再议。

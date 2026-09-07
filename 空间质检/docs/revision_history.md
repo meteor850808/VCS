@@ -182,6 +182,32 @@ app/main.py 均已升至 v2.16.0。
 
 ---
 
+### P5 · topology_checker 100% + T2 自相交死代码 bug 修复（2026-09-07）
+
+**类型**: 测试覆盖 + Bug 修复（拓扑检查核心规则全清 + 修复静默失效的 T2 规则）
+
+- 新增 `tests/test_topology_checker.py`（55 例）：**`topology_checker.py` 13% → 100%**（340 语句全清）
+  - 米制量算策略 `resolve_metric_strategy`：native（原生米制投影直算）/ planar（无 CRS/越界兜底）/ utm（地理系按 bbox 动态选带：中心经度 → zone = int((lon+180)//6)+1，南半球加 32000）；实测样本 SRID 4326→32649、3857-ft→32721、南半球 32750、别区 328501 越界钳制 32660/32601；`get_srid_is_geographic` monkeypatch（monkeypatch 目标是 `app.services.custom_crs` 模块函数，代码内按调用点惰性导入，故 patch 生效）
+  - `_make_result`/`_summarize`：`by_severity` 仅统计 fail 状态结果；`detail=` kwargs 直接进入 `TopologyCheckResult.detail`（对象嵌套语义）
+  - 全 13 条规则：T1 空几何（3 模型合计）、T2 自相交、T3 极大面、T4 极小面、T5 微短线、T6 面重叠、T7 点重叠、T8 线重叠、T9 面裂隙、T10 线连通性（悬挂/通过/要素不足三态）、T11 不规则面（凹面凸度 <0.3 + 边数 <3 + 空几何 continue + 畸形 WKT 跳过）、T12 环方向、T13 多部件几何
+  - 容错：6 种单规则 SQL 异常（max_area/min_area/polygon_overlap/point_overlap/line_overlap/polygon_gap）→ error 结果 + 事务回滚、不拖垮整次检查
+  - 图层圈定双路径：原生 SQL `= ANY(:layers)`（T6/T7/T8/T9/T12）+ ORM `.where(model.layer_name.in_(...))`（T1/T2/T3/T4/T5/T10/T11/T13）；`config=None` 建默认配置；无效 geometry_type 优雅空结果
+  - 测试技巧：`FakeTopologyDB` 按 SQL 子串分发 handler（顺序即优先级）；SQLAlchemy ORM 查询 `literal_binds` 编译成 SQL 字符串再匹配；为防止子串误匹配需注意 handler 顺序——`ST_Intersection` 必须在 `ST_Length` 之前（T8 的 `ST_Length(ST_Intersection(...))`）、`ST_UNION` 在 `ST_IsEmpty` 之前（T9 的 `NOT ST_IsEmpty(gap_geom)`）、`CASE WHEN ST_Area` 在 `ST_IsEmpty` 之前（T12）
+- **Bug 修复（T2 自相交死代码）**：`run_topology_checks` 自相交循环守卫条件
+  `if gtype not in active_rules and gtype not in [r.rule_code for r in results]: continue` **恒为 True**——
+  `gtype` 是 `"line"/"polygon"`（数据模型名），`active_rules` 是规则名（`"self_intersection"` 等），
+  `results` 的 `rule_code` 是 `"T01"..."T13"`，二者永不相交 → 循环体从不执行，T2 查询从未发出，
+  自相交检测规则从 v2.x 起一直是死代码。TDD 红用例（`test_t2_self_intersection_both_types`）先行证明
+  （期望 2 条结果实测 0 条）→ 改为 `if gtype not in check_models: continue` 后修复。
+- 平台经验：pytest-asyncio 1.4.0 为 Mode.STRICT，异步测试必须显式 `@pytest.mark.asyncio`；
+  凹面凸度样例需实测（初始 L 形凹面凸度 0.345 反超阈值 0.3 未命中，改用 CROSS_WKT 凸度 0.28 实算命中）
+
+#### 回归结果
+**355 passed**（未计入 pyodbc 依赖的 4 例 MDB 测试，预存失败与本次无关）/ 总覆盖率 **57%**（+3%）。
+随 P5 完成后可覆盖清单：`topology_checker` 100%（340 语句）。
+
+---
+
 ## v2.14.0 — 任务看板重做（汇总概览 + Kanban 任务管理）+ 批量硬删除 (2026-09-02)
 
 **类型**: 功能迭代（前端任务看板大改 + 后端新增硬删除端点）

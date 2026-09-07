@@ -1,7 +1,7 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-07 · P4 纯 Python 0% 文件全清（obj_parser/scoring/geometry_repair 100%，progress_tracker 94%）  
+> **最后更新**: 2026-09-07 · P5 topology_checker 100%（修复 T2 死代码 bug）  
 > **当前版本**: v2.16.0
 
 ---
@@ -1234,7 +1234,7 @@ DEBUG: "true"
 
 ### 覆盖率基线（v2.15.1 建立，v2.16.0 路由级测试 + P0 服务层测试补足）
 
-- **当前基线**: 54% 总覆盖率（`pytest --cov=app`，335 例通过）
+- **当前基线**: 57% 总覆盖率（`pytest --cov=app`，391 例通过）
 - **门槛**: `--cov-fail-under=25`（写入 `pytest.ini` addopts，本地与 CI 一致，低于即失败）
 - **v2.16.0 路由级测试成果**:
   - 新增 `tests/test_data_routes.py`（15 例）：`data.py` 查询/CRUD/统计/下载/批量/删除/范围隔离
@@ -1264,6 +1264,11 @@ DEBUG: "true"
   - 新增 `tests/test_geometry_repair.py`（22 例）：**`geometry_repair.py` 18% → 100%**（4 策略/自相交自动修复/纳秒异常回退/环方向右手定则/要素计数比对）
   - 新增 `tests/test_progress_tracker.py`（12 例）：**`progress_tracker.py` 19% → 94%**（仅剩 19-22 真实 Redis 连接行；发布/批量/订阅/GeneratorExit 清理全覆盖）
   - 关键洞察：shapely 2.x 中 `buffer(0)` 极少失败、`make_valid` 在 NaN 坐标时抛 GEOSException → 89-99/105-107 防御分支用 monkeypatch 确定性覆盖；`_ring_is_clockwise` 用 (Δx)(y2+y1) 面积公式，>0 即顺时针
+- **P5 topology_checker 100% + T2 死代码 bug 修复**（2026-09-07）:
+  - 新增 `tests/test_topology_checker.py`（55 例）：**`topology_checker.py` 13% → 100%**（340 语句全清）
+  - 覆盖：米制量算策略（native/planar/UTM 选带/南半球/越界钳制）、`_make_result`/`_summarize`、T1/T2/T3/T4/T5/T6/T7/T8/T9/T10/T11/T12/T13 全规则、单规则 SQL 异常回滚、图层圈定（`=ANY` 原生 SQL + `IN` ORM）、config=None 默认、无效 geometry_type
+  - **修复死代码 bug（T2）**：`run_topology_checks` 自相交循环守卫 `if gtype not in active_rules and gtype not in [r.rule_code for r in results]` 恒为 True（gtype 为 "line"/"polygon"，永不在规则名集合中）→ T2 查询从不执行、自相交规则为死代码。修正为 `if gtype not in check_models: continue`。TDD 红用例先行证明，修复后 0→2 条结果。
+  - 测试技巧：`FakeTopologyDB` 按 SQL 子串分流（handler 顺序即优先级），SQLAlchemy ORM 查询用 `literal_binds` 编译成 SQL 字符串后匹配；T8/T9 需将 `ST_Intersection`/`ST_UNION` matcher 置于 `ST_Length`/`ST_IsEmpty` 之前（避免子串误匹配）；凹面凸度样例用 `CROSS_WKT`（shapely 实算凸度 0.28 < 0.3）
 - **策略**: 门槛设低（25%）以先锁定 CI 回归能力，后续分区拉高。
 
 ### 全链路冒烟

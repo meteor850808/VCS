@@ -402,7 +402,7 @@ async def run_topology_checks(
     # ── T2: 自相交 (shapely 混合) ────────────────────────────────────
     if "self_intersection" in active_rules:
         for gtype in ["line", "polygon"]:
-            if gtype not in active_rules and gtype not in [r.rule_code for r in results]:
+            if gtype not in check_models:
                 continue
             model = MODEL_MAP[gtype]
             # 先用 PostGIS 快速筛出 invalid
