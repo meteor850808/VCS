@@ -1,7 +1,7 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-07 · P5d batch.py 路由 100%  
+> **最后更新**: 2026-09-07 · P5e spatial.py 路由 100%  
 > **当前版本**: v2.16.0
 
 ---
@@ -1239,7 +1239,7 @@ DEBUG: "true"
 > async 代码覆盖率被系统性低估（实测同一 handler 测试 quality.py 18% → 28%）。
 > 修正后全量数值整体上移，与旧数值**不可直接比较**（见下方各版本记录均标注测量口径）。
 
-- **当前基线**: **69%** 总覆盖率（`pytest --cov=app --cov-config=.coveragerc`，**547 例通过**；4 例 pyodbc 预存失败除外；10176 语句 / missed 3156）
+- **当前基线**: **71%** 总覆盖率（`pytest --cov=app --cov-config=.coveragerc`，**577 例通过**；4 例 pyodbc 预存失败除外）
 - **门槛**: `--cov-fail-under=25`（写入 `pytest.ini` addopts，本地与 CI 一致，低于即失败）
 - **v2.16.0 路由级测试成果**:
   - 新增 `tests/test_data_routes.py`（15 例）：`data.py` 查询/CRUD/统计/下载/批量/删除/范围隔离
@@ -1292,6 +1292,13 @@ DEBUG: "true"
   - 覆盖端点：`POST /batch/convert`（Redis 可用→`apply_async` 并行提交 202、Redis 不可用→降级进程内 `apply` + `max_retries` 保存/恢复、apply 抛异常内部捕获、超 `max_batch_size` 413）、详情（200/404/越权 404）、列表（倒序/分页）、取消（RUNNING+celery_task_id→`revoke`；非 RUNNING/无 task_id→不 revoke；404）、子任务列表（有/空）、`_redis_available` 探测（ping True/Exception/import 失败 → False）
   - 测试要点：批次提交写真实磁盘需 `patch.object(settings, "upload_dir", tmp)`；`Task.apply(args=…)` 中 `args` 是**关键字参数**（mock 记录在 `.kwargs["args"]`）;`_make_child` 必须先 `flush()` 生成 batch.id 再挂 `batch_job_id`（否则 FK= None）;`db_session` 在 `expire_on_commit=False` 下缓存旧状态,路由用独立会话写入后须 `refresh` 再断言;`revoke` 打桩 `patch("app.workers.celery_app.celery_app", new=MagicMock())`
   - 全量回归：**547 passed**（4 例 pyodbc 预存失败除外），总覆盖率 68.24% → 68.99%
+- **P5e spatial.py 路由级 100%**（v2.16.0 持续推进，2026-09-07）:
+  - 新增 `tests/test_spatial_routes.py`（30 例）：**`spatial.py` 29% → 100%**（188 语句全清）
+  - 覆盖端点：`GET /spatial/crs/catalog`（8 大分组真实 spatial_ref_sys 驱动、zone 命名、自定义坐标系 resolve 异常回退静态 srid、**兜底"其他"分类可达性**——临时改脏 32653 srtext 触发、finally 恢复）、`POST /spatial/{file_id}/transform`（成功→TransformResult 落库 + output_data 注入 EPSG/VCS-CUSTOM crs member、自定义 SRID → `urn:ogc:def:crs:VCS-CUSTOM::{srid}`、源 CRS 解析失败→警告降级、无要素→400 拒检 + failed>0 明细、404、越权 404、虚拟管理密钥→api_key_id 置 NULL）、`_inject_crs_member` 单元（空 payload/已有 std crs 直通/坏 URN 矫正/坏 JSON 返回原值）、列表（total/无 output_data/分页/范围隔离）、下载（geojson 附件头 + 文件名、shp/gpkg 经 `_run_sync` → 桩同步函数验证 target_wkt 来自 spatial_ref_sys、416 自定义无行→wkt None 跳过 pyproj、未知 srid pyproj 异常→wkt None、坏 format 400、404/410）、删除（204 后 count=0、404、越权 404）、修复接口（repair ok/404）
+  - **修复静默失效（第 3 处）**：`_categorize` 的 WGS UTM 分支用了 `[NS]` 正则匹配**已小写化**的 srtext → 永不匹配 → 全部 UTM 条目落入"其他"组、`WGS 84 UTM` 分组恒空。修正为 `[ns]` + 显示 `ns.upper()`。TDD 红用例（断言 32651 → `WGS 84 UTM` 组）先行暴露，修复后 8 大分组全部正确。
+  - 覆盖缺口留档：**无常留缺口**（本轮实现 100%，含防御兜底可达性证明）
+  - 测试要点：`_categorize` 为嵌套函数不可直接 import → 靠真实 `spatial_ref_sys` 查询驱动全部分支；catalog 未打桩时会真实 `resolve_transform_crs` **把内置自定义 SRID 注册入库** → 断言自定义 wkt 时须动态挑一个不在库的 `>=910000` srid；下载端点的 shp/gpkg 桩在 `_run_sync` executor 内被**同步调用** → 用 `MagicMock(return_value=bytes)` 而非 AsyncMock；删除断言用 `select(func.count())` 直读库避开 identity map 缓存
+  - 全量回归：**577 passed**（4 例 pyodbc 预存失败除外），总覆盖率 68.99% → **70.92%**
 - **策略**: 门槛设低（25%）以先锁定 CI 回归能力，后续分区拉高。
 
 ### 全链路冒烟
@@ -1351,7 +1358,7 @@ DEBUG: "true"
 | 债务 | 描述 | 路线 |
 |------|------|------|
 | 巨型路由文件 | ~~`api/v1/data_standard_v2.py`(3645 行)`~~ → **已拆包** `api/v1/data_standard_v2/` (10 子模块)；`api/v1/data.py`(2357 行) | ~~先补路由级测试~~ → data_standard_v2 已按子模块拆分并绿测试通过；`data.py` 需先建 GDAL 沙箱夹具再拆 upload 小节 |
-| 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；~~`data.py` 18%~~ → **59%（P5c 测量修正后真值；旧口径 34%）**；~~`quality.py` 27%~~ → **99%（P5c，剩 3 行不可达留档）**；~~`batch.py` 30%~~ → **100%（P5d）** | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；`data.py` 上传块已增 9 条路由级测试（CSV/GeoJSON/ZIP/dedup/autoCreateStandard/layerGroup link），剩余 upload 后半段 + CRUD 子端点待覆盖；P5d 后剩余低覆盖路由：`spatial.py` 29%、`data_standards.py` 30%、`source_data.py` 27%、`import_export.py` 38% |
+| 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；~~`data.py` 18%~~ → **59%（P5c 测量修正后真值；旧口径 34%）**；~~`quality.py` 27%~~ → **99%（P5c，剩 3 行不可达留档）**；~~`batch.py` 30%~~ → **100%（P5d）**；~~`spatial.py` 29%~~ → **100%（P5e）** | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；`data.py` 上传块已增 9 条路由级测试（CSV/GeoJSON/ZIP/dedup/autoCreateStandard/layerGroup link），剩余 upload 后半段 + CRUD 子端点待覆盖；P5e 后剩余低覆盖路由：`data_standards.py` 30%、`source_data.py` 27%、`import_export.py` 38% |
 | 前端 CDN 依赖 | `index.html` 依赖 unpkg Leaflet（css+js） | 视离线部署需求决定是否内联（v2.16 起主脚本已外置 app.js） |
 | 批量 `except Exception` | 全库 100+ 处吞异常 | 区分业务错误码与 5xx 完整 traceback；best-effort 用 `contextlib.suppress` |
 | 第三方二进制运行时不入库 | `tools/libredwg/`（~35MB DWGTools DLL/EXE）被 .gitignore 排除，为 DWG 转换运行依赖 | 已建 `tools/README.md` 说明获取来源；部署时按 README vendor 或镜像 apt 安装 `libredwg-utils`（登记） |

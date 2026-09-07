@@ -276,6 +276,34 @@ app/main.py 均已升至 v2.16.0。
 
 ---
 
+### P5e · spatial.py 路由级 100%（2026-09-07）
+
+**类型**: 测试覆盖（空间转换/目录/下载/修复路由全清）
+
+- 新增 `tests/test_spatial_routes.py`（30 例）：**`spatial.py` 29% → 100%**（188 语句全清，含防御兜底可达性证明）
+  - `GET /spatial/crs/catalog`：8 大分组（地理坐标系/自定义坐标系/常用/3°&6°投影带/UTM）由真实 `spatial_ref_sys` 驱动，zone 命名格式断言（4513→Zone 25/4491→Zone 13/2401→Zone 25/2349→Zone 25/2327→Zone 13/32651→Zone 51N）；自定义坐标系 resolve 异常 → 回退静态 srid 分组；**"其他"兜底可达性**：临时 UPDATE 32653 srtext 为异常值触发兜底，finally 恢复原值（若进程中断会残留脏数据，属测试环境可接受）
+  - `POST /spatial/{file_id}/transform`：成功 → TransformResult 落库 + output_data 注入 crs member（EPSG URN）；自定义 SRID ≥910000 → `urn:ogc:def:crs:VCS-CUSTOM::{srid}`；源 CRS 解析失败 → warnings 降级仍 200；无要素 → 400「该文件无可转换的几何要素」+ failed 明细；404 / 越权 404 / 虚拟管理密钥 `00000000-…-0001`（startswith "00000000"）→ api_key_id 置 NULL
+  - `_inject_crs_member` 单元：空 payload / 已有 std crs 直通 / 坏 URN 矫正为 VCS-CUSTOM / 坏 JSON 返回原值
+  - 列表：total 统计 + items 不含 output_data 大字段、page/page_size 分页、scope 隔离
+  - 下载：geojson → `Content-Disposition` 附件名 `{filename}_EPSG:4326_to_EPSG:4490.geojson`；shp/gpkg 桩为**同步函数**（验证 `_run_sync` executor 内调用）且 target_wkt 从 spatial_ref_sys(4490 srtext) 实取；自定义 SRID 库无行 → wkt None 且**跳过 pyproj 兜底**（动态挑不在库的 ≥910000 srid，避免与 catalog 测试真实注册冲突）；未知 srid 99999 → pyproj 抛异常 wkt None；坏 format 400；404/410
+  - 删除：204 后用 `select(func.count())` 直读库断言（绕开 identity map 缓存）；404 / 越权 404
+  - `POST /spatial/{file_id}/repair`：`repair_features_by_file` 落库 + feature_count 回写 / 404
+- **修复静默失效（第 3 处，同 P3/P5b 模式）**：`_categorize` 的 WGS UTM 分支——
+  ```python
+  r = raw.lower()
+  m = re.search(r"zone (\d+)([NS])", r)  # r 已小写，[NS] 永不可匹配 → 死代码
+  ```
+  全部 UTM 条目（32643-32653）静默落入「其他」组，`WGS 84 UTM` 分组恒空、前端下拉缺失。修正为 `[ns]` + 显示 `ns.upper()`。**TDD 红用例（断言 32651 ∈ WGS 84 UTM 组）先行暴露**，修改 1 行后 8 组全绿。这是 P5 系列第 3 个「无测试覆盖→逻辑静默失效」实证，直接支持 ADR-0001 拆分前先补测试的决策。
+- 平台经验：
+  - **嵌套 helper 不可直接 import**：`_categorize` 定义在 `crs_catalog` 内部 → 不能 `from app.api.v1.spatial import _categorize`（ImportError），改由真实库查询驱动外部行为覆盖全分支
+  - **catalog 未打桩时 resolve_transform_crs 会真实把自定义 SRID 注册进 spatial_ref_sys** → 后续测试若断言「库无该行」须先查库动态选 srid（硬编码 918984 首次跑挂）
+  - **`_run_sync` 把同步函数丢进 executor 调用** → 桩必须用同步 `MagicMock(return_value=bytes)`；AsyncMock 的返回 coroutine 直接泄漏到 `Response(content=…)` → `AttributeError: 'coroutine' object has no attribute 'encode'`
+  - **identity map 缓存已删对象**：路由（独立会话）删除后测试会话 `get()` 仍命中缓存 → 用 `select(func.count())` 从库直读；`expire_all()+get()` 会触发过期刷新报 `MissingGreenlet`
+  - 函数内 `from x import y` 打桩统一 patch 源模块属性（transform_engine / export_service）
+- 全量回归：**577 passed**（+30，4 例 pyodbc 预存失败除外）/ 总覆盖率 **70.92%**
+
+---
+
 ## v2.14.0 — 任务看板重做（汇总概览 + Kanban 任务管理）+ 批量硬删除 (2026-09-02)
 
 **类型**: 功能迭代（前端任务看板大改 + 后端新增硬删除端点）

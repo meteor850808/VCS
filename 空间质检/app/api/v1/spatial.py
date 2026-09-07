@@ -100,12 +100,12 @@ async def crs_catalog(
             zone = srid - 2327 + 13
             return ("西安1980 6°投影带", f"Xian 1980 6° GK Zone {zone} (EPSG:{srid})")
         if "wgs 84" in r and "utm" in r:
-            # 提取 zone
+            # 提取 zone（r 已小写化，须匹配小写 n/s；显示时恢复大写）
             import re
-            m = re.search(r"zone (\d+)([NS])", r)
+            m = re.search(r"zone (\d+)([ns])", r)
             if m:
                 z, ns = m.group(1), m.group(2)
-                return ("WGS 84 UTM", f"WGS 84 UTM Zone {z}{ns} (EPSG:{srid})")
+                return ("WGS 84 UTM", f"WGS 84 UTM Zone {z}{ns.upper()} (EPSG:{srid})")
         return ("其他", f"EPSG:{srid}")
 
     groups: dict[str, list[dict]] = {}

@@ -160,3 +160,11 @@
 - **平台经验（路由测试的通用陷阱，逐步沉淀中）**：`Task.apply(args=…)` 的 `args` 是关键字参数（mock 记录于 `.kwargs`）;先 `flush()` 生成主键 ID 再挂子任务 FK（否则存 NULL 查询全落空）;`expire_on_commit=False` 下 identity map 缓存旧状态须 `refresh` 才能看到路由侧独立会话的写改;函数内 `from … import celery_app` 需 patch 模块属性且 `new=MagicMock()`。
 - **回归**：**547 passed**（+17，pyodbc 4 例预存失败除外）/ 总覆盖率 **68.99%**（10176 语句 / missed 3156）。
 - **对 ADR 的启示**：路由层低覆盖清单再收一档——剩余 `spatial.py` 29%、`data_standards.py` 30%、`source_data.py` 27%、`import_export.py` 38%。`data.py`（真值 59%）拆分仍锁定；下一个自然目标是 `spatial.py`（188 语句，分管空间查询，与已 100% 的 `spatial_query.py` 服务层衔接）。
+
+## 进展更新（2026-09-07 · P5e spatial.py 路由级 100%）
+
+- **新增 `tests/test_spatial_routes.py`（30 例）** → **`spatial.py` 29% → 100%**（188 语句全清，含防御兜底可达性证明）：
+  - **第 3 处「无测试覆盖→逻辑静默失效」实证（强化本 ADR 核心论据）**：`_categorize` 的 WGS UTM 分支在 `raw.lower()` 后用 `[NS]` 作正则 → 永不匹配 → 32643-32653 全部静默落入「其他」组、`WGS 84 UTM` 分组恒空且前端下拉缺失。TDD 红用例先行暴露，修正 1 行（`[ns]` + `ns.upper()`）后 8 大分组全绿。此前 P3 审计（11 处静默吞异常）与 P5b（`json` 未导入 NameError / `is_dir()` 未捕获 OSError）均为同模式——**无测试覆盖的路径必然静默失效，拆分重构必须前置测试**。
+- **平台经验追加**：嵌套 helper 不可直接 import（`_categorize` 为 `crs_catalog` 内嵌函数）→ 用真实库查询驱动外部行为；catalog 未打桩会真实把自定义 SRID 注册进 spatial_ref_sys → 断言「库无行」须动态选 srid；`_run_sync` executor 内同步调用的桩须用 `MagicMock`（AsyncMock 泄漏 coroutine → `'coroutine' object has no attribute 'encode'`）；删除断言用 `select(func.count())` 直读库绕开 identity map（`expire_all()+get()` 反而触发 MissingGreenlet）。
+- **回归**：**577 passed**（+30，pyodbc 4 例预存失败除外）/ 总覆盖率 **70.92%**。
+- **对 ADR 的启示**：路由级低覆盖清单再收一档——剩余 `data_standards.py` 30%、`source_data.py` 27%、`import_export.py` 38%。`data.py`（真值 59%）拆分仍锁定；下一自然目标 `data_standards.py`（30%）或 `source_data.py`（27%）。
