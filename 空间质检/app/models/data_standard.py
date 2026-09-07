@@ -43,6 +43,7 @@ class DataStandard(Base):
         comment="draft (草稿) / published (发布) / archived (归档)"
     )
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    sheet_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     file_name: Mapped[str | None] = mapped_column(String(512), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)

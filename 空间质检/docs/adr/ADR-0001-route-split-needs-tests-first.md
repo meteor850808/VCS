@@ -177,3 +177,12 @@
   - **平台经验追加**：`test_db` 为 **session 级共享库**（非逐测重建）→ 全表 `func.count()` / `==n` 列表断言会被同文件前序测试（及全量回归中其他文件）残留数据污染（单跑通过、全文件跑崩正是此症状）→ 一律按**本测试自建 id** 过滤或 `>=` 断言；被遮蔽路由无法经 HTTP 达 → 函数级直调（传真实 `AsyncSession` + `ApiKey` 实例）是唯一的行覆盖通道；fix 后须同步 `FieldDictLink` 之类 FK 模型才能让 `create_all`（session 级重建 vcs_test）生效。
 - **回归**：**617 passed**（+40，pyodbc 4 例预存失败除外）/ 总覆盖率 **71.95%**。
 - **对 ADR 的启示**：路由级低覆盖清单再收一档——剩余 `data_standards.py` 30%、`import_export.py` 38%。`data.py`（真值 59%）拆分仍锁定；下一自然目标 `data_standards.py`（30%）。
+
+## 进展更新（2026-09-07 · P5g data_standards.py 路由级 100%）
+
+- **新增 `tests/test_data_standards_routes.py`（18 例）** → **`data_standards.py` 30% → 100%**（93 语句全清）：
+  - **第 5 处「无测试覆盖→逻辑静默失效」实证**：`POST /data-standards/import` 以 `DataStandard(..., sheet_count=...)` 构造 ORM 对象，但模型**从未存在** `sheet_count` 列 → 每次导入**必 500 `TypeError`**（探针实测即炸)；列表 `sheet_count` 亦恒 0（schema 默认值兜底，观感正常不易察觉）。修复：模型补 `sheet_count: Integer NOT NULL DEFAULT 0` 列（生产库需 ALTER）。**导入型功能是最容易整体坏掉而无人知晓的端点类型——错误地在请求入口即抛 500,用户只会以为"文件格式不对"。**
+  - 覆盖端点：模板（真实模板 200 + 缺失 404）；导入（真实 openpyxl 内存 xlsx 端到端 —— `parse_standard_excel` 不 mock,6 表全落库含 `StandardVersion.file_data` 原始字节；name 缺省取文件名 stem；非 .xlsx / `../` · `/` · `\` 文件名 / >10MB / 解析异常 / 空 sheet 全门禁）；列表（分页、page_size 422 门禁、越权不可见）；详情（字段顺序、404 与越权同语义）；删除（级联清标准/sheet/field/version,SourceTable 保留且 FK 置空）。
+  - **平台经验追加**：真实二进制上传（xlsx）可用 `openpyxl` 内存构造 + `files=` 传字节走通完整链路,该路由仅两分支 mock；`settings.upload_dir` 必须 patch 到临时目录,否则校验写盘污染仓库;`StandardVersion.file_data` 是 `LargeBinary`,断言用「上传字节 == 落库字节」。
+- **回归**：**635 passed**（+18，pyodbc 4 例预存失败除外）/ 总覆盖率 **73.05%**。
+- **对 ADR 的启示**：路由级低覆盖清单再收一档——仅剩 `import_export.py` 38%。`data.py`（真值 59%）拆分仍锁定；下一自然目标 `import_export.py`。
