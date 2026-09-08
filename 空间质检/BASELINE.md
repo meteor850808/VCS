@@ -1,7 +1,7 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-08 · P5k data.py 98%（GDB/SHP/MDB 加载链路 + archive/merge 全分支）  
+> **最后更新**: 2026-09-08 · P5l gdb_processor + spatial_loader 服务级双双 100%  
 > **当前版本**: v2.16.0
 
 ---
@@ -1341,6 +1341,12 @@ DEBUG: "true"
   - 边界修复：autouse 限流 fixture 防御式（`app.state.limiter` 仅在 client fixture 触发 lifespan 后存在）；`ApiKey` 无 `owner_id` 列（构造移除）；`gdb_read_lock` 需真 context manager（`SimpleNamespace` 非 CM，happy 挂）；session 级 DB 复用 → 计数断言一律 **before/after 差分**；zip 内伴生纯 SHP（无 .shp 主）归类无 detail
   - 留档（smoke 不可达/死代码）：133-139 `_extract_layer_name` 死代码、274-277 `_parse_table_schema` 最外层 except、331 空文件名 400（422 先拦）、416 auto_create 无检测几何（detected=None 与 field_schema 非空互斥）、800-804/1704 结构性不可达、2129 伴生 dict 永无 .shp、2170-2171 rmtree ignore_errors 兜底
   - 全量回归：**795 passed**，总覆盖率 **84.07%**；`data.py` 82%→**98%**（181→20 miss，全部留档）
+- **P5l gdb_processor.py + spatial_loader.py 服务级 100% ×2**（v2.16.0 持续推进，2026-09-08）:
+  - 新增 `tests/test_service_gdb_spatial.py`（71 例）：**`gdb_processor.py` 27% → 100%**（95 语句全清）；**`spatial_loader.py` 33% → 100%**（187 语句全清）——P5k 把 data.py 加载链路压到 98% 时全程 monkeypatch 这两个服务本体，本轮补全安全网真空
+  - 测试要点：gdb_read_lock（进程级互斥锁惰性创建 + 异常下锁释放）+ 真 context 管理器；prepare_gdb 两图层 happy/无扩展/unrepairable empty/rmtree 异常吞掉；read_layer_features 生成器 happy + 损坏 GDB ScanError 向上传播；fake fiona 体系（`_FakeFiona/_Src/_Feat/_FeatSrc`）双打开路径（path 实参 / fields 列表含 "geometry"）
+  - `_force_2d` Z 降维全形态；`geojson_to_wkt_status` 3D→Multi、`3D MultiPolygon`→Polygon 归一、TIN 降维（shapely 缓冲后须 verify 平铺 4 点环）、自交 make_valid 修复、解析失败 ok=False；`_cad_lines_to_polygons` 哨兵类驱动 invalid ring 修复 + MultiPolygon 部件 expand + 退化 0 面积环丢弃 + 失败保底保留原要素；`extract_features_from_file/_bytes/_geojson/_obj/_dwg` 全管道（真实 GeoJSON bytes / OBJ parser fake / dwg_converter fake）
+  - **绑定修倒数例**：`_is_closed_ring` 至少 4 点；open 线输出类型仍是 MultiLineString（非 LineString）；spatial_loader 函数内 `import fiona` → 模块属性不存在，patch 须落在顶层 `fiona.listlayers/open`；`shapely` 2.1 自交环构造不抛异常但面积恒 0（invalid 分支须哨兵类驱动，真实几何走不进）；`normalize_stored_geometry_type('3D MultiPolygon')=='Polygon'`（Multi 归一语义）
+  - 全量回归：**866 passed**（+71），总覆盖率 **85.99%**；`gdb_processor.py`/`spatial_loader.py` 双双 **100%**
 - **策略**: 门槛设低（25%）以先锁定 CI 回归能力，后续分区拉高。
 
 ### 全链路冒烟
@@ -1400,7 +1406,7 @@ DEBUG: "true"
 | 债务 | 描述 | 路线 |
 |------|------|------|
 | 巨型路由文件 | ~~`api/v1/data_standard_v2.py`(3645 行)`~~ → **已拆包** `api/v1/data_standard_v2/` (10 子模块)；`api/v1/data.py`(2357 行) | ~~先补路由级测试~~ → data_standard_v2 已按子模块拆分并绿测试通过；`data.py` 需先建 GDAL 沙箱夹具再拆 upload 小节 |
-| 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；~~`data.py` 18%~~ → **98%（P5k 完成：P5c 测量修正后 59% → P5k-1 72% → P5k-2 82% → P5k-3 98%，剩 20 行全部留档）**；~~`quality.py` 27%~~ → **99%（P5c，剩 3 行不可达留档）**；~~`batch.py` 30%~~ → **100%（P5d）**；~~`spatial.py` 29%~~ → **100%（P5e）**；~~`source_data.py` 27%~~ → **100%（P5f）**；~~`data_standards.py` 30%~~ → **100%（P5g）**；~~`import_export.py` 38%~~ → **100%（P5h）**；~~`rule_generator.py` 18%~~ → **100%（P5i）**；~~`attribute_checker.py` 28%~~ → **100%（P5i）**；~~`dwg_converter.py` 0%~~ → **100%（P5j，monkeypatch subprocess/tempfile 全分支，13 例）** | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；P5i 已收服务级：`rule_generator.py`+`attribute_checker.py` 100%；P5j 已收 `dwg_converter.py` 100%；**P5k 全部完成**（P5k-1 chunk/merge/cancel → P5k-2 CRUD/quality → P5k-3 GDB/SHP/MDB 加载链路，共 85 例，`data.py` 98%、20 行全留档，**795 passed / 84.07%**）——`data.py` 拆分决策留待下阶段评估（upload/merge 各 ~1300 行仍是大文件，但已全分支 98%，拆分风险低收益低，暂缓） |
+| 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；~~`data.py` 18%~~ → **98%（P5k 完成：P5c 测量修正后 59% → P5k-1 72% → P5k-2 82% → P5k-3 98%，剩 20 行全部留档）**；~~`quality.py` 27%~~ → **99%（P5c，剩 3 行不可达留档）**；~~`batch.py` 30%~~ → **100%（P5d）**；~~`spatial.py` 29%~~ → **100%（P5e）**；~~`source_data.py` 27%~~ → **100%（P5f）**；~~`data_standards.py` 30%~~ → **100%（P5g）**；~~`import_export.py` 38%~~ → **100%（P5h）**；~~`rule_generator.py` 18%~~ → **100%（P5i）**；~~`attribute_checker.py` 28%~~ → **100%（P5i）**；~~`dwg_converter.py` 0%~~ → **100%（P5j，monkeypatch subprocess/tempfile 全分支，13 例）**；~~`gdb_processor.py` 27%~~ → **100%（P5l）**；~~`spatial_loader.py` 33%~~ → **100%（P5l）** | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；P5i 已收服务级：`rule_generator.py`+`attribute_checker.py` 100%；P5j 已收 `dwg_converter.py` 100%；**P5k 全部完成**（P5k-1 chunk/merge/cancel → P5k-2 CRUD/quality → P5k-3 GDB/SHP/MDB 加载链路，共 85 例，`data.py` 98%、20 行全留档，**795 passed / 84.07%**）；**P5l 已收服务本体 ×2**：`gdb_processor.py`+`spatial_loader.py` 双双 **100%**（71 例纯服务直调冷启动、fake fiona + 哨兵几何类全分支，**866 passed / 85.99%**）；P5 剩余低覆盖服务：`feature_store.py` 53%（列 P5m，含 DB 交互）——`data.py` 拆分决策留待下阶段评估（upload/merge 各 ~1300 行仍是大文件，但已全分支 98%，拆分风险低收益低，暂缓） |
 | 半迁移残留（source_data 字典/关联） | v2.1「迁移后将被 StandardDictionary 替代」遗留 3 处：① 字典端点旧模型（本轮已迁 `StandardDictionary`）；② `FieldDictLink.dict_id` FK 由 `source_dictionaries.id` 改指 `standard_dictionaries.id`——**生产库需 Alembic 迁移/手动 `ALTER TABLE field_dict_links DROP CONSTRAINT …; ADD CONSTRAINT … FOREIGN KEY (dict_id) REFERENCES standard_dictionaries(id) ON DELETE CASCADE`**（vcs_test 由 create_all 重建已生效）；③ `DELETE /field-dict-links/{link_id}` 同名路由被 v2 遮蔽（历史行为，测试已固化） | 生产库升级时执行 FK 变更 SQL；后续可清理旧 `SourceDictionary` 模型与旧表 `source_dictionaries`（前端 v2 字典流已走 v2 接口） |
 | `DataStandard.sheet_count` 列缺失恢复 | P5g 修复前 `POST /data-standards/import` 必 500（模型无该列）；已补 `sheet_count: Integer NOT NULL DEFAULT 0` | 生产库升级时执行 `ALTER TABLE data_standards ADD COLUMN sheet_count integer NOT NULL DEFAULT 0`（vcs_test 由 create_all 重建已生效） |
 | `attribute_checker.load_standard_tables` 重复收集 | P5i 修复前：`DataStandard.layer_groups` 关系返回标准**全部**层组，而 `_collect` 又递归 children 从每个层组起步 → 父子层级标准下**每张表被收集两次**，同名检查结果（A2/A3/A7 等）增倍；已加顶层过滤（`parent_id is not None → continue`，child 组由顶层递归覆盖）。`A1` 用 set 去重曾掩盖症状 | 无需数据迁移；P5i 起单表仅产出单份检查记录 |

@@ -238,3 +238,13 @@
 - **P5k 全轮留档清单（20 行，全部有据）**：133-139 死代码（无调用方）、274-277 fiona 表解析最外层 except、331 空文件名 400（Form 422 先拦）、416 auto_create 无检测几何（detected=None 与 field_schema 非空在该路径互斥）、800-804 gdb 组必有 sub_task else 永不达、1704 standard_id 空串 FK 违约（同 1687）、2129 伴生 dict 永无 .shp key（classify 分离）、2170-2171 rmtree ignore_errors=True 兜底。
 - **回归**：**795 passed**（+28）/ 总覆盖率 **84.07%**；`data.py` 82% → **98%**（181→20 miss，全部留档）。P5k 累计 **85 例**，`data.py` 从 59% 到 98%。
 - **对 ADR 的启示（拆分决策更新）**：`data.py` 拆分仍是本 ADR 的原始主线，但覆盖已达 **98%**——「无测试覆盖→逻辑静默失效」风险已消除（迭代中揪出第 7 处生产 bug：日期过滤）+ 上传/合并两条大链路全分支被真实 ZIP 字节 + mock 边界钉死。拆 upload/merge 小节此刻**低收益、非零回归风险**，ADR 结论调整：**拆分暂缓，条件触发**——仅当 data.py 新增第三方依赖/功能膨胀至 >1500 行或出现拆分实际触发场景（如 worker 独立部署）时再拆；届时以当前 27 例函数级直调测试为分片安全网基线。
+
+## 进展更新（2026-09-08 · P5l gdb_processor/spatial_loader 服务级双双 100%）
+
+- **P5l（tests/test_service_gdb_spatial.py，71 例）**：P5k 把 data.py 的 GDB/SHP/MDB 加载链路压到 98%，但全程 monkeypatch 钉死两个服务本体（gdb_processor 27%、spatial_loader 33%）——本轮按 P5j 体术（纯服务直调 + 边界 monkeypatch，冷启动无 DB 依赖）补齐。**gdb_processor 27%→100%（95 语句）、spatial_loader 33%→100%（187 语句）**。
+- **fiona patch 绑定**：gdb_processor 模块级 `import fiona` → monkeypatch `gdb_mod.fiona` 有效；spatial_loader 函数内 `import fiona` → 模块属性不存在（`AttributeError: module 'app.services.spatial_loader' has no attribute 'fiona'`）→ 必须 patch 顶层 `fiona.listlayers/open`（fake 体系 `_FakeFiona/_Src/_Feat/_FeatSrc`）。`dwg_to_dxf/cleanup_converted_dxf` ← `app.services.dwg_converter`；`parse_obj_file/obj_to_geojson_features` ← `app.services.obj_parser`。
+- **CAD invalid 环的测试形态陷阱**：shapely 2.1 自交环构造**不抛异常**但面积恒为 0 —— make_valid 兜底分支（invalid + area>0）真实几何走不进 → 哨兵类驱动（`_BadPoly` area=3.0/is_valid=False + `make_valid`→单 Polygon 或 MultiPolygon 双形态）；退化 0 面积环（4 点闭合全同点）→ `continue` 丢弃、无产出时保底保留原要素。
+- **MultiLineString 输出语义**：open 线保留输出类型仍是 MultiLineString（非 LineString）；`_is_closed_ring` 至少 4 点；`normalize_stored_geometry_type('3D MultiPolygon')=='Polygon'`（Multi→Polygon 归一）。
+- **回归**：**866 passed**（+71）/ 总覆盖率 **85.99%**。P5l 之后剩余低覆盖服务：`feature_store.py` 53%（列 **P5m**，含 DB 交互——复用 `_TestSession`/db_session 体术）、`attribute_processing.py` 38%、`crs_transform.py` 52%、`core/cache.py` 46%。
+- **对 ADR 的启示**：`data.py` 拆分暂缓维持 P5k-3 结论（98% + 27 例安全网基线的触发条件制）。服务层从「被子模块钉死」逐轮解放，本轮再添 2 个 100% 服务，加载管道（extract→prepare→read→写库）测试纵深已直通服务本体。
+
