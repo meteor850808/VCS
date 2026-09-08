@@ -276,3 +276,11 @@
 - **回归**：**946 passed**（+22）/ 总覆盖率 **88.13%**。
 - **对 ADR 的启示**：P5 服务层低覆盖剩 `core/cache.py` 46%；路由层剩 `admin.py` 39%/`quality_plans.py` 44%。`data.py` 拆分暂缓结论不变。
 
+## 进展更新（2026-09-08 · P5p core/cache.py 服务级 100% + 缺陷修复）
+
+- **P5p（tests/test_cache_p5p.py，14 例）**：**`core/cache.py` 46%→100%**（53 语句全清）。
+- **FakeRedis 双 async 方法**：get_redis 用 `_cache_client` 全局，测试先置入 FakeRedis（async ping/get/set），autouse fixture 每次复位全局；`cached` 消费同一全局。
+- **真实缺陷修复**：模块加载期 `_cache_client: aioredis.Redis | None` 与 `async def get_redis() -> aioredis.Redis | None` 的注解**运行时求值**——`redis.asyncio` 缺失时 `aioredis=None` 在注释行即抛 `AttributeError`，整个"优雅降级"被击穿。仿模块重载测试（blocked `__import__` + `sys.modules` del + `importlib.import_module`）钉死此崩溃路径 → 修复为 `from __future__ import annotations` 全模块延迟注解求值。无 redis 环境 `import app.core.cache` 现在正常，`get_redis()` 返回 None、`cached` 装饰器退化为直跑。
+- **回归**：**960 passed**（+14）/ 总覆盖率 **88.40%**。
+- **对 ADR 的启示**：P5 服务层清零——`data.py` 拆分暂缓结论不变；剩余低覆盖仅路由层 `admin.py` 39% / `quality_plans.py` 44%。
+

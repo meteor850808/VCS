@@ -9,6 +9,11 @@
 自动序列化/反序列化 JSON，Cache Miss 时执行原函数并写回。
 """
 
+# 注解延迟求值：redis.asyncio 缺失时 aioredis=None，
+# 若不延迟求值，模块加载期 `aioredis.Redis` 注解会抛 AttributeError，
+# 使下方 ImportError 优雅降级（aioredis=None）永远走不到。
+from __future__ import annotations
+
 import asyncio
 import functools
 import json
