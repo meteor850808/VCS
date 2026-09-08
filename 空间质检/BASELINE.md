@@ -1,7 +1,7 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-08 · P5j dwg_converter.py 服务 100%  
+> **最后更新**: 2026-09-08 · P5k data.py 82%（chunk/merge/cancel + CRUD/quality 端点全覆盖）  
 > **当前版本**: v2.16.0
 
 ---
@@ -1321,6 +1321,21 @@ DEBUG: "true"
   - 测试要点：v2 excel 用真实 openpyxl 四 Sheet（标准信息/层组定义/数据表定义/字段定义/字典定义）驱动 `parse_standard_excel_v2`，edge 模板一次性命中 `_create_v2_children` 全部边角；`.xls`/坏扩展名/空模板在文件体校验与解析阶段拦截，未触达 DB 写入
   - 覆盖缺口留档：**无常留缺口**（本轮实现 100%）
   - 全量回归：**676 passed**（4 例 pyodbc 预存失败除外），总覆盖率 73.76% → **77.27%**
+- **P5i 服务级 100% ×2**（v2.16.0 持续推进，2026-09-08）:
+  - 新增 `tests/test_rule_generator.py`（8 例）：**`rule_generator.py` 18% → 100%**（34 语句全清）
+  - 新增 `tests/test_attribute_checker.py`（13 例）：**`attribute_checker.py` 28% → 100%**（185 语句全清）
+  - 测试要点：`load_standard_tables` 顶层过滤直接杜绝父子层组下的**重复收集**（`parent_id is not None → continue`）；checker 仅接收 `StandardTable`，从 `data_standard` 模型取标准名
+  - 全量回归：**697 passed**，总覆盖率 **78.83%**
+- **P5j dwg_converter.py 服务级 100%**（v2.16.0 持续推进，2026-09-08）:
+  - 新增 `tests/test_dwg_converter.py`（12 例）：**`dwg_converter.py` 0% → 100%**（44 语句全清）
+  - 测试要点：DWG→DXF 需 LibreDWG 32 位 DLL（`cairosvg` 亦 32 位冲突），monkeypatch `subprocess.run`/`tempfile` 全分支：找不到 exe/dwg2dxf 命令失败（stderr 提取）/成功/非 0 退出码
+  - 全量回归：**709 passed**，总覆盖率 **79.27%**
+- **P5k data.py 82%：chunk/merge/cancel + CRUD/quality 端点**（v2.16.0 持续推进，2026-09-08）:
+  - 新增 `tests/test_data_chunk_edges.py`（26 例，P5k-1）：chunk over-max(501→400)/oversize(4MB→413)/meta 追加去重/status ready（merge 默认 200 非 201）；merge 不完整(400)/缺切片(400)/超 archive 或单文件限制(413)/带 standard_id(200+名称回填)/agg 失败 SAVEPOINT 隔离(200+warning)/子任务失败 warning(200)/rmtree 异常吞掉(200)；cancel 清理 + 未知会话；upload：读循环 413/single 413/auto_create 已有标准/无几何/zip fallback 第一表/解压 errors 不中断/MDB 全链路 + 5 个 MDB 边角（extract 异常 400、子文件 standard 回填、无子任务、父 CRS 回填、子任务失败 warning）
+  - 新增 `tests/test_data_crud_quality.py`（32 例，P5k-2）：列表过滤（data_type/file_format/search/geometry_type 计数列命中 + 字符串兜底/standard none+指定/日期范围）；features 真实分区行/structure 404+多图层 fields 清空/download 404；PATCH standard_id 回查名称 + table_id + 名称直写（**1687 standard_id 清空分支删除**：FK `data_standards` 约束下空串写库必违，属不可达分支，留档）；batch-classify 带 standard/delete 404+递归删子/batch-delete 多条/cleanup 旧档案/reindex agg 失败不阻断；quality 端点 8 例（404/400×5/happy 落库+JSON 写盘/表单 standard 回退）；upload 残余：xlsx 真实 schema 解析+损坏兜底/detect 异常兜底/清理 rmtree+os.remove 异常吞/auto_create GEOM_MAP+无几何
+  - **修复生产 bug（from/to 日期过滤）**：`list_files` 原 `created_at >= "YYYY-MM-DD"` 字符串比较 → PG 报 `timestamp with time zone >= character varying`，日期过滤从上线起从未生效（恰好是 1391/1393 行未覆盖的根因）。新增 `_parse_date_bound`（`fromisoformat` + UTC aware，to 侧钳至 23:59:59）修复，TDD 红用例先行
+  - 测试要点：`merge` 端点无 status_code → **200**（非 201）；CSV 检测 geometry_type="table" → 452-468 一致性校验 400，fallback 484 只能走 **zip 主记录**（is_archive=True、geometry_type=None 跳过校验）；子任务 loader 用 `AsyncSessionLocal` → patch `app.api.v1.data.AsyncSessionLocal` 到 `_TestSession`；**reindex 与 loader 真实执行存在事件循环竞争（P2c 已记录）→ 一律 mock `_load_all_features_to_spatial_async`，本文件仅测 agg 失败分支**；独立会话写入后本会话 identity-map 缓存旧对象 → 断言用 `populate_existing=True`/`refresh`；测试写 UTF-8 只用 Edit/Write 工具（PowerShell `WriteAllText` 曾致中文乱码损坏整文件）
+  - 全量回归：**767 passed**，总覆盖率 **82.21%**；`data.py` 59%→72%（P5k-1）→**82%**（P5k-2，287→181 miss）
 - **策略**: 门槛设低（25%）以先锁定 CI 回归能力，后续分区拉高。
 
 ### 全链路冒烟
@@ -1380,7 +1395,7 @@ DEBUG: "true"
 | 债务 | 描述 | 路线 |
 |------|------|------|
 | 巨型路由文件 | ~~`api/v1/data_standard_v2.py`(3645 行)`~~ → **已拆包** `api/v1/data_standard_v2/` (10 子模块)；`api/v1/data.py`(2357 行) | ~~先补路由级测试~~ → data_standard_v2 已按子模块拆分并绿测试通过；`data.py` 需先建 GDAL 沙箱夹具再拆 upload 小节 |
-| 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；~~`data.py` 18%~~ → **59%（P5c 测量修正后真值；旧口径 34%）**；~~`quality.py` 27%~~ → **99%（P5c，剩 3 行不可达留档）**；~~`batch.py` 30%~~ → **100%（P5d）**；~~`spatial.py` 29%~~ → **100%（P5e）**；~~`source_data.py` 27%~~ → **100%（P5f）**；~~`data_standards.py` 30%~~ → **100%（P5g）**；~~`import_export.py` 38%~~ → **100%（P5h）**；~~`rule_generator.py` 18%~~ → **100%（P5i）**；~~`attribute_checker.py` 28%~~ → **100%（P5i）**；~~`dwg_converter.py` 0%~~ → **100%（P5j，monkeypatch subprocess/tempfile 全分支，13 例）** | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；`data.py` 上传块已增 9 条路由级测试（CSV/GeoJSON/ZIP/dedup/autoCreateStandard/layerGroup link），剩余 upload 后半段 + CRUD 子端点待覆盖；P5h 后剩余低覆盖路由：无（`data.py` 59% 真值部）；P5i 已收服务级：`rule_generator.py`+`attribute_checker.py` 100%；P5j 已收 `dwg_converter.py` 100%——`data.py` 为唯一剩余大目标（P5k 目标：chunk 上传后半段 + CRUD 子端点 + GDB/SHP/MDB 加载链路） |
+| 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；~~`data.py` 18%~~ → **82%（P5k，P5c 测量修正后 59% → P5k-1 72% → P5k-2 82%）**；~~`quality.py` 27%~~ → **99%（P5c，剩 3 行不可达留档）**；~~`batch.py` 30%~~ → **100%（P5d）**；~~`spatial.py` 29%~~ → **100%（P5e）**；~~`source_data.py` 27%~~ → **100%（P5f）**；~~`data_standards.py` 30%~~ → **100%（P5g）**；~~`import_export.py` 38%~~ → **100%（P5h）**；~~`rule_generator.py` 18%~~ → **100%（P5i）**；~~`attribute_checker.py` 28%~~ → **100%（P5i）**；~~`dwg_converter.py` 0%~~ → **100%（P5j，monkeypatch subprocess/tempfile 全分支，13 例）** | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；P5i 已收服务级：`rule_generator.py`+`attribute_checker.py` 100%；P5j 已收 `dwg_converter.py` 100%；**P5k-1/P5k-2 已完成**（chunk/merge/cancel + CRUD/quality 端点全绿，`data.py` 82%，181 miss）——剩余 **P5k-3**：GDB/SHP/MDB 加载链路大块（647-704/765/785-786/800-804/1143-1305/1704/1910-2284，体量大，涉及 GDAL 沙箱或逐层 monkeypatch，独立一轮） |
 | 半迁移残留（source_data 字典/关联） | v2.1「迁移后将被 StandardDictionary 替代」遗留 3 处：① 字典端点旧模型（本轮已迁 `StandardDictionary`）；② `FieldDictLink.dict_id` FK 由 `source_dictionaries.id` 改指 `standard_dictionaries.id`——**生产库需 Alembic 迁移/手动 `ALTER TABLE field_dict_links DROP CONSTRAINT …; ADD CONSTRAINT … FOREIGN KEY (dict_id) REFERENCES standard_dictionaries(id) ON DELETE CASCADE`**（vcs_test 由 create_all 重建已生效）；③ `DELETE /field-dict-links/{link_id}` 同名路由被 v2 遮蔽（历史行为，测试已固化） | 生产库升级时执行 FK 变更 SQL；后续可清理旧 `SourceDictionary` 模型与旧表 `source_dictionaries`（前端 v2 字典流已走 v2 接口） |
 | `DataStandard.sheet_count` 列缺失恢复 | P5g 修复前 `POST /data-standards/import` 必 500（模型无该列）；已补 `sheet_count: Integer NOT NULL DEFAULT 0` | 生产库升级时执行 `ALTER TABLE data_standards ADD COLUMN sheet_count integer NOT NULL DEFAULT 0`（vcs_test 由 create_all 重建已生效） |
 | `attribute_checker.load_standard_tables` 重复收集 | P5i 修复前：`DataStandard.layer_groups` 关系返回标准**全部**层组，而 `_collect` 又递归 children 从每个层组起步 → 父子层级标准下**每张表被收集两次**，同名检查结果（A2/A3/A7 等）增倍；已加顶层过滤（`parent_id is not None → continue`，child 组由顶层递归覆盖）。`A1` 用 set 去重曾掩盖症状 | 无需数据迁移；P5i 起单表仅产出单份检查记录 |

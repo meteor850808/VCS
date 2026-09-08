@@ -68,6 +68,23 @@ from app.core.temp_cleanup import TEMP_DIRS
 
 # ── 辅助函数 ──────────────────────────────────────────────────────────────────
 
+def _parse_date_bound(value: str, *, day_start: bool) -> "datetime":
+    """解析 YYYY-MM-DD 过滤参数为 aware datetime。
+
+    修复 P5k 测试曝光：直接比较字符串（`created_at >= '2026-09-01'`）在
+    PostgreSQL 报 `timestamp with time zone >= character varying`，
+    生产环境该过滤从未真正生效。统一转 datetime 后比较。
+    """
+    from datetime import datetime as _dt
+    d = _dt.fromisoformat(value)
+    if d.tzinfo is None:
+        from datetime import timezone as _tz
+        d = d.replace(tzinfo=_tz.utc)
+    if not day_start:
+        d = d.replace(hour=23, minute=59, second=59, microsecond=0)
+    return d
+
+
 VECTOR_EXTENSIONS = frozenset({
     '.geojson', '.json', '.shp', '.shx', '.kml', '.kmz', '.gml',
     '.dxf', '.dgn', '.dwg', '.gpkg', '.tab', '.mif', '.obj',
@@ -1388,9 +1405,9 @@ async def list_files(
         else:
             base = base.where(StoredFile.standard_id == standard_id)
     if from_date:
-        base = base.where(StoredFile.created_at >= from_date)
+        base = base.where(StoredFile.created_at >= _parse_date_bound(from_date, day_start=True))
     if to_date:
-        base = base.where(StoredFile.created_at <= to_date + " 23:59:59")
+        base = base.where(StoredFile.created_at <= _parse_date_bound(to_date, day_start=False))
 
     count_q = select(func.count()).select_from(base.subquery())
     total = (await db.execute(count_q)).scalar() or 0
