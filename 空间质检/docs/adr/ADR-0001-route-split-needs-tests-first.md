@@ -258,3 +258,13 @@
 - **回归**：**899 passed**（+33）/ 总覆盖率 **86.91%**。
 - **对 ADR 的启示**：数据管道三服务全 100% 后，P5 剩余低覆盖集中为 `attribute_processing.py` 38%、`crs_transform.py` 52%、`core/cache.py` 46% 与路由层 `admin.py` 39% / `quality_plans.py` 44%。`data.py` 拆分暂缓结论不变——分片安全网（27 例函数级直调）仍有效，但随 feature_store 本体 100%，写库链路同源安全网可由服务级直调替代。
 
+## 进展更新（2026-09-08 · P5n attribute_processing.py 服务级 100%）
+
+- **P5n（tests/test_attribute_processing_p5n.py，25 例）**：**`attribute_processing.py` 38%→100%**（152 语句全清）——数据管道四服务（属性处理 → 加载 → gdb/spatial → feature_store 写库）全 100%。
+- **真实 DBF 二进制夹具**：手搭 dBase III 无 memo 格式——header（版本/日期/nrec/hdrlen/reclen/reserved）+ 32B 字段描述符（name[0:11]/type[11]/addr[12:16]/len[16]/dec[17]）+ 0x0D 终止 + 定长记录（首字节删除标记）。钉死 `struct.unpack('<I'/...)` 头解析、C/N/F/I/L/D 各类型解码、`rstrip(b' \x00')` 空格剥离、`0x2A` 删除记录跳过、GBK 中文解码、记录截断 break。
+- **chardet 函数内 import 陷阱**：`_process_dbf`/`_process_csv` 内 `import chardet` → 模块属性不存在（`AttributeError: module ... has no attribute 'chardet'`）→ 必须 patch 顶层 `chardet.detect`。
+- **DBF 终止 vs 空名是两条分支**：94 行 `raw[0] in (0x0D, 0)` → break（终止符块）；96 行 name 解码**空**→ continue（空名块）。注意空名块若用 0x00 填充会触发 break 而非 continue——须用**空格**填充（raw[0]=0x20 非终止，name strip 后空）才走 continue。
+- **critical 字段语义澄清**：`_ensure_critical_fields` 把 YWBH/FEATURECODE 追加到 **select_fields** 列表；但输出 `fields` 是「源列 ∩ select_fields」——critical 字段**仅在源实际存在该列时**出现在输出，不凭空加列。大小写不敏感命中（已有 `ywbh` 则不再追加 `YWBH`）。
+- **回归**：**924 passed**（+25）/ 总覆盖率 **87.84%**。
+- **对 ADR 的启示**：P5 服务层低覆盖只剩 `crs_transform.py` 52%、`core/cache.py` 46%；路由层剩 `admin.py` 39%/`quality_plans.py` 44%。数据管道四服务 100% 后，上传→质检主链路服务层测试深度已贯穿最底层格式解析，`data.py` 拆分暂缓结论不变。
+

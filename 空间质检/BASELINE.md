@@ -1,7 +1,7 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-08 · P5m feature_store 服务级 100%（数据管道三服务全清）  
+> **最后更新**: 2026-09-08 · P5n attribute_processing 服务级 100%（数据管道四服务全清）  
 > **当前版本**: v2.16.0
 
 ---
@@ -1353,6 +1353,11 @@ DEBUG: "true"
   - 关键绑定：async 函数须 `await db.execute`、sync 函数 `session.execute` 非 await → 分两套 fake（同名冲突曾致递归 await）；`aggregate_layer_stats` 写 `stored_file_layers` 依赖 `stored_files` FK 行 → 冒烟测试须先插 StoredFile + 取真实 api_key
   - 真实 PostGIS 冒烟（vcs_test）：write_features_batch → count/query → aggregate → repair → drop_partition 全链路 SQL 语法成立
   - 全量回归：**899 passed**（+33），总覆盖率 **86.91%**；`feature_store.py` **100%**
+- **P5n attribute_processing.py 服务级 100%**（v2.16.0 持续推进，2026-09-08）:
+  - 新增 `tests/test_attribute_processing_p5n.py`（25 例）：**`attribute_processing.py` 38% → 100%**（152 语句全清）——数据管道四服务（属性处理 → 加载 → 解析 → 写库）至此全 100%
+  - 测试要点：`_process_dbf` 真实 dBase III 二进制夹具（版本/日期/nrec/hdrlen/reclen + 32B 字段描述符 + 定长记录），钉死 C/N/F/I/L/D 各类型解码、删除标记 0x2A 跳过、尾部空格剥离、GBK 中文解码、数字/整型/逻辑/日期各类型；CSV DictReader 编码检测 + 字段过滤 + critical 列追加 + 读取失败 except；GeoJSON 无 features/空 properties 跳过/字段过滤；`_ensure_critical_fields` 大小写不敏感追加（YWBH 命中后不再重复加变体）
+  - 关键绑定：`chardet` 是**函数内** import → patch 顶层 `chardet.detect`（模块属性不存在，`AttributeError`）；critical 字段仅在**源存在该列时**出现在输出（YWBH 是追加到 select_fields 而非凭空加列）；DBF 字段终止 94 行 raw[0]=0x0D→break vs **96 行 name 解码空→continue** 是两条不同分支（空名块须用空格填充使 raw[0] 非终止才走 continue）
+  - 全量回归：**924 passed**（+25），总覆盖率 **87.84%**；`attribute_processing.py` **100%**
 - **策略**: 门槛设低（25%）以先锁定 CI 回归能力，后续分区拉高。
 
 ### 全链路冒烟
@@ -1412,7 +1417,7 @@ DEBUG: "true"
 | 债务 | 描述 | 路线 |
 |------|------|------|
 | 巨型路由文件 | ~~`api/v1/data_standard_v2.py`(3645 行)`~~ → **已拆包** `api/v1/data_standard_v2/` (10 子模块)；`api/v1/data.py`(2357 行) | ~~先补路由级测试~~ → data_standard_v2 已按子模块拆分并绿测试通过；`data.py` 需先建 GDAL 沙箱夹具再拆 upload 小节 |
-| 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；~~`data.py` 18%~~ → **98%（P5k 完成：P5c 测量修正后 59% → P5k-1 72% → P5k-2 82% → P5k-3 98%，剩 20 行全部留档）**；~~`quality.py` 27%~~ → **99%（P5c，剩 3 行不可达留档）**；~~`batch.py` 30%~~ → **100%（P5d）**；~~`spatial.py` 29%~~ → **100%（P5e）**；~~`source_data.py` 27%~~ → **100%（P5f）**；~~`data_standards.py` 30%~~ → **100%（P5g）**；~~`import_export.py` 38%~~ → **100%（P5h）**；~~`rule_generator.py` 18%~~ → **100%（P5i）**；~~`attribute_checker.py` 28%~~ → **100%（P5i）**；~~`dwg_converter.py` 0%~~ → **100%（P5j，monkeypatch subprocess/tempfile 全分支，13 例）**；~~`gdb_processor.py` 27%~~ → **100%（P5l）**；~~`spatial_loader.py` 33%~~ → **100%（P5l）**；~~`feature_store.py` 53%~~ → **100%（P5m）** | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；P5i 已收服务级：`rule_generator.py`+`attribute_checker.py` 100%；P5j 已收 `dwg_converter.py` 100%；**P5k 全部完成**（P5k-1 chunk/merge/cancel → P5k-2 CRUD/quality → P5k-3 GDB/SHP/MDB 加载链路，共 85 例，`data.py` 98%、20 行全留档，**795 passed / 84.07%**）；**P5l 已收服务本体 ×2**：`gdb_processor.py`+`spatial_loader.py` 双双 **100%**（71 例纯服务直调冷启动、fake fiona + 哨兵几何类全分支，**866 passed / 85.99%**）；**P5m 已收 `feature_store.py` 100%**（33 例，**899 passed / 86.91%**）——**数据管道三服务（extract/加载 → gdb/spatial → feature_store 写库）全 100%**；P5 剩余低覆盖：`attribute_processing.py` 38%、`crs_transform.py` 52%、`core/cache.py` 46%、路由 `admin.py` 39%/`quality_plans.py` 44%——`data.py` 拆分决策留待下阶段评估（upload/merge 各 ~1300 行仍是大文件，但已全分支 98%，拆分风险低收益低，暂缓） |
+| 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；~~`data.py` 18%~~ → **98%（P5k 完成：P5c 测量修正后 59% → P5k-1 72% → P5k-2 82% → P5k-3 98%，剩 20 行全部留档）**；~~`quality.py` 27%~~ → **99%（P5c，剩 3 行不可达留档）**；~~`batch.py` 30%~~ → **100%（P5d）**；~~`spatial.py` 29%~~ → **100%（P5e）**；~~`source_data.py` 27%~~ → **100%（P5f）**；~~`data_standards.py` 30%~~ → **100%（P5g）**；~~`import_export.py` 38%~~ → **100%（P5h）**；~~`rule_generator.py` 18%~~ → **100%（P5i）**；~~`attribute_checker.py` 28%~~ → **100%（P5i）**；~~`dwg_converter.py` 0%~~ → **100%（P5j，monkeypatch subprocess/tempfile 全分支，13 例）**；~~`gdb_processor.py` 27%~~ → **100%（P5l）**；~~`spatial_loader.py` 33%~~ → **100%（P5l）**；~~`feature_store.py` 53%~~ → **100%（P5m）**；~~`attribute_processing.py` 38%~~ → **100%（P5n）** | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；P5i 已收服务级：`rule_generator.py`+`attribute_checker.py` 100%；P5j 已收 `dwg_converter.py` 100%；**P5k 全部完成**（P5k-1 chunk/merge/cancel → P5k-2 CRUD/quality → P5k-3 GDB/SHP/MDB 加载链路，共 85 例，`data.py` 98%、20 行全留档，**795 passed / 84.07%**）；**P5l 已收服务本体 ×2**：`gdb_processor.py`+`spatial_loader.py` 双双 **100%**（71 例纯服务直调冷启动、fake fiona + 哨兵几何类全分支，**866 passed / 85.99%**）；**P5m 已收 `feature_store.py` 100%**（33 例，**899 passed / 86.91%**）；**P5n 已收 `attribute_processing.py` 100%**（25 例真实 DBF/CSV/GeoJSON 字节，**924 passed / 87.84%**）——**数据管道四服务（属性处理 → 加载 → gdb/spatial → feature_store 写库）全 100%**；P5 剩余低覆盖：`crs_transform.py` 52%、`core/cache.py` 46%、路由 `admin.py` 39%/`quality_plans.py` 44%——`data.py` 拆分决策留待下阶段评估（upload/merge 各 ~1300 行仍是大文件，但已全分支 98%，拆分风险低收益低，暂缓） |
 | 半迁移残留（source_data 字典/关联） | v2.1「迁移后将被 StandardDictionary 替代」遗留 3 处：① 字典端点旧模型（本轮已迁 `StandardDictionary`）；② `FieldDictLink.dict_id` FK 由 `source_dictionaries.id` 改指 `standard_dictionaries.id`——**生产库需 Alembic 迁移/手动 `ALTER TABLE field_dict_links DROP CONSTRAINT …; ADD CONSTRAINT … FOREIGN KEY (dict_id) REFERENCES standard_dictionaries(id) ON DELETE CASCADE`**（vcs_test 由 create_all 重建已生效）；③ `DELETE /field-dict-links/{link_id}` 同名路由被 v2 遮蔽（历史行为，测试已固化） | 生产库升级时执行 FK 变更 SQL；后续可清理旧 `SourceDictionary` 模型与旧表 `source_dictionaries`（前端 v2 字典流已走 v2 接口） |
 | `DataStandard.sheet_count` 列缺失恢复 | P5g 修复前 `POST /data-standards/import` 必 500（模型无该列）；已补 `sheet_count: Integer NOT NULL DEFAULT 0` | 生产库升级时执行 `ALTER TABLE data_standards ADD COLUMN sheet_count integer NOT NULL DEFAULT 0`（vcs_test 由 create_all 重建已生效） |
 | `attribute_checker.load_standard_tables` 重复收集 | P5i 修复前：`DataStandard.layer_groups` 关系返回标准**全部**层组，而 `_collect` 又递归 children 从每个层组起步 → 父子层级标准下**每张表被收集两次**，同名检查结果（A2/A3/A7 等）增倍；已加顶层过滤（`parent_id is not None → continue`，child 组由顶层递归覆盖）。`A1` 用 set 去重曾掩盖症状 | 无需数据迁移；P5i 起单表仅产出单份检查记录 |
