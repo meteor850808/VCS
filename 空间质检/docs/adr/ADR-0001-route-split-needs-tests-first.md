@@ -248,3 +248,13 @@
 - **回归**：**866 passed**（+71）/ 总覆盖率 **85.99%**。P5l 之后剩余低覆盖服务：`feature_store.py` 53%（列 **P5m**，含 DB 交互——复用 `_TestSession`/db_session 体术）、`attribute_processing.py` 38%、`crs_transform.py` 52%、`core/cache.py` 46%。
 - **对 ADR 的启示**：`data.py` 拆分暂缓维持 P5k-3 结论（98% + 27 例安全网基线的触发条件制）。服务层从「被子模块钉死」逐轮解放，本轮再添 2 个 100% 服务，加载管道（extract→prepare→read→写库）测试纵深已直通服务本体。
 
+## 进展更新（2026-09-08 · P5m feature_store.py 服务级 100%）
+
+- **P5m（tests/test_feature_store_p5m.py，33 例）**：**`feature_store.py` 53%→100%**（198 语句全清）——数据管道三服务（extract/加载 → gdb/spatial → feature_store 写库）至此全 100%。
+- **同步/异步会话两套 fake**：feature_store 内 async 函数（`await db.execute`/`await db.flush`）与 sync 函数（`drop_partition_sync`/`write_features_batch_sync` 非 await `session.execute`/`session.flush`）共用同签名会话——`_FakeDB`（async execute/flush）与 `_FakeSyncSession`（sync execute/flush）必须分开；同名方法会由后定义覆盖（曾致 `await db.execute` 递归 coroutine TypeError）。
+- **语句产出断言**：`_ensure_partition`/`drop_partition` 等纯 SQL 编排用队列喂结果，逐条断言 CREATE/DETACH/DROP 语句与 flush 次数（quotes 转义、幂等跳过、ensured set 去重均钉死）。
+- **真实几何修复/变换**：`repair_features_by_file` 用真实 shapely bowtie（`POLYGON((0 0,2 2,0 2,2 0))` is_valid=False）→ `buffer(0)` 修复；478 make_valid 兜底需 `buffer(0)` 产物仍无效——返回自交 Polygon 让真实 `make_valid` 按其语义修复（函数内 `from shapely.validation import make_valid` 仍走真实实现）。`transform_features_by_file` monkeypatch `transform_engine.resolve_transform_crs`/`transform_geometry`（模块路径），断言 WKTElement.srid 按目标 CRS 标注。
+- **真实 PostGIS 冒烟 FK 依赖**：`aggregate_layer_stats` 写 `stored_file_layers`（FK `stored_files.id`）+ `update stored_files` → 冒烟必须先生成 `StoredFile` 记录 + 真实 `api_key.id`（`api_key_id` 是 FK 非 Nullable）。
+- **回归**：**899 passed**（+33）/ 总覆盖率 **86.91%**。
+- **对 ADR 的启示**：数据管道三服务全 100% 后，P5 剩余低覆盖集中为 `attribute_processing.py` 38%、`crs_transform.py` 52%、`core/cache.py` 46% 与路由层 `admin.py` 39% / `quality_plans.py` 44%。`data.py` 拆分暂缓结论不变——分片安全网（27 例函数级直调）仍有效，但随 feature_store 本体 100%，写库链路同源安全网可由服务级直调替代。
+
