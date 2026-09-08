@@ -153,6 +153,9 @@ async def load_standard_tables(
             _collect(child)
 
     for lg in (std.layer_groups or []):
+        if lg.parent_id is not None:
+            # 非顶层组由顶层组递归 _collect 覆盖，避免重复收集
+            continue
         _collect(lg)
 
     return tables

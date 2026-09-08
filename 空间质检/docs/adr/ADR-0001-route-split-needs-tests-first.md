@@ -195,3 +195,14 @@
   - **平台经验追加（本 ADR 知识库）**：`authenticated` 依赖实际返回 **`AuthContext`** 而路由签名标注 `ApiKey`（`__getattr__` 委托兼容 old-style `api_key.id` 访问）——**HTTP 层测试永远碰不到这层差异**，但实现层直调（如 `_import_version_snapshot(..., api_key, ...)` 访问 `owner_id`）必须按运行期语义构造 `AuthContext(api_key=key, accessible_key_ids=[key.id])` 而非裸 `ApiKey`（裸对象缺 `owner_id` → AttributeError）。
 - **回归**：**676 passed**（+37，pyodbc 4 例预存失败除外）/ 总覆盖率 **77.27%**。
 - **对 ADR 的启示**：路由级低覆盖清单**清零**（`data_standard_v2/`、`source_data.py`、`data_standards.py`、`spatial.py`、`batch.py`、`quality.py` 全部 100% 或近 100%）。`data.py`（真值 59%，upload 后半段 + CRUD 子端点待补）拆分仍按本 ADR 锁定——下一步自然目标为其余低覆盖服务（`attribute_checker.py` 28%、`rule_generator.py` 18%、`dwg_converter.py` 0%、`topology` 已 100%）。
+
+## 进展更新（2026-09-08 · P5i rule_generator / attribute_checker 服务级 100%）
+
+- **新增 `tests/test_rule_generator.py`（8 例）+ `tests/test_attribute_checker.py`（13 例）** → **`rule_generator.py` 18% → 100%（34 语句全清）；`attribute_checker.py` 28% → 100%（185 语句全清）**。总覆盖 **77.27% → 78.83%**，**697 passed**（含此前 pyodbc 隔离环境的预存失败本次全绿）。
+- **第 6 处「无测试覆盖→逻辑静默失效」实证（P5 系列首例服务层坏点）**：`load_standard_tables` 依赖 `DataStandard.layer_groups`（返回标准**全部**层组，无序过滤约束），循环体又对每个组递归 `_collect(layer)` 起步 → **任何含父子层组的标准，底层每张表都会被收集两次**，`run_attribute_checks` 对同表产出双份 A2/A3/.../A7 检查记录（A7 重复"图层无要素"误报概率、结果总量翻倍）。A1 因对表名做 set 去重，长期掩盖了重复。修复：仅以顶层组（`parent_id is None`）为递归起点（`attribute_checker.py:155-160`）。测试以真实父子层组标准 + 真实字典/条目落库验证单份收集 → **测试先行在此再次兑现：坏点只在 TDD 探针下现身，生产流量大概率表现为"质检结果莫名翻倍"而无人归因**。
+- **覆盖要点**：
+  - `rule_generator`：对象图直测五类规则（NOT_NULL/TYPE_MATCH/LENGTH_LIMIT/UNIQUE/VALUE_IN_SET）各分支——label 取 alias、params 组装、is_auto 开关；nullable 语义；零规则空字段；字典项 code None 过滤、空 items、空 links、非可迭代 dict_links 抛错被吞（except 兜底仍产出其余规则）；`generate_rules_for_standard` 真实库 selectinload 全链路。
+  - `attribute_checker`：`load_standard_tables` 真实 ORM（not-found/递归收集/dict_items 聚合/standard_table_id 过滤）；`load_features_by_file` mock `db.execute`（三表查询、`properties=None → {}`）；`run_attribute_checks` 以 `StandardTableDef`/字典构造 + monkeypatch 两个 loader 驱动 A1–A9 全分支——多表全 pass、多表全 fail（A1 缺层/A2 混合几何/A3 缺+多+ghost 字段跳检查/A4 空串必填/A5 值域外/A6 主键重复/A8 超小数位/A9 超长）、单表模式（A1 直过、无 geometry 表 A2 不产出）、A7 空层、标准无表守卫、文件无要素守卫；`_summarize` 直测三类 severity 计数。
+  - **免 PostGIS 分区表的策略**：`spatial_feature` 系 LIST 分区且无既有测试写行 → 全部经 monkeypatch 装载器覆盖，不插真实要素行（保留真实 standards/fields/dicts/links ORM 数据）。
+- **平台经验补充**：pandas 2.x 字符串列 `dtype=='str'`（A4 空串掩码依赖已故版本行为，S5 先例）；`pytest-asyncio` strict 模式下 loader monkeypatch 必须替换为 **async** 函数（`run_attribute_checks` 对 loader 做 `await`）。
+- **对 ADR 的启示**：服务层低覆盖清单的自然下一站为 `dwg_converter.py` 0%；`data.py`（真值 59%）仍在拆分锁定期，本 ADC 建议两线并行：dwg 转换器（嵌 GDAL 沙箱）与 `data.py` upload 后半段（既有 9 例基础上补齐）。
