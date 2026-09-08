@@ -268,3 +268,11 @@
 - **回归**：**924 passed**（+25）/ 总覆盖率 **87.84%**。
 - **对 ADR 的启示**：P5 服务层低覆盖只剩 `crs_transform.py` 52%、`core/cache.py` 46%；路由层剩 `admin.py` 39%/`quality_plans.py` 44%。数据管道四服务 100% 后，上传→质检主链路服务层测试深度已贯穿最底层格式解析，`data.py` 拆分暂缓结论不变。
 
+## 进展更新（2026-09-08 · P5o crs_transform.py 服务级 100%）
+
+- **P5o（tests/test_crs_transform_p5o.py，22 例）**：**`crs_transform.py` 52%→100%**（60 语句全清）。
+- **别名表掩盖 isdigit 分支**：CRS_ALIASES 含 "4490"/"4326" → 测纯数字 isdigit 分支须用**不在别名表**的数字（如 4646），否则被别名先截走。
+- **pyproj / builtins.open 两处 patch 路径**：`resolve_crs`/`transform_coords` 函数内 `from pyproj import ...` → patch 顶层 `pyproj.CRS`/`pyproj.Transformer`（类 + 静态方法 from_user_input/from_crs）；`extract_crs_from_prj` 的 `open` 是 **builtins**（模块未 import），patch `ct.open` 无效 → 须 `builtins.open`。
+- **回归**：**946 passed**（+22）/ 总覆盖率 **88.13%**。
+- **对 ADR 的启示**：P5 服务层低覆盖剩 `core/cache.py` 46%；路由层剩 `admin.py` 39%/`quality_plans.py` 44%。`data.py` 拆分暂缓结论不变。
+
