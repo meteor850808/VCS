@@ -1,7 +1,7 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-08 · P5i rule_generator/attribute_checker 服务 100%  
+> **最后更新**: 2026-09-08 · P5j dwg_converter.py 服务 100%  
 > **当前版本**: v2.16.0
 
 ---
@@ -89,7 +89,7 @@
 │   │   ├── script_generation.py  # ogr2ogr 脚本生成
 │   │   ├── data_standard_parser.py # 数据标准解析
 │   │   ├── progress_tracker.py   # 进度追踪
-│   │   ├── dwg_converter.py      # DWG→DXF 转换 (LibreDWG dwg2dxf 集成)
+│   │   ├── dwg_converter.py      # DWG→DXF 转换 (LibreDWG dwg2dxf 集成) — P5j 服务级 100%
 │   │   ├── esri_shapebin.py      # PGeo SHAPE BLOB 解码器 (v2.12.1, 类型/flag 校验 + 环方向)
 │   │   ├── mdb_processor.py      # MDB 处理 (ESRI Personal Geodatabase, pyodbc; v2.12.1 CRS 提取)
 │   │   └── transform_engine.py   # 统一坐标变换引擎 (v2.13, ResolvedCRS + 域校验 + 失败统计)
@@ -1380,7 +1380,7 @@ DEBUG: "true"
 | 债务 | 描述 | 路线 |
 |------|------|------|
 | 巨型路由文件 | ~~`api/v1/data_standard_v2.py`(3645 行)`~~ → **已拆包** `api/v1/data_standard_v2/` (10 子模块)；`api/v1/data.py`(2357 行) | ~~先补路由级测试~~ → data_standard_v2 已按子模块拆分并绿测试通过；`data.py` 需先建 GDAL 沙箱夹具再拆 upload 小节 |
-| 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；~~`data.py` 18%~~ → **59%（P5c 测量修正后真值；旧口径 34%）**；~~`quality.py` 27%~~ → **99%（P5c，剩 3 行不可达留档）**；~~`batch.py` 30%~~ → **100%（P5d）**；~~`spatial.py` 29%~~ → **100%（P5e）**；~~`source_data.py` 27%~~ → **100%（P5f）**；~~`data_standards.py` 30%~~ → **100%（P5g）**；~~`import_export.py` 38%~~ → **100%（P5h）**；~~`rule_generator.py` 18%~~ → **100%（P5i）**；~~`attribute_checker.py` 28%~~ → **100%（P5i）** | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；`data.py` 上传块已增 9 条路由级测试（CSV/GeoJSON/ZIP/dedup/autoCreateStandard/layerGroup link），剩余 upload 后半段 + CRUD 子端点待覆盖；P5h 后剩余低覆盖路由：无（`data.py` 59% 真值部）；P5i 已收服务级：`rule_generator.py`+`attribute_checker.py` 100%，下一自然目标 `dwg_converter.py` 0% |
+| 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；~~`data.py` 18%~~ → **59%（P5c 测量修正后真值；旧口径 34%）**；~~`quality.py` 27%~~ → **99%（P5c，剩 3 行不可达留档）**；~~`batch.py` 30%~~ → **100%（P5d）**；~~`spatial.py` 29%~~ → **100%（P5e）**；~~`source_data.py` 27%~~ → **100%（P5f）**；~~`data_standards.py` 30%~~ → **100%（P5g）**；~~`import_export.py` 38%~~ → **100%（P5h）**；~~`rule_generator.py` 18%~~ → **100%（P5i）**；~~`attribute_checker.py` 28%~~ → **100%（P5i）**；~~`dwg_converter.py` 0%~~ → **100%（P5j，monkeypatch subprocess/tempfile 全分支，13 例）** | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；`data.py` 上传块已增 9 条路由级测试（CSV/GeoJSON/ZIP/dedup/autoCreateStandard/layerGroup link），剩余 upload 后半段 + CRUD 子端点待覆盖；P5h 后剩余低覆盖路由：无（`data.py` 59% 真值部）；P5i 已收服务级：`rule_generator.py`+`attribute_checker.py` 100%；P5j 已收 `dwg_converter.py` 100%——`data.py` 为唯一剩余大目标（P5k 目标：chunk 上传后半段 + CRUD 子端点 + GDB/SHP/MDB 加载链路） |
 | 半迁移残留（source_data 字典/关联） | v2.1「迁移后将被 StandardDictionary 替代」遗留 3 处：① 字典端点旧模型（本轮已迁 `StandardDictionary`）；② `FieldDictLink.dict_id` FK 由 `source_dictionaries.id` 改指 `standard_dictionaries.id`——**生产库需 Alembic 迁移/手动 `ALTER TABLE field_dict_links DROP CONSTRAINT …; ADD CONSTRAINT … FOREIGN KEY (dict_id) REFERENCES standard_dictionaries(id) ON DELETE CASCADE`**（vcs_test 由 create_all 重建已生效）；③ `DELETE /field-dict-links/{link_id}` 同名路由被 v2 遮蔽（历史行为，测试已固化） | 生产库升级时执行 FK 变更 SQL；后续可清理旧 `SourceDictionary` 模型与旧表 `source_dictionaries`（前端 v2 字典流已走 v2 接口） |
 | `DataStandard.sheet_count` 列缺失恢复 | P5g 修复前 `POST /data-standards/import` 必 500（模型无该列）；已补 `sheet_count: Integer NOT NULL DEFAULT 0` | 生产库升级时执行 `ALTER TABLE data_standards ADD COLUMN sheet_count integer NOT NULL DEFAULT 0`（vcs_test 由 create_all 重建已生效） |
 | `attribute_checker.load_standard_tables` 重复收集 | P5i 修复前：`DataStandard.layer_groups` 关系返回标准**全部**层组，而 `_collect` 又递归 children 从每个层组起步 → 父子层级标准下**每张表被收集两次**，同名检查结果（A2/A3/A7 等）增倍；已加顶层过滤（`parent_id is not None → continue`，child 组由顶层递归覆盖）。`A1` 用 set 去重曾掩盖症状 | 无需数据迁移；P5i 起单表仅产出单份检查记录 |

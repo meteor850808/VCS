@@ -206,3 +206,10 @@
   - **免 PostGIS 分区表的策略**：`spatial_feature` 系 LIST 分区且无既有测试写行 → 全部经 monkeypatch 装载器覆盖，不插真实要素行（保留真实 standards/fields/dicts/links ORM 数据）。
 - **平台经验补充**：pandas 2.x 字符串列 `dtype=='str'`（A4 空串掩码依赖已故版本行为，S5 先例）；`pytest-asyncio` strict 模式下 loader monkeypatch 必须替换为 **async** 函数（`run_attribute_checks` 对 loader 做 `await`）。
 - **对 ADR 的启示**：服务层低覆盖清单的自然下一站为 `dwg_converter.py` 0%；`data.py`（真值 59%）仍在拆分锁定期，本 ADC 建议两线并行：dwg 转换器（嵌 GDAL 沙箱）与 `data.py` upload 后半段（既有 9 例基础上补齐）。
+
+## 进展更新（2026-09-08 · P5j dwg_converter.py 服务级 100%）
+
+- **新增 `tests/test_dwg_converter.py`（12 例）** → **`dwg_converter.py` 0% → 100%**（44 语句全清）。本轮**无新坏点**（LibreDWG 封装仅 90 行，纯 IO/子进程胶水，语义即代码）。
+- **覆盖套路（绕开 GDAL/DLL 依赖的模板）**：模块级 `_DWG2DXF` 指向临时目录假 exe → `is_dwg_converter_available` 两态；`dwg_to_dxf` 以 `tempfile.mkdtemp` 注入 workdir + 预建 `out.dxf` 使 `os.path.isfile` 通过，随后只替换 `subprocess.run`（保留模块级 `subprocess` 引用，避免 `except subprocess.TimeoutExpired` 对 mock 求值崩溃——**坑：整体替换 `dc.subprocess` 为 mock 会让 except 子句取 `SimpleNamespace.TimeoutExpired` 抛 AttributeError**）；覆盖 returncode=0+产出文件、非 0+stderr tail 告警、产物缺失全 return None + rmtree、成功带非致命 stderr→debug 日志、TimeoutExpired→告警、任意 Exception→兜底；`cleanup_converted_dxf` None/正常删除/rmtree 抛错被吞三态。
+- **回归**：**709 passed**（+12）/ 总覆盖率 **79.27%**。
+- **对 ADR 的启示**：服务层低覆盖清单只剩 **`data.py`**（真值 59%，缺口集中在 upload 后半段——chunk 校验/merge/取消——与 CRUD 子端点——list/stats/detail/features/structure/download/update/delete/批量——以及 GDB/SHP/MDB 要素入库链路）。P5k 目标：补齐上传后半段 + CRUD 子端点测试，压 `data.py` 覆盖率；GDB/MDB 加载链路列 P5k-2（涉及 GDAL 沙箱或逐层 monkeypatch `_handle_gdb_group`/`_load_*_async`，体量大，建议独立一轮）。
