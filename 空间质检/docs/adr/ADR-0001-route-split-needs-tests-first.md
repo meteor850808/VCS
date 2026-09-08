@@ -225,3 +225,16 @@
 - **考场记录**：`detect_data_type('GPKG')` 返回 "geometry"（except 兜底断言初判 "unknown" 红 → 修正）；质量报告查询用模块顶部 import（别用 `__import__` 拼接）；xlsx 上传真实 openpyxl 解析（field_schema 2 列）。
 - **回归**：**767 passed**（+58）/ 总覆盖率 **82.21%**；`data.py` 59% → **82%**（287→181 miss；P5k-1 后 72%、P5k-2 后 82%）。
 - **对 ADR 的启示**：`data.py` 剩余 181 miss 全部集中在 **GDB/SHP/MDB 加载链路大块**（647-704/765/785-786/800-804/1143-1305/1704/1910-2284：`_handle_gdb_group`/`_load_*_async`/merge 分区/归档提取残留）。列 **P5k-3** 独立一轮：策略 = 逐层 monkeypatch（`archive_extractor`/`mdb_processor`/`_handle_gdb_group` 返回桩 dict）+ 真实 zip/geojson 字节驱动 `_load_extracted_features_async`/`_load_mdb_features_async`（`AsyncSessionLocal` patch，避开 P2c 事件循环竞争）；SHP/GDB 原生读写需 GDAL → 优先 monkeypatch 边界函数。`data.py` 拆分仍按本 ADR 锁定（P5k-3 后达 ~90%+ 再评估拆 upload/merge 小节）。
+
+## 进展更新（2026-09-08 · P5k-3 data.py 82%→98%：GDB/SHP/MDB 加载链路收口）
+
+- **P5k-3（tests/test_data_p5k3.py，27 例）**：upload ZIP 全类型（GDB 组 + SHP-companion skipped detail + tables + CSV + GeoJSON gather，断言 detail 回填特征数）；GDB loader 函数级（`_load_gdb_layer_async` to_thread 转发 / `_sync_load_gdb_layer` happy+crs_warn+except，`SyncSessionLocal` 用 MagicMock 上下文钩子、`gdb_read_lock` 真 CM）；`_handle_gdb_group`（no_layers 清理 / 2 层均摊 201 / happy）；提取 loader 直调 7 例（`_load_extracted_features_async`/`_load_shp_group_features_async` happy/crs_warn/非矢量/except，`AsyncSessionLocal`→`_TestSession`）；收尾 8 例：upload SHP 主文件、非压缩 agg 失败告警、merge SHP+矢量+纯表格（无 sub_tasks 分支）、reindex 403 无权、`_handle_gdb_group` 无 gdb_path 清理兜底、MDB loader 空 features+crs_warn+except、全量 loader crs_warn。
+- **端点归属修正（关键侦察结论）**：647-768 属 **upload_file**（同步单文件上传），1143-1312 属 **merge_chunks**——两者 ZIP 分支语义不同：**upload_file 对纯伴生 SHP 产出 `SHP-companion/skipped_no_shp` detail + ignored detail；merge_chunks 对无主 SHP/ignored 直接 continue 不产 detail**（测试断言错位初版红 → 修正）。
+- **autouse fixture 坑**：`app.state.limiter` 仅在 client fixture 触发 lifespan 后存在，函数级直调测试（无 client）触发 `AttributeError: module 'app' has no attribute 'state'` → 限流 fixture 改防御式 `getattr`。
+- **`ApiKey` 无 `owner_id` 列**：`ApiKey(key_hash=..., name=..., owner_id=None)` 构造 TypeError → 移除 owner_id（用 `api_key_owner_id` 参数传递属主）。
+- **`gdb_read_lock` 需真 context manager**：`SimpleNamespace(__enter__=...)` 非 CM → `with lock:` TypeError → 复测走 except 分支而非目标分支（改用 `_Ctx` 类）。
+- **session 级 DB 复用 → 计数断言禁用绝对数**：`len(rows)==2` 在整文件跑时命中前序测试残留（10==2 红）→ 一律 **before/after 差分**或限定 `api_key_id` + 差分。
+- **mock loader 须回传真实 stored_file_id**：patch `_load_shp_group_features_async` 用 `return_value=fake_stats("shp-sf", 5)` 时 detail 回填（1293-1296 按 `detail.file_id` 查 stats）失配 → 改 `side_effect=lambda *a, **k: fake_stats(a[0], 5)`。
+- **P5k 全轮留档清单（20 行，全部有据）**：133-139 死代码（无调用方）、274-277 fiona 表解析最外层 except、331 空文件名 400（Form 422 先拦）、416 auto_create 无检测几何（detected=None 与 field_schema 非空在该路径互斥）、800-804 gdb 组必有 sub_task else 永不达、1704 standard_id 空串 FK 违约（同 1687）、2129 伴生 dict 永无 .shp key（classify 分离）、2170-2171 rmtree ignore_errors=True 兜底。
+- **回归**：**795 passed**（+28）/ 总覆盖率 **84.07%**；`data.py` 82% → **98%**（181→20 miss，全部留档）。P5k 累计 **85 例**，`data.py` 从 59% 到 98%。
+- **对 ADR 的启示（拆分决策更新）**：`data.py` 拆分仍是本 ADR 的原始主线，但覆盖已达 **98%**——「无测试覆盖→逻辑静默失效」风险已消除（迭代中揪出第 7 处生产 bug：日期过滤）+ 上传/合并两条大链路全分支被真实 ZIP 字节 + mock 边界钉死。拆 upload/merge 小节此刻**低收益、非零回归风险**，ADR 结论调整：**拆分暂缓，条件触发**——仅当 data.py 新增第三方依赖/功能膨胀至 >1500 行或出现拆分实际触发场景（如 worker 独立部署）时再拆；届时以当前 27 例函数级直调测试为分片安全网基线。

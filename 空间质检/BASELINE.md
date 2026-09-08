@@ -1,7 +1,7 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-08 · P5k data.py 82%（chunk/merge/cancel + CRUD/quality 端点全覆盖）  
+> **最后更新**: 2026-09-08 · P5k data.py 98%（GDB/SHP/MDB 加载链路 + archive/merge 全分支）  
 > **当前版本**: v2.16.0
 
 ---
@@ -1336,6 +1336,11 @@ DEBUG: "true"
   - **修复生产 bug（from/to 日期过滤）**：`list_files` 原 `created_at >= "YYYY-MM-DD"` 字符串比较 → PG 报 `timestamp with time zone >= character varying`，日期过滤从上线起从未生效（恰好是 1391/1393 行未覆盖的根因）。新增 `_parse_date_bound`（`fromisoformat` + UTC aware，to 侧钳至 23:59:59）修复，TDD 红用例先行
   - 测试要点：`merge` 端点无 status_code → **200**（非 201）；CSV 检测 geometry_type="table" → 452-468 一致性校验 400，fallback 484 只能走 **zip 主记录**（is_archive=True、geometry_type=None 跳过校验）；子任务 loader 用 `AsyncSessionLocal` → patch `app.api.v1.data.AsyncSessionLocal` 到 `_TestSession`；**reindex 与 loader 真实执行存在事件循环竞争（P2c 已记录）→ 一律 mock `_load_all_features_to_spatial_async`，本文件仅测 agg 失败分支**；独立会话写入后本会话 identity-map 缓存旧对象 → 断言用 `populate_existing=True`/`refresh`；测试写 UTF-8 只用 Edit/Write 工具（PowerShell `WriteAllText` 曾致中文乱码损坏整文件）
   - 全量回归：**767 passed**，总覆盖率 **82.21%**；`data.py` 59%→72%（P5k-1）→**82%**（P5k-2，287→181 miss）
+- **P5k-3 data.py 82%→98%：GDB/SHP/MDB 加载链路 + archive/merge 全分支**（v2.16.0 持续推进，2026-09-08）:
+  - 新增 `tests/test_data_p5k3.py`（27 例）：upload ZIP 全类型（GDB 组 + 伴生无主 SHP detail + tables + CSV/GeoJSON gather + 201）；upload_file 定位修正（647-768 属 **upload_file**、1143-1312 属 **merge_chunks**，两分支语义不同：merge 对无主 SHP/ignored 不产 detail）；GDB loader 函数级（`_load_gdb_layer_async` to_thread 转发 / `_sync_load_gdb_layer` happy+crs_warn+except，`SyncSessionLocal`/`gdb_read_lock` mock）；`_handle_gdb_group` no_layers+均摊大小+happy（**留档 800-804：gdb 组必有 sub_task，else 永不达**）；提取 loader 直调（`_load_extracted_features_async` happy/crs_warn/非矢量/except、`_load_shp_group_features_async` happy/crs_warn/except）；收尾 8 例：upload SHP 主文件（677-704）/非压缩 agg 失败告警/merge SHP+矢量+纯表格（无 sub_tasks 分支）/reindex 403 无权/`_handle_gdb_group` 无 gdb_path 清理兜底/MDB loader 空 features+crs_warn+except/全量 loader crs_warn
+  - 边界修复：autouse 限流 fixture 防御式（`app.state.limiter` 仅在 client fixture 触发 lifespan 后存在）；`ApiKey` 无 `owner_id` 列（构造移除）；`gdb_read_lock` 需真 context manager（`SimpleNamespace` 非 CM，happy 挂）；session 级 DB 复用 → 计数断言一律 **before/after 差分**；zip 内伴生纯 SHP（无 .shp 主）归类无 detail
+  - 留档（smoke 不可达/死代码）：133-139 `_extract_layer_name` 死代码、274-277 `_parse_table_schema` 最外层 except、331 空文件名 400（422 先拦）、416 auto_create 无检测几何（detected=None 与 field_schema 非空互斥）、800-804/1704 结构性不可达、2129 伴生 dict 永无 .shp、2170-2171 rmtree ignore_errors 兜底
+  - 全量回归：**795 passed**，总覆盖率 **84.07%**；`data.py` 82%→**98%**（181→20 miss，全部留档）
 - **策略**: 门槛设低（25%）以先锁定 CI 回归能力，后续分区拉高。
 
 ### 全链路冒烟
@@ -1395,7 +1400,7 @@ DEBUG: "true"
 | 债务 | 描述 | 路线 |
 |------|------|------|
 | 巨型路由文件 | ~~`api/v1/data_standard_v2.py`(3645 行)`~~ → **已拆包** `api/v1/data_standard_v2/` (10 子模块)；`api/v1/data.py`(2357 行) | ~~先补路由级测试~~ → data_standard_v2 已按子模块拆分并绿测试通过；`data.py` 需先建 GDAL 沙箱夹具再拆 upload 小节 |
-| 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；~~`data.py` 18%~~ → **82%（P5k，P5c 测量修正后 59% → P5k-1 72% → P5k-2 82%）**；~~`quality.py` 27%~~ → **99%（P5c，剩 3 行不可达留档）**；~~`batch.py` 30%~~ → **100%（P5d）**；~~`spatial.py` 29%~~ → **100%（P5e）**；~~`source_data.py` 27%~~ → **100%（P5f）**；~~`data_standards.py` 30%~~ → **100%（P5g）**；~~`import_export.py` 38%~~ → **100%（P5h）**；~~`rule_generator.py` 18%~~ → **100%（P5i）**；~~`attribute_checker.py` 28%~~ → **100%（P5i）**；~~`dwg_converter.py` 0%~~ → **100%（P5j，monkeypatch subprocess/tempfile 全分支，13 例）** | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；P5i 已收服务级：`rule_generator.py`+`attribute_checker.py` 100%；P5j 已收 `dwg_converter.py` 100%；**P5k-1/P5k-2 已完成**（chunk/merge/cancel + CRUD/quality 端点全绿，`data.py` 82%，181 miss）——剩余 **P5k-3**：GDB/SHP/MDB 加载链路大块（647-704/765/785-786/800-804/1143-1305/1704/1910-2284，体量大，涉及 GDAL 沙箱或逐层 monkeypatch，独立一轮） |
+| 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；~~`data.py` 18%~~ → **98%（P5k 完成：P5c 测量修正后 59% → P5k-1 72% → P5k-2 82% → P5k-3 98%，剩 20 行全部留档）**；~~`quality.py` 27%~~ → **99%（P5c，剩 3 行不可达留档）**；~~`batch.py` 30%~~ → **100%（P5d）**；~~`spatial.py` 29%~~ → **100%（P5e）**；~~`source_data.py` 27%~~ → **100%（P5f）**；~~`data_standards.py` 30%~~ → **100%（P5g）**；~~`import_export.py` 38%~~ → **100%（P5h）**；~~`rule_generator.py` 18%~~ → **100%（P5i）**；~~`attribute_checker.py` 28%~~ → **100%（P5i）**；~~`dwg_converter.py` 0%~~ → **100%（P5j，monkeypatch subprocess/tempfile 全分支，13 例）** | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；P5i 已收服务级：`rule_generator.py`+`attribute_checker.py` 100%；P5j 已收 `dwg_converter.py` 100%；**P5k 全部完成**（P5k-1 chunk/merge/cancel → P5k-2 CRUD/quality → P5k-3 GDB/SHP/MDB 加载链路，共 85 例，`data.py` 98%、20 行全留档，**795 passed / 84.07%**）——`data.py` 拆分决策留待下阶段评估（upload/merge 各 ~1300 行仍是大文件，但已全分支 98%，拆分风险低收益低，暂缓） |
 | 半迁移残留（source_data 字典/关联） | v2.1「迁移后将被 StandardDictionary 替代」遗留 3 处：① 字典端点旧模型（本轮已迁 `StandardDictionary`）；② `FieldDictLink.dict_id` FK 由 `source_dictionaries.id` 改指 `standard_dictionaries.id`——**生产库需 Alembic 迁移/手动 `ALTER TABLE field_dict_links DROP CONSTRAINT …; ADD CONSTRAINT … FOREIGN KEY (dict_id) REFERENCES standard_dictionaries(id) ON DELETE CASCADE`**（vcs_test 由 create_all 重建已生效）；③ `DELETE /field-dict-links/{link_id}` 同名路由被 v2 遮蔽（历史行为，测试已固化） | 生产库升级时执行 FK 变更 SQL；后续可清理旧 `SourceDictionary` 模型与旧表 `source_dictionaries`（前端 v2 字典流已走 v2 接口） |
 | `DataStandard.sheet_count` 列缺失恢复 | P5g 修复前 `POST /data-standards/import` 必 500（模型无该列）；已补 `sheet_count: Integer NOT NULL DEFAULT 0` | 生产库升级时执行 `ALTER TABLE data_standards ADD COLUMN sheet_count integer NOT NULL DEFAULT 0`（vcs_test 由 create_all 重建已生效） |
 | `attribute_checker.load_standard_tables` 重复收集 | P5i 修复前：`DataStandard.layer_groups` 关系返回标准**全部**层组，而 `_collect` 又递归 children 从每个层组起步 → 父子层级标准下**每张表被收集两次**，同名检查结果（A2/A3/A7 等）增倍；已加顶层过滤（`parent_id is not None → continue`，child 组由顶层递归覆盖）。`A1` 用 set 去重曾掩盖症状 | 无需数据迁移；P5i 起单表仅产出单份检查记录 |
