@@ -1,7 +1,7 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-07 · P5g data_standards.py 路由 100%  
+> **最后更新**: 2026-09-08 · P5h import_export.py 路由 100%  
 > **当前版本**: v2.16.0
 
 ---
@@ -60,7 +60,7 @@
 │   │   │   ├── dictionaries.py # 字典 CRUD + 条目 + share (10 routes)
 │   │   │   ├── field_links.py # 字段-字典关联 CRUD (4 routes)
 │   │   │   ├── versions.py    # 版本对比/回滚/publish (5 routes)
-│   │   │   └── import_export.py # 导入/导出/模板 (8 routes)
+│   │   │   └── import_export.py # 导入/导出/模板 (8 routes) — P5h 100%
 │   │   ├── spatial.py       # 空间操作 (5 endpoints) — v2.11 transform_results
 │   │   ├── source_data.py   # 源数据管理 (13 endpoints) — P5f 100%
 │   │   └── ws.py            # WebSocket 实时推送 (1 endpoint)
@@ -1314,6 +1314,13 @@ DEBUG: "true"
   - 测试要点：真实 openpyxl 生成内存 xlsx 走完整解析链路（服务层不 mock，仅解析失败/空结果两分支 patch）；`settings.upload_dir` patch 到临时目录避免污染提交目录；`StandardVersion.file_data` 为 LargeBinary，断言原字节等价
   - 覆盖缺口留档：**无常留缺口**（本轮实现 100%）
   - 全量回归：**635 passed**（4 例 pyodbc 预存失败除外），总覆盖率 71.95% → **73.05%**
+- **P5h import_export.py 路由级 100%**（v2.16.0 持续推进，2026-09-08）:
+  - 新增 `tests/test_import_export_routes.py`（37 例）：**`import_export.py` 38% → 100%**（448 语句全清）
+  - 覆盖端点：JSON 导入（update 按 name/按 code 匹配 + 版本快照落库、upsert 缺省即 create、404、bad mode 400、children 递归建子层组/递归计数、字典 items 含 parent_code）、Excel 导入（v2 四 Sheet create 含子层组挂载 + update + 409；edge 模板命中 fallback「未分组」组/表类型越界转 attribute/字段表编码缺失跳过/scope=global/字典项空名回退码；旧扁平 create/update/409；bad mode/bad ext/.xls/无有效 sheet 三 400）、CSV 导入（多文件 + 非 CSV 跳过警告、update 版本流、409、空文件警告、纯跳过无表）、模板下载（excel xlsx 魔数、csv zip 魔数 + 归档内文件）、导出（excel 全树含空字典项 sheet 分支、404、越权同 404、不支持的 format 400）、auto-create-table（ok 默认层组名取文件名 stem + field_count、文件不存在 404、无 field_schema 400、服务层 ValueError→400、越权 404）、实现层直调（`_import_version_snapshot` 的 extra_diff 合并分支、`_content_disposition` 纯中文/ASCII 两分支，经 `AuthContext` 而非裸 ApiKey——route 依赖实际返回 AuthContext 而源码标注 ApiKey，直调须按运行时语义构造）
+  - **静默失效：本轮未探出新坏点**（探针覆盖 v2 模板导入/更新、扁平、CSV、模板、导出、auto-create 全部 200/400 预期语义）
+  - 测试要点：v2 excel 用真实 openpyxl 四 Sheet（标准信息/层组定义/数据表定义/字段定义/字典定义）驱动 `parse_standard_excel_v2`，edge 模板一次性命中 `_create_v2_children` 全部边角；`.xls`/坏扩展名/空模板在文件体校验与解析阶段拦截，未触达 DB 写入
+  - 覆盖缺口留档：**无常留缺口**（本轮实现 100%）
+  - 全量回归：**676 passed**（4 例 pyodbc 预存失败除外），总覆盖率 73.76% → **77.27%**
 - **策略**: 门槛设低（25%）以先锁定 CI 回归能力，后续分区拉高。
 
 ### 全链路冒烟
@@ -1373,7 +1380,7 @@ DEBUG: "true"
 | 债务 | 描述 | 路线 |
 |------|------|------|
 | 巨型路由文件 | ~~`api/v1/data_standard_v2.py`(3645 行)`~~ → **已拆包** `api/v1/data_standard_v2/` (10 子模块)；`api/v1/data.py`(2357 行) | ~~先补路由级测试~~ → data_standard_v2 已按子模块拆分并绿测试通过；`data.py` 需先建 GDAL 沙箱夹具再拆 upload 小节 |
-| 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；~~`data.py` 18%~~ → **59%（P5c 测量修正后真值；旧口径 34%）**；~~`quality.py` 27%~~ → **99%（P5c，剩 3 行不可达留档）**；~~`batch.py` 30%~~ → **100%（P5d）**；~~`spatial.py` 29%~~ → **100%（P5e）**；~~`source_data.py` 27%~~ → **100%（P5f）**；~~`data_standards.py` 30%~~ → **100%（P5g）** | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；`data.py` 上传块已增 9 条路由级测试（CSV/GeoJSON/ZIP/dedup/autoCreateStandard/layerGroup link），剩余 upload 后半段 + CRUD 子端点待覆盖；P5g 后剩余低覆盖路由：`import_export.py` 38% |
+| 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；~~`data.py` 18%~~ → **59%（P5c 测量修正后真值；旧口径 34%）**；~~`quality.py` 27%~~ → **99%（P5c，剩 3 行不可达留档）**；~~`batch.py` 30%~~ → **100%（P5d）**；~~`spatial.py` 29%~~ → **100%（P5e）**；~~`source_data.py` 27%~~ → **100%（P5f）**；~~`data_standards.py` 30%~~ → **100%（P5g）**；~~`import_export.py` 38%~~ → **100%（P5h）** | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；`data.py` 上传块已增 9 条路由级测试（CSV/GeoJSON/ZIP/dedup/autoCreateStandard/layerGroup link），剩余 upload 后半段 + CRUD 子端点待覆盖；P5h 后剩余低覆盖路由：无（`data.py` 59% 真值部） |
 | 半迁移残留（source_data 字典/关联） | v2.1「迁移后将被 StandardDictionary 替代」遗留 3 处：① 字典端点旧模型（本轮已迁 `StandardDictionary`）；② `FieldDictLink.dict_id` FK 由 `source_dictionaries.id` 改指 `standard_dictionaries.id`——**生产库需 Alembic 迁移/手动 `ALTER TABLE field_dict_links DROP CONSTRAINT …; ADD CONSTRAINT … FOREIGN KEY (dict_id) REFERENCES standard_dictionaries(id) ON DELETE CASCADE`**（vcs_test 由 create_all 重建已生效）；③ `DELETE /field-dict-links/{link_id}` 同名路由被 v2 遮蔽（历史行为，测试已固化） | 生产库升级时执行 FK 变更 SQL；后续可清理旧 `SourceDictionary` 模型与旧表 `source_dictionaries`（前端 v2 字典流已走 v2 接口） |
 | `DataStandard.sheet_count` 列缺失恢复 | P5g 修复前 `POST /data-standards/import` 必 500（模型无该列）；已补 `sheet_count: Integer NOT NULL DEFAULT 0` | 生产库升级时执行 `ALTER TABLE data_standards ADD COLUMN sheet_count integer NOT NULL DEFAULT 0`（vcs_test 由 create_all 重建已生效） |
 | 前端 CDN 依赖 | `index.html` 依赖 unpkg Leaflet（css+js） | 视离线部署需求决定是否内联（v2.16 起主脚本已外置 app.js） |

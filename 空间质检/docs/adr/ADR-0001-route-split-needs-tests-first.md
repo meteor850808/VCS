@@ -186,3 +186,12 @@
   - **平台经验追加**：真实二进制上传（xlsx）可用 `openpyxl` 内存构造 + `files=` 传字节走通完整链路,该路由仅两分支 mock；`settings.upload_dir` 必须 patch 到临时目录,否则校验写盘污染仓库;`StandardVersion.file_data` 是 `LargeBinary`,断言用「上传字节 == 落库字节」。
 - **回归**：**635 passed**（+18，pyodbc 4 例预存失败除外）/ 总覆盖率 **73.05%**。
 - **对 ADR 的启示**：路由级低覆盖清单再收一档——仅剩 `import_export.py` 38%。`data.py`（真值 59%）拆分仍锁定；下一自然目标 `import_export.py`。
+
+## 进展更新（2026-09-08 · P5h import_export.py 路由级 100%)
+
+- **新增 `tests/test_import_export_routes.py`（37 例）** → **`import_export.py` 38% → 100%**（448 语句全清，与 `data_standard_v2/` 其余子模块一起进入 complete-coverage 名单）：
+  - **本轮未探出新坏点**（前 5 处静默失效后第一个"无实证"轮次）：探针一次性覆盖 v2 模板导入/create+update、扁平导入、CSV 导入、三模板下载、export excel/400/越权、auto-create-table——全部命中预期 200/400/404/409 语义。`import_export.py` 是 P5 系列首个**数据流扎实、无需生产修复**的路由文件，与 P5b（`json` NameError）、P5e（`[NS]` 正则）、P5f（半迁移遗留）、P5g（`sheet_count` 缺失）形成反差：**即坏点密度不均匀——但正因如此，逐文件 TDD 仍是拆 `data.py` 前不可跳过的护栏**。
+  - 覆盖端点：JSON 导入（update 按 name/code 双通道 + StandardVersion 快照落库、upsert 缺省 create、404、bad mode 400、children 递归建子层组/计数、字典 items 含 parent_code）；Excel 导入（v2 四 Sheet create/update/409 + edge 模板一次性命中 `_create_v2_children` 全部边角——fallback「未分组」、非空间表类型回退 attribute、字段表编码缺失跳过、scope=global、字典项空名回退 item_code；扁平 create/update/409；bad mode/bad ext/.xls/无有效 sheet 四个 400）；CSV 导入（多文件 + 非 CSV 跳过、update 版本流、409、空文件、纯跳过）；模板（excel/csv zip 魔数 + 归档内容）；导出（excel 全树含空字典项分支、404、越权同 404、不支持格式 400）；auto-create-table（ok/404/无 field_schema 400/服务层 ValueError 400/越权 404）。
+  - **平台经验追加（本 ADR 知识库）**：`authenticated` 依赖实际返回 **`AuthContext`** 而路由签名标注 `ApiKey`（`__getattr__` 委托兼容 old-style `api_key.id` 访问）——**HTTP 层测试永远碰不到这层差异**，但实现层直调（如 `_import_version_snapshot(..., api_key, ...)` 访问 `owner_id`）必须按运行期语义构造 `AuthContext(api_key=key, accessible_key_ids=[key.id])` 而非裸 `ApiKey`（裸对象缺 `owner_id` → AttributeError）。
+- **回归**：**676 passed**（+37，pyodbc 4 例预存失败除外）/ 总覆盖率 **77.27%**。
+- **对 ADR 的启示**：路由级低覆盖清单**清零**（`data_standard_v2/`、`source_data.py`、`data_standards.py`、`spatial.py`、`batch.py`、`quality.py` 全部 100% 或近 100%）。`data.py`（真值 59%，upload 后半段 + CRUD 子端点待补）拆分仍按本 ADR 锁定——下一步自然目标为其余低覆盖服务（`attribute_checker.py` 28%、`rule_generator.py` 18%、`dwg_converter.py` 0%、`topology` 已 100%）。
