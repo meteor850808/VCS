@@ -116,7 +116,7 @@
 |---|------|------|------|
 | 3 | **7 个 service 模块为死代码** | `app/services/` | `storage_tier.py`、`incremental_sync.py`、`audit_logger.py`、`webhook.py`、`validation_pipeline.py`、`version_control.py`、`data_dedup.py` — 全仓库（app/tests/scripts）0 引用。应为早期规划脚手架，后被 quality_checker/feature_store/beat_schedule 等实际实现取代。BASELINE §5 仍将其列为活跃模块，文档需同步 |
 | 4 | **`gdb_processor.py` 遗留兼容接口** | `app/services/gdb_processor.py` L13/L200 | 保留接口注释为「仅供 scripts/debug_gdb.py 兼容」——该脚本本次已删除，可顺手清理此死代码路径 |
-| 5 | **项目 git 跟踪不足** | git 仅跟踪 19 个文件 | 仓库实际只跟踪了 `空间质�控/` 下 19 个文件（BASELINE/CONTEXT/README/deploy/部分测试），`app/` 主体、`alembic/`、`docs/` 均未纳入版本控制。**风险极高**：无回滚能力 |
+| 5 | **项目 git 跟踪不足** | git 仅跟踪 19 个文件 | 仓库实际只跟踪了 `空间质检/` 下 19 个文件（BASELINE/CONTEXT/README/deploy/部分测试），`app/` 主体、`alembic/`、`docs/` 均未纳入版本控制。**风险极高**：无回滚能力 |
 | 6 | **`CONTEXT.md` 与 `BASELINE.md` 统计口径漂移** | 两文档 | service 模块数（BASELINE 25/32 vs CONTEXT 27）、API 端点（136 vs 114）不一致，建议统一以 BASELINE 为准或用脚本从代码统计 |
 
 ### P2 — 中期改进
