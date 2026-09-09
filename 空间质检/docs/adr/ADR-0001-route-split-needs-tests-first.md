@@ -302,3 +302,15 @@
 - **回归**：**1002 passed**（+28）/ 总覆盖率 **89.61%**。
 - **P5 全系列收官**：P5i→P5r 共 12 轮，全量 697 → **1002 passed**（+305 例），覆盖 78.83% → **89.61%**；服务级 8 服务 + core/cache + 路由 quality_plans/admin 全 **100%**，`data.py` 98%。
 - **对 ADR 的启示（最终）**：`data.py` 拆分**暂缓结论成立**——如今覆盖 98%、全分支留档 20 行，且周边全部 100% 后，拆分纯属重构无行为变更，风险大于收益。ADR-0001 的核心主张 A（先测试后拆分）已由 P5i-P5r 验证：**测试先行没有触发拆分需求**。若未来 `data.py` 出现新功能变更导致单文件超 1500 行或出现部署场景，再重新评估。
+
+## 进展更新（2026-09-09 · P6 服务层收官：17 服务/模型 100% · 1296 passed / 94.60%）
+
+- **P6 系列共 5 轮（P6a→P6e）**，服务层**剩余低覆盖文件全部清零**（P5 收完路由与 8 服务后，P6 收清单中剩余的 services/* 与 3 个标准模型）：
+  - **P6a `quality_checker.py` 100%**（`tests/test_quality_checker_p6a.py`，19 例）：五维评分公式/编排守卫/violation 样本双来源/legacy 兼容 → 全量 **1021 passed / 90.09%**
+  - **P6b `custom_crs.py` 100%**（`tests/test_custom_crs_p6b.py`，55 例）：srid 解析/EDS 注册/自愈（非法 proj4/坏 WKT）/换盐/真实分区 extent → **1076 passed / 91.04%**
+  - **P6c `transform_engine.py` 100%**（`tests/test_transform_engine_p6c.py`，31 例）：统一解析/Custom 展开/proj4 回填/变换异常桩 `_BoomTransformer`/NULL 与超域失败路径/真实分区 `transform_db_features` → **1107 passed / 91.75%**
+  - **P6d `format_detection.py` 100%**（`tests/test_format_detection_p6d.py`，99 例）：置信度分级 0.1/0.6/0.85/0.95、magic 全签名、DBF/KML/OBJ/CSV/XLSX schema、类型推断兜底；全 tmp_path 真实文件 → **1206 passed / 93.27%**
+  - **P6e 小尾巴轮 13 文件 100%**（`test_tail_archive_p6e.py` 30 例 + `test_tail_data_p6e.py` 27 例 + `test_tail_misc_p6e.py` 24 例）：`archive_extractor.py`、`data_standard_parser.py`、`esri_shapebin.py`（含 `__main__` 块 fake pyodbc runpy）、`export_service.py`、`mdb_processor.py`（fake pyodbc 全流程）、`progress_tracker.py`（fake redis 成功路径）、`script_generation.py`、`structure_analyzer.py`、`quality/reporter.py`、`workers/beat_schedule.py`（stat EACCES 跳过不中断）、`standard_dictionary.py`、`standard_field_dict_link.py`、`standard_layer_group.py` → **1296 passed / 94.60%**
+- **死代码留档 2 处（`# pragma: no cover`）**：① `script_generation.py` 239-242——`ast.BoolOp` 在 Python 语法中只可能是 and/or（`&`/`|` 是 `BinOp`），防御分支不可达；② `script_generation.py` 265——`_to_safe` 已拒绝全部 Call/Attribute/Subscript，for-walk 永不到达。另删除 `standard_field_dict_link.py` 重复定义的同名 `dict_name` property（第一份必被第二份覆盖，属死代码；保留 try/except 兜底版）。
+- **平台经验**：SQLAlchemy relationship 对 transient 实例赋值必须用**真实 ORM 对象**（plain object 报 `'_sa_instance_state'` 缺失）；transient 实例访问未设置关系返回 None 不抛异常 → 覆盖「访问抛异常兜底」需 `PropertyMock(side_effect=…)` monkeypatch 关系属性；`coverage run -m pytest` 与 pytest-cov 冲突（重复收集告警），按既定模式直接 pytest 采集后 `coverage report --include=` 读 .coverage。
+- **对 ADR 的启示**：P6 与 P5 结论一致——**测试先行持续兑现**（本轮 0 个探针级坏点，死代码 pragma 2 处均为证实不可达的防御分支，无行为变更）；全仓 10184 语句 missed 551（94.60%），剩余低覆盖均登记 `BASELINE.md §17`（`main.py` 76%、`core/temp_cleanup.py` 54%、`db/session.py` 69% 等应用骨架与运维路径）。`data.py` 拆分暂缓结论不变。

@@ -1,7 +1,7 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-08 · **P5 系列全部完成**（P5r admin 100%，1002 passed / 89.61%）  
+> **最后更新**: 2026-09-09 · **P6 服务层收官**（P6e 小尾巴轮 13 文件 100%，1296 passed / 94.60%）  
 > **当前版本**: v2.16.0
 
 ---
@@ -1379,6 +1379,25 @@ DEBUG: "true"
   - 关键绑定：真实 PostGIS integration + `admin_init_header`（X-Admin-Init-Key）；**pytest-asyncio STRICT 28 例全标记**；`expire_on_commit=False` 陷阱——路由更新后复用同一 `db_session` 读到过期对象 → 断言前置 `db_session.expire_all()` 反致 async MissingGreenlet → 改开**独立 `_TestSession()`** 读验证
   - 全量回归：**1002 passed**（+28），总覆盖率 **89.61%**；`admin.py` **100%**
 - **P5 系列全目标完成 🎉**（2026-09-08）: 覆盖目标清单（ADR-0001 §"routes with low coverage"）全部清零——服务层 8 服务 100%（rule_generator/attribute_checker/dwg_converter/gdb_processor/spatial_loader/feature_store/attribute_processing/crs_transform）+ core/cache + 路由 quality_plans/admin；`data.py` 98%。全量 **1002 passed / 89.61%**（P5i 起点 697 → P5r 终点 1002，+305 例）
+- **P6a quality_checker.py 服务级 100%**（v2.16.0，2026-09-09）:
+
+  - `tests/test_quality_checker_p6a.py`（19 例）：五维评分公式（综合/完整性/唯一性/值域/拓扑）、编排守卫、violation 样本双来源（半结构化 legacy + 结构化或空）、legacy check_quality 兼容。全量 **1021 passed / 90.09%**
+- **P6b custom_crs.py 服务级 100%**（v2.16.0，2026-09-09）:
+
+  - `tests/test_custom_crs_p6b.py`（55 例）：srid 解析/EDS 注册/自愈（非法 proj4/坏 WKT 清洗回退）、换盐、真实分区表 extent CRS 计算。全量 **1076 passed / 91.04%**
+- **P6c transform_engine.py 服务级 100%**（v2.16.0，2026-09-09）:
+
+  - `tests/test_transform_engine_p6c.py`（31 例）：统一解析（EPSG/URN/proj4/WKT/Custom）、Custom 展开、proj4 回填、变换异常捕获（`_BoomTransformer` 桩）、NULL geometry/超域米制坐标失败路径、真实分区 `transform_db_features`。全量 **1107 passed / 91.75%**
+- **P6d format_detection.py 服务级 100%**（v2.16.0，2026-09-09）:
+
+  - `tests/test_format_detection_p6d.py`（99 例）：置信度 0.1/0.6/0.85/0.95 分级、magic 全签名（SHP/DBF/TAB/MID/S57/SXF/Jet 等）、DBF/KML/OBJ/CSV/XLSX schema 解析、类型推断兜底；全部 tmp_path 真实文件。全量 **1206 passed / 93.27%**
+- **P6e 小尾巴轮 13 文件服务级 100%**（v2.16.0，2026-09-09）:
+
+  - `tests/test_tail_archive_p6e.py`（30 例）：`archive_extractor.py`（zip 文件名 GBK 回退/安全校验/BOM/目录穿越）+ `esri_shapebin.py`（NULL/截断/ring 过滤/MultiPolygon/`__main__` fake pyodbc runpy 含表异常）
+  - `tests/test_tail_data_p6e.py`（27 例）：`data_standard_parser.py`（v1/v2 表头跳过/类型告警/空字典码/load_workbook 异常）+ `structure_analyzer.py` + `standard_dictionary.py`/`standard_field_dict_link.py`/`standard_layer_group.py`
+  - `tests/test_tail_misc_p6e.py`（24 例）：`export_service.py`（bool/float schema/null fid）`mdb_processor.py`（fake pyodbc 全流程含系统表/bytes 属性）`progress_tracker.py`（fake redis 成功路径）`script_generation.py` `quality/reporter.py`（低分红/未知 severity 灰）`workers/beat_schedule.py`（stat EACCES 跳过）
+  - **死代码留档 2 处**（`# pragma: no cover`）：`script_generation.py` 239-242（`ast.BoolOp` 语法上恒为 and/or，&/| 是 BinOp → 防御分支不可达）；`script_generation.py` 265（`_to_safe` 已拒绝全部 Call/Attribute/Subscript，for-walk 永不到达）；`standard_field_dict_link.py` 重复 `dict_name` 属性删除（第一份死代码，保留 try/except 兜底版）
+  - 全量回归：**1296 passed / 94.60%**；本轮 13 目标文件 **100%**（1179 语句全清）
 - **策略**: 门槛设低（25%）以先锁定 CI 回归能力，后续分区拉高。
 
 ### 全链路冒烟
@@ -1438,7 +1457,7 @@ DEBUG: "true"
 | 债务 | 描述 | 路线 |
 |------|------|------|
 | 巨型路由文件 | ~~`api/v1/data_standard_v2.py`(3645 行)`~~ → **已拆包** `api/v1/data_standard_v2/` (10 子模块)；`api/v1/data.py`(2357 行) | ~~先补路由级测试~~ → data_standard_v2 已按子模块拆分并绿测试通过；`data.py` 需先建 GDAL 沙箱夹具再拆 upload 小节 |
-| 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；~~`data.py` 18%~~ → **98%（P5k 完成：P5c 测量修正后 59% → P5k-1 72% → P5k-2 82% → P5k-3 98%，剩 20 行全部留档）**；~~`quality.py` 27%~~ → **99%（P5c，剩 3 行不可达留档）**；~~`batch.py` 30%~~ → **100%（P5d）**；~~`spatial.py` 29%~~ → **100%（P5e）**；~~`source_data.py` 27%~~ → **100%（P5f）**；~~`data_standards.py` 30%~~ → **100%（P5g）**；~~`import_export.py` 38%~~ → **100%（P5h）**；~~`rule_generator.py` 18%~~ → **100%（P5i）**；~~`attribute_checker.py` 28%~~ → **100%（P5i）**；~~`dwg_converter.py` 0%~~ → **100%（P5j，monkeypatch subprocess/tempfile 全分支，12 例）**；~~`gdb_processor.py` 27%~~ → **100%（P5l）**；~~`spatial_loader.py` 33%~~ → **100%（P5l）**；~~`feature_store.py` 53%~~ → **100%（P5m）**；~~`attribute_processing.py` 38%~~ → **100%（P5n）**；~~`crs_transform.py` 52%~~ → **100%（P5o）**；~~`core/cache.py` 46%~~ → **100%（P5p，含 redis 缺失注解崩溃修复）**；~~`quality_plans.py` 44%~~ → **100%（P5q）**；~~`admin.py` 39%~~ → **100%（P5r）** | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；P5i 已收服务级：`rule_generator.py`+`attribute_checker.py` 100%；P5j 已收 `dwg_converter.py` 100%；**P5k 全部完成**（P5k-1 chunk/merge/cancel → P5k-2 CRUD/quality → P5k-3 GDB/SHP/MDB 加载链路，共 85 例，`data.py` 98%、20 行全留档，**795 passed / 84.07%**）；**P5l 已收服务本体 ×2**：`gdb_processor.py`+`spatial_loader.py` 双双 **100%**（71 例纯服务直调冷启动、fake fiona + 哨兵几何类全分支，**866 passed / 85.99%**）；**P5m 已收 `feature_store.py` 100%**（33 例，**899 passed / 86.91%**）；**P5n 已收 `attribute_processing.py` 100%**（25 例真实 DBF/CSV/GeoJSON 字节，**924 passed / 87.84%**）；**P5o 已收 `crs_transform.py` 100%**（22 例，**946 passed / 88.13%**）；**P5p 已收 `core/cache.py` 100%**（14 例，**960 passed / 88.40%**）；**P5q 已收 `quality_plans.py` 100%**（14 例真实 PostGIS integration，**974 passed / 88.85%**）；**P5r 已收 `admin.py` 100%**（28 例管理后台全端点，**1002 passed / 89.61%**）——**P5 全目标完成：服务级 8 服务 + core/cache + 路由 2 全 100%**（覆盖目标清单全清零）；`data.py` 拆分决策留待下阶段评估（upload/merge 各 ~1300 行仍是大文件，但已全分支 98%，拆分风险低收益低，暂缓） |
+| 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；~~`data.py` 18%~~ → **98%（P5k 完成：P5c 测量修正后 59% → P5k-1 72% → P5k-2 82% → P5k-3 98%，剩 20 行全部留档）**；~~`quality.py` 27%~~ → **99%（P5c，剩 3 行不可达留档）**；~~`batch.py` 30%~~ → **100%（P5d）**；~~`spatial.py` 29%~~ → **100%（P5e）**；~~`source_data.py` 27%~~ → **100%（P5f）**；~~`data_standards.py` 30%~~ → **100%（P5g）**；~~`import_export.py` 38%~~ → **100%（P5h）**；~~`rule_generator.py` 18%~~ → **100%（P5i）**；~~`attribute_checker.py` 28%~~ → **100%（P5i）**；~~`dwg_converter.py` 0%~~ → **100%（P5j，monkeypatch subprocess/tempfile 全分支，12 例）**；~~`gdb_processor.py` 27%~~ → **100%（P5l）**；~~`spatial_loader.py` 33%~~ → **100%（P5l）**；~~`feature_store.py` 53%~~ → **100%（P5m）**；~~`attribute_processing.py` 38%~~ → **100%（P5n）**；~~`crs_transform.py` 52%~~ → **100%（P5o）**；~~`core/cache.py` 46%~~ → **100%（P5p，含 redis 缺失注解崩溃修复）**；~~`quality_plans.py` 44%~~ → **100%（P5q）**；~~`admin.py` 39%~~ → **100%（P5r）** | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；P5i 已收服务级：`rule_generator.py`+`attribute_checker.py` 100%；P5j 已收 `dwg_converter.py` 100%；**P5k 全部完成**（P5k-1 chunk/merge/cancel → P5k-2 CRUD/quality → P5k-3 GDB/SHP/MDB 加载链路，共 85 例，`data.py` 98%、20 行全留档，**795 passed / 84.07%**）；**P5l 已收服务本体 ×2**：`gdb_processor.py`+`spatial_loader.py` 双双 **100%**（71 例纯服务直调冷启动、fake fiona + 哨兵几何类全分支，**866 passed / 85.99%**）；**P5m 已收 `feature_store.py` 100%**（33 例，**899 passed / 86.91%**）；**P5n 已收 `attribute_processing.py` 100%**（25 例真实 DBF/CSV/GeoJSON 字节，**924 passed / 87.84%**）；**P5o 已收 `crs_transform.py` 100%**（22 例，**946 passed / 88.13%**）；**P5p 已收 `core/cache.py` 100%**（14 例，**960 passed / 88.40%**）；**P5q 已收 `quality_plans.py` 100%**（14 例真实 PostGIS integration，**974 passed / 88.85%**）；**P5r 已收 `admin.py` 100%**（28 例管理后台全端点，**1002 passed / 89.61%**）——**P5 全目标完成：服务级 8 服务 + core/cache + 路由 2 全 100%**（覆盖目标清单全清零）；`data.py` 拆分决策留待下阶段评估（upload/merge 各 ~1300 行仍是大文件，但已全分支 98%，拆分风险低收益低，暂缓）；**P6 已收 13 服务/模型 100%**（P6a quality_checker → P6b custom_crs → P6c transform_engine → P6d format_detection → P6e 小尾巴轮 archive_extractor/data_standard_parser/esri_shapebin/export_service/mdb_processor/progress_tracker/script_generation/structure_analyzer/reporter/beat_schedule/3 模型，**1296 passed / 94.60%**） |
 | 半迁移残留（source_data 字典/关联） | v2.1「迁移后将被 StandardDictionary 替代」遗留 3 处：① 字典端点旧模型（本轮已迁 `StandardDictionary`）；② `FieldDictLink.dict_id` FK 由 `source_dictionaries.id` 改指 `standard_dictionaries.id`——**生产库需 Alembic 迁移/手动 `ALTER TABLE field_dict_links DROP CONSTRAINT …; ADD CONSTRAINT … FOREIGN KEY (dict_id) REFERENCES standard_dictionaries(id) ON DELETE CASCADE`**（vcs_test 由 create_all 重建已生效）；③ `DELETE /field-dict-links/{link_id}` 同名路由被 v2 遮蔽（历史行为，测试已固化） | 生产库升级时执行 FK 变更 SQL；后续可清理旧 `SourceDictionary` 模型与旧表 `source_dictionaries`（前端 v2 字典流已走 v2 接口） |
 | `DataStandard.sheet_count` 列缺失恢复 | P5g 修复前 `POST /data-standards/import` 必 500（模型无该列）；已补 `sheet_count: Integer NOT NULL DEFAULT 0` | 生产库升级时执行 `ALTER TABLE data_standards ADD COLUMN sheet_count integer NOT NULL DEFAULT 0`（vcs_test 由 create_all 重建已生效） |
 | `attribute_checker.load_standard_tables` 重复收集 | P5i 修复前：`DataStandard.layer_groups` 关系返回标准**全部**层组，而 `_collect` 又递归 children 从每个层组起步 → 父子层级标准下**每张表被收集两次**，同名检查结果（A2/A3/A7 等）增倍；已加顶层过滤（`parent_id is not None → continue`，child 组由顶层递归覆盖）。`A1` 用 set 去重曾掩盖症状 | 无需数据迁移；P5i 起单表仅产出单份检查记录 |
