@@ -53,21 +53,10 @@ class StandardFieldDictLink(Base):
 
     @property
     def dict_name(self) -> str | None:
-        """返回关联字典的名称（由 selectin 加载）。
-
-        Pydantic from_attributes 读取此属性以填充 FieldDictLinkResponse.dict_name。
-        """
-        try:
-            return self.dictionary.dict_name if self.dictionary else None
-        except Exception:
-            return None
-
-    @property
-    def dict_name(self) -> str | None:
         """字典名称 — 供 Pydantic from_attributes 序列化使用。
 
-        注意：仅在 dictionary 关系已加载（selectin）时可用，
-        不要在未加载时访问，否则会触发 async lazy load 异常。
+        注意：仅依赖 dictionary 关系已加载（selectin）时可用，
+        未加载时访问会触发 async lazy load 异常，这里统一兜底为 None。
         """
         try:
             return self.dictionary.dict_name if self.dictionary else None

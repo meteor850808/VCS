@@ -234,9 +234,11 @@ def _safe_where_to_js(where_clause: str) -> str | None:
         if isinstance(node, ast.Expression):
             return _to_safe(node.body)
         if isinstance(node, ast.BoolOp):
-            op_str = _SAFE_BOOL_OPS.get(type(node.op))
-            if op_str is None:
-                raise ValueError("unsupported bool op")
+            # Python 语法中 BoolOp 只可能是 and/or（& | 是 BinOp），
+            # 因此 op 不在映射表的分支是不可达的防御代码。
+            op_str = _SAFE_BOOL_OPS.get(type(node.op))  # pragma: no cover
+            if op_str is None:  # pragma: no cover
+                raise ValueError("unsupported bool op")  # pragma: no cover
             parts = [_to_safe(v) for v in node.values]
             return f" ({f' {op_str} '.join(parts)}) "
         if isinstance(node, ast.Compare):
@@ -262,7 +264,7 @@ def _safe_where_to_js(where_clause: str) -> str | None:
         # 二次确认：不包含任何函数调用或属性访问
         for node in ast.walk(tree):
             if isinstance(node, (ast.Call, ast.Attribute, ast.Subscript)):
-                return None
+                return None  # pragma: no cover — 防御性代码：_to_safe 已拒绝全部危险节点
         return result
     except (ValueError, KeyError):
         return None
