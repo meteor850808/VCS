@@ -284,3 +284,12 @@
 - **回归**：**960 passed**（+14）/ 总覆盖率 **88.40%**。
 - **对 ADR 的启示**：P5 服务层清零——`data.py` 拆分暂缓结论不变；剩余低覆盖仅路由层 `admin.py` 39% / `quality_plans.py` 44%。
 
+## 进展更新（2026-09-08 · P5q quality_plans.py 路由级 100%）
+
+- **P5q（tests/test_quality_plans_p5q.py，14 例）**：**`app/api/v1/quality_plans.py` 44%→100%**（81 语句全清）。
+- **真实 PostGIS integration**：conftest `test_db`（session 级建表→删表 + 清 override）+ 模块级 autouse 包装 + `client`（httpx ASGI）+ `api_key_header`；6 端点全分支直打 HTTP。
+- **URL 前缀坑**：`quality_plans` router 的 prefix `/quality-plans` 挂载在 `app.api.v1.router`（prefix `/api/v1`）下 → 完整路径 **`/api/v1/quality-plans`**；裸 `/quality-plans` 全部 404（首个失败即此，22 处 URL 统一加前缀后全绿）。
+- **pytest-asyncio STRICT**：14 例 `async def test_*` 逐一加 `@pytest.mark.asyncio`（缺失时报 "async def functions are not natively supported"）。
+- **回归**：**974 passed**（+14）/ 总覆盖率 **88.85%**。
+- **对 ADR 的启示**：P5 剩余低覆盖仅路由 `admin.py` 39%——P5r 为 P5 收官。`data.py` 拆分暂缓结论不变。
+
