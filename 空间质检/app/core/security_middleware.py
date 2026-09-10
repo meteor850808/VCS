@@ -17,7 +17,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             max_bytes = settings.max_upload_size_mb * 1024 * 1024
             if int(content_length) > max_bytes:
                 raise HTTPException(
-                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                     detail=f"请求体超过限制 {settings.max_upload_size_mb} MB",
                 )
 

@@ -26,6 +26,10 @@ def test_import_error_sets_aioredis_none(monkeypatch):
         return real_import(name, *a, **k)
 
     monkeypatch.setattr(builtins, "__import__", blocked)
+    # 必须同时摘除父包属性：仅 delitem sys.modules 会让 import_module 重载出的
+    # 新模块残留到 app.core.cache 属性上（sys.modules 虽被 monkeypatch 还原，
+    # 属性仍指向新模块 → 后续 from app.core import cache 拿到漂移对象）。
+    monkeypatch.delattr(sys.modules["app.core"], "cache", raising=False)
     monkeypatch.delitem(sys.modules, "app.core.cache", raising=False)
     mod = importlib.import_module("app.core.cache")
     assert mod.aioredis is None

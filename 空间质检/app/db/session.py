@@ -25,13 +25,13 @@ _engine_kwargs = {
     "pool_pre_ping": settings.db_pool_pre_ping,
     "pool_timeout": settings.db_pool_timeout,
 }
-if settings.database_url.startswith("sqlite"):
-    _engine_kwargs["connect_args"] = {"check_same_thread": False}
+if settings.database_url.startswith("sqlite"):  # pragma: no cover — 测试/生产全程 PG，SQLite 仅本地脚手架
+    _engine_kwargs["connect_args"] = {"check_same_thread": False}  # pragma: no cover
     # SQLite 不支持连接池
-    _engine_kwargs.pop("pool_size", None)
-    _engine_kwargs.pop("max_overflow", None)
-    _engine_kwargs.pop("pool_recycle", None)
-    _engine_kwargs.pop("pool_pre_ping", None)
+    _engine_kwargs.pop("pool_size", None)  # pragma: no cover
+    _engine_kwargs.pop("max_overflow", None)  # pragma: no cover
+    _engine_kwargs.pop("pool_recycle", None)  # pragma: no cover
+    _engine_kwargs.pop("pool_pre_ping", None)  # pragma: no cover
 
 engine = create_async_engine(settings.database_url, **_engine_kwargs)
 
@@ -46,12 +46,12 @@ _sync_kwargs = {
     "pool_pre_ping": settings.db_pool_pre_ping,
     "pool_timeout": settings.db_pool_timeout,
 }
-if settings.database_url_sync.startswith("sqlite"):
-    _sync_kwargs["connect_args"] = {"check_same_thread": False}
-    _sync_kwargs.pop("pool_size", None)
-    _sync_kwargs.pop("max_overflow", None)
-    _sync_kwargs.pop("pool_recycle", None)
-    _sync_kwargs.pop("pool_pre_ping", None)
+if settings.database_url_sync.startswith("sqlite"):  # pragma: no cover — 同上，SQLite 仅本地脚手架
+    _sync_kwargs["connect_args"] = {"check_same_thread": False}  # pragma: no cover
+    _sync_kwargs.pop("pool_size", None)  # pragma: no cover
+    _sync_kwargs.pop("max_overflow", None)  # pragma: no cover
+    _sync_kwargs.pop("pool_recycle", None)  # pragma: no cover
+    _sync_kwargs.pop("pool_pre_ping", None)  # pragma: no cover
 
 sync_engine = create_engine(settings.database_url_sync, **_sync_kwargs)
 SyncSessionLocal = sessionmaker(sync_engine, expire_on_commit=False)

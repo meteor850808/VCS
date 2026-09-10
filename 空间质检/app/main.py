@@ -37,7 +37,8 @@ try:
 except ImportError:
     pass
 
-_redis_client: aioredis.Redis | None = None
+# 注解字符串化：redis 可选依赖缺失（aioredis=None）时避免模块级注解求值崩溃
+_redis_client: "aioredis.Redis | None" = None
 
 
 @asynccontextmanager
