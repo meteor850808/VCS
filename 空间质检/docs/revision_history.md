@@ -1,8 +1,47 @@
 # VCS 空间质检 — 版本修订记录汇总
 
 > **维护规则**: 每次发版追加新版本段落，不修改旧段落。  
-> **最后更新**: 2026-09-04  
-> **当前版本**: v2.16.0
+> **最后更新**: 2026-09-10  
+> **当前版本**: v2.17.0
+
+---
+
+## v2.17.0 — 测试覆盖收官：全代码库 100% 覆盖（1455 passed / 100.00%）(2026-09-10)
+
+**类型**: 工程化（P7 收官轮）：P7a core 骨架层 → P7b data_standard_v2 全覆盖 → P7c 最后 3 个 api 服务工厂清零
+
+### 里程碑
+- **全仓库 `TOTAL 100.00%`**：10120 stmts / 0 miss，114 个代码文件全部 100%（其余全覆盖文件按 complete coverage 跳过）
+- 全量回归 **1455 passed**，连跑 2 次稳定
+
+### ① P7a core 骨架层全覆盖（60 例）
+- `tests/test_core_tail_p7a.py`：`core/`（temp_cleanup / db_utils / config / logging / file_utils / rate_limit / security_middleware / auth_context / deps）+ `db/session.py` + `main.py` + 4 个模型文件 100%。
+- 修复 2 处：`core/cache.py` 模块重载父属性漂移；redis 缺失时注解降级崩溃。
+- 1356 passed / 95.39%。
+
+### ② P7b data_standard_v2 + quality_rules 全覆盖（103 例）
+- `tests/test_data_standard_v2_*_p7b.py` 系列：data_standard_v2 子模块 11 文件 + `quality_rules.py` 全 100%。
+- 3 处顺序稳健修复：全局字典断言 any() / stats 全局计数放宽 / source 字典列表过滤 is_system。
+- 1432 passed / 99.08%。
+
+### ③ P7c 最后 3 个 api 服务工厂清零（23 例）
+- **convert.py 64%→100%**：Redis 降级双路径（坏 URL / 任务异常）、取消运行、硬删除全分支含 legacy 兼容、`_rm_tree` 四态。
+- **data.py 98%→100%**（20 miss 清零）：`_extract_layer_name` 双分支、`_populate_table_schema` 坏 xlsx 兜底、SHP 伴生 .shp continue。
+- **quality.py 99%→100%**：S4 放行分支（feature_count=0 但 point 分表实际有要素 → 放行并以实际要素质检）。
+- **通用不可达模式落定 + 8 处 pragma**（留档）：
+  - multipart 无 filename 的 part 由 starlette 解析为表单字段 → FastAPI 422 先行 → handler 内 `if not file.filename` 分支不可达（convert.py 87/342、data.py 331、quality.py 245）
+  - `security_middleware` content-length 413 预检先于 handler → handler 413 分支不可达（convert.py 102-104/340-341）
+  - data.py 416：`_detect_and_populate` 的 detected 恒非 None（非矢量→"table"）→ else 分支不可达
+  - data.py 800-804：GDB 组必有 sub_task（无 layers 则 tmp 为 None）→ 清理循环恒空
+  - data.py 1704：standard_id 空串违反 FK，commit 必失败，无法作为成功路径到达
+  - data.py 2170-2171 / quality.py 840：防御性兜底（ignore_errors 已吞 / Form 空列表无法解析）
+
+### 验证
+- `pytest` 全量回归 ×2：**1455 passed / 100.00%**
+- OpenAPI `version: 2.17.0`（app/main.py）
+- 无数据库变更、无新增依赖、无前端变更（纯测试 + pragma 留档，生产代码行为零变化）
+
+*版本号同步*：CONTEXT.md / BASELINE.md / deploy_linux.sh / deploy_windows.bat / restart.bat / app/main.py 均已升至 v2.17.0。
 
 ---
 

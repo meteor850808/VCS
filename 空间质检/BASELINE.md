@@ -2,7 +2,7 @@
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
 > **最后更新**: 2026-09-10 · **P7c 全服务工厂 100% 覆盖收官**（convert/data/quality.py 清零，1455 passed / 100.00%）  
-> **当前版本**: v2.16.0
+> **当前版本**: v2.17.0
 
 ---
 
@@ -1398,6 +1398,23 @@ DEBUG: "true"
   - `tests/test_tail_misc_p6e.py`（24 例）：`export_service.py`（bool/float schema/null fid）`mdb_processor.py`（fake pyodbc 全流程含系统表/bytes 属性）`progress_tracker.py`（fake redis 成功路径）`script_generation.py` `quality/reporter.py`（低分红/未知 severity 灰）`workers/beat_schedule.py`（stat EACCES 跳过）
   - **死代码留档 2 处**（`# pragma: no cover`）：`script_generation.py` 239-242（`ast.BoolOp` 语法上恒为 and/or，&/| 是 BinOp → 防御分支不可达）；`script_generation.py` 265（`_to_safe` 已拒绝全部 Call/Attribute/Subscript，for-walk 永不到达）；`standard_field_dict_link.py` 重复 `dict_name` 属性删除（第一份死代码，保留 try/except 兜底版）
   - 全量回归：**1296 passed / 94.60%**；本轮 13 目标文件 **100%**（1179 语句全清）
+- **P7a core 骨架层全覆盖（v2.17.0，2026-09-10）**:
+
+  - `tests/test_core_tail_p7a.py`（60 例）：`core/temp_cleanup.py`（AsyncSession on_startup/max_age 过期/Error 注入）+ `core/db_utils.py`（restart_sequence/ensure_missing_table）+ `core/config.py`（弱口令拒绝/密钥归一化/异常类型）+ `core/logging.py`（文件轮转异常注入）+ `core/file_utils.py`（非法文件名拒绝/目录穿越）+ `core/rate_limit.py`（自研限流因子/redis 缺失降级）+ `core/security_middleware.py`（URI 白名单/限流探测）+ `core/auth_context.py` + `core/deps.py`（admin key 认证/可重入）+ `db/session.py`（aux 引擎连接参透传）+ `main.py`（静默限流中间件 URI 探测）+ `models/standard_field_dict_link.py` + `standard_category.py` + `stored_file.py` + `data_standard.py`（后端闭包）
+  - 修复 2 处：`core/cache.py` 模块重载父属性漂移（`@cache.cached` 与 `AsyncLRUCache` 分属不同模块实例）；redis 缺失时注解降级崩溃（`redis.asyncio` 不存在 → `getattr` 守卫）
+  - 全量回归：**1356 passed / 95.39%**
+
+- **P7b data_standard_v2 全覆盖收官（v2.17.0，2026-09-10）**:
+
+  - `tests/test_data_standard_v2_*_p7b.py` 系列（103 例）：layers / versions / tables / dictionaries / quality_rules.py / fields / field_links / standards 全 100%（子模块 11 文件 + quality_rules.py）
+  - 3 处顺序稳健修复：`qc_summary` 全局字典断言改 any()；stats 全局计数放宽为 ≥ + 键集合；source-dictionaries 列表过滤 `is_system`（列表中混入全局系统字典）
+  - 全量回归：**1432 passed / 99.08%**
+
+- **P7c 全服务工厂 100% 覆盖收官（v2.17.0，2026-09-10）**:
+
+  - `tests/test_convert_p7c.py`（16 例）：convert.py 64%→100%（Redis 降级双路径/取消/硬删除全分支/`_rm_tree` 四态）；落定 2 个通用不可达模式 pragma：multipart 无 filename part 由 FastAPI 422 先行、security_middleware content-length 413 预检先于 handler
+  - `tests/test_p7c_tail.py`（7 例）：data.py 98%→100%（`_extract_layer_name` 双分支 / `_populate_table_schema` 坏 xlsx 兜底 / SHP 伴生 .shp） + quality.py 99%→100%（S4：feature_count=0 但分表实际有要素放行）；pragma 化结构性不可达 8 处（331/416/800-804/1704/2170-2171 + quality 245/840）
+  - 全量回归 ×2：**1455 passed / 100.00%**（10120 stmts, 0 miss, 114 文件全绿）— **全代码库 100% 覆盖里程碑**
 - **策略**: 门槛设低（25%）以先锁定 CI 回归能力，后续分区拉高。
 
 ### 全链路冒烟
@@ -1419,10 +1436,10 @@ DEBUG: "true"
 
 ### 当前版本
 
-- **CONTEXT.md**: v2.16.0
-- **deploy_linux.sh**: v2.16.0
-- **deploy_windows.bat**: v2.16.0
-- **restart.bat**: v2.16.0
+- **CONTEXT.md**: v2.17.0
+- **deploy_linux.sh**: v2.17.0
+- **deploy_windows.bat**: v2.17.0
+- **restart.bat**: v2.17.0
 
 ### 版本追踪位置
 
