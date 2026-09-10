@@ -118,6 +118,7 @@
 │   ├── frontend/            # SPA 前端
 │   │   ├── index.html       # 主页面（v2.16 起主脚本外置）
 │   │   ├── app.js           # 前端主逻辑（v2.16 抽出，原内联 script 5846→1594 行）
+│   │   ├── vendor/leaflet/  # Leaflet 1.9.4 自托管（v2.17 起，css+js+images）
 │   │   └── test.html        # API 测试台
 │   ├── config.py            # 应用配置 (pydantic-settings)
 │   └── main.py              # FastAPI 入口
@@ -1478,10 +1479,10 @@ DEBUG: "true"
 | 半迁移残留（source_data 字典/关联） | v2.1「迁移后将被 StandardDictionary 替代」遗留 3 处：① 字典端点旧模型（本轮已迁 `StandardDictionary`）；② `FieldDictLink.dict_id` FK 由 `source_dictionaries.id` 改指 `standard_dictionaries.id`——**生产库需 Alembic 迁移/手动 `ALTER TABLE field_dict_links DROP CONSTRAINT …; ADD CONSTRAINT … FOREIGN KEY (dict_id) REFERENCES standard_dictionaries(id) ON DELETE CASCADE`**（vcs_test 由 create_all 重建已生效）；③ `DELETE /field-dict-links/{link_id}` 同名路由被 v2 遮蔽（历史行为，测试已固化） | 生产库升级时执行 FK 变更 SQL；后续可清理旧 `SourceDictionary` 模型与旧表 `source_dictionaries`（前端 v2 字典流已走 v2 接口） |
 | `DataStandard.sheet_count` 列缺失恢复 | P5g 修复前 `POST /data-standards/import` 必 500（模型无该列）；已补 `sheet_count: Integer NOT NULL DEFAULT 0` | 生产库升级时执行 `ALTER TABLE data_standards ADD COLUMN sheet_count integer NOT NULL DEFAULT 0`（vcs_test 由 create_all 重建已生效） |
 | `attribute_checker.load_standard_tables` 重复收集 | P5i 修复前：`DataStandard.layer_groups` 关系返回标准**全部**层组，而 `_collect` 又递归 children 从每个层组起步 → 父子层级标准下**每张表被收集两次**，同名检查结果（A2/A3/A7 等）增倍；已加顶层过滤（`parent_id is not None → continue`，child 组由顶层递归覆盖）。`A1` 用 set 去重曾掩盖症状 | 无需数据迁移；P5i 起单表仅产出单份检查记录 |
-| 前端 CDN 依赖 | `index.html` 依赖 unpkg Leaflet（css+js） | 视离线部署需求决定是否内联（v2.16 起主脚本已外置 app.js） |
+| 前端 CDN 依赖 | ~~`index.html` 依赖 unpkg Leaflet（css+js）~~ → **v2.17 完成自托管**：Leaflet 1.9.4 dist 落地 `app/frontend/vendor/leaflet/`（css+js+images），index.html 改本地 `/app/vendor/leaflet/` 引用，零 CDN 请求（Playwright 验证 L v1.9.4 + 0 网络错误） | **已完成（v2.17.0）**；如后续新增第三方前端依赖，沿用 vendor/ 自托管先例 |
 | 批量 `except Exception` | 全库 100+ 处吞异常 | 区分业务错误码与 5xx 完整 traceback；best-effort 用 `contextlib.suppress` |
 | 第三方二进制运行时不入库 | `tools/libredwg/`（~35MB DWGTools DLL/EXE）被 .gitignore 排除，为 DWG 转换运行依赖 | 已建 `tools/README.md` 说明获取来源；部署时按 README vendor 或镜像 apt 安装 `libredwg-utils`（登记） |
-| WebSocket 剩余 Redis pubsub 未盖 | ~~`ws.py` 80%~~ → **P2a 完成 96%**（仅 4 行异常分支未盖：118-119, 152-153） | 建 mock aioredis.from_url 返回假 pubsub，覆盖 subscribe/message callback（登记，本环境 Redis pubsub 集成未建） |
+| WebSocket 剩余 Redis pubsub 未盖 | ~~`ws.py` 80%~~ → **已完成 100%**（`tests/test_ws_flow.py` 与 `test_ws_guard.py` 用 fake WebSocket + monkeypatch 隔离 DB/Redis，覆盖握手/订阅/转发/WebSocketDisconnect/守卫全分支；全量覆盖报告中 ws.py 110 stmts 0 miss） | **已完成（v2.17 前已闭环）**；剩余真实 Redis pubsub 集成验证依赖环境（可选） |
 
 ---
 

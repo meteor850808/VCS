@@ -36,10 +36,15 @@
   - data.py 1704：standard_id 空串违反 FK，commit 必失败，无法作为成功路径到达
   - data.py 2170-2171 / quality.py 840：防御性兜底（ignore_errors 已吞 / Form 空列表无法解析）
 
+### ④ 前端 CDN 自托管（项目宪章「不依赖 CDN」落地）
+- Leaflet 1.9.4 dist 落地 `app/frontend/vendor/leaflet/`（leaflet.css 14.8KB + leaflet.js 147.5KB + images/ 5 张），`index.html` 两处 `https://unpkg.com/leaflet@1.9.4/...` 改为本地 `/app/vendor/leaflet/...`。
+- Playwright 验证（系统 Python312）：`window.L` v1.9.4 加载成功、**0 console error / 0 failed request**（零 CDN 请求）。静态资源经 `/app` 挂载直读磁盘，无需重启服务即时生效。
+- 项目宪章「前端工具不依赖 CDN，全部内联，深色主题优先」→ 全部第三方前端依赖已自托管（主脚本 v2.16 外置 app.js、Leaflet v2.17 vendor/）。
+
 ### 验证
 - `pytest` 全量回归 ×2：**1455 passed / 100.00%**
 - OpenAPI `version: 2.17.0`（app/main.py）
-- 无数据库变更、无新增依赖、无前端变更（纯测试 + pragma 留档，生产代码行为零变化）
+- 无数据库变更、无新增 Python 依赖；后端代码仅 pragma 留档注释，生产行为零变化；前端 CDN → 本地 vendor 同版本替换
 
 *版本号同步*：CONTEXT.md / BASELINE.md / deploy_linux.sh / deploy_windows.bat / restart.bat / app/main.py 均已升至 v2.17.0。
 
