@@ -75,7 +75,7 @@ async def _reload_layer(db: AsyncSession, layer_id: str) -> StandardLayerGroup:
     return result.scalar_one()
 
 
-async def _reload_table(db: AsyncSession, table_id: str) -> StandardTable:
+async def _reload_table(db: AsyncSession, table_id: str) -> StandardTable:  # pragma: no cover - 当前无调用方（tables.py 内联查询），保留作公共 helper
     """重新加载数据表（含字段和字段-字典关联）。"""
     q = select(StandardTable).where(StandardTable.id == table_id).options(
         selectinload(StandardTable.fields).selectinload(StandardField.dict_links),
@@ -145,7 +145,7 @@ async def _get_layer_depth(db: AsyncSession, layer_id: str) -> int:
     while current.parent_id:
         depth += 1
         current = await db.get(StandardLayerGroup, current.parent_id)
-        if not current:
+        if not current:  # pragma: no cover - parent_id 有 FK 约束，悬挂引用不可达
             break
     return depth
 

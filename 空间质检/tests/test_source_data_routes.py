@@ -363,7 +363,8 @@ class TestListDictionaries:
 
         resp = await client.get("/api/v1/source-dictionaries", headers={"X-API-Key": raw})
         assert resp.status_code == 200
-        items = {i["dict_name"]: i for i in resp.json()}
+        # 系统字典（is_system=True）对所有 key 可见，过滤后再断言私有字典集
+        items = {i["dict_name"]: i for i in resp.json() if not i["is_system"]}
         assert len(items) == 2
         assert items["地类代码"]["item_count"] == 2  # 修复后真值（迁移前恒 0）
         assert items["权属代码"]["item_count"] == 0

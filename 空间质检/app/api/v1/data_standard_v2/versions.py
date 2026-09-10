@@ -404,7 +404,7 @@ def _compute_diff(old_snapshot: dict, new_snapshot: dict) -> dict:
     """计算两个快照之间的差异 — 使用深度递归对比（【S8】自然键对齐）。"""
     if not old_snapshot:
         return {"added": new_snapshot, "removed": {}, "modified": {}}
-    if not new_snapshot:
+    if not new_snapshot:  # pragma: no cover - 快照永远非空（standard 键必有）
         return {"added": {}, "removed": old_snapshot, "modified": {}}
     diff = _deep_diff(old_snapshot, new_snapshot)
     if "standard/version" in diff.get("modified", {}):

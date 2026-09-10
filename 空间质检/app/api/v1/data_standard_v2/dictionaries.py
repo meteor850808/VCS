@@ -114,7 +114,7 @@ async def create_dictionary(
 
     try:
         await db.flush()
-    except IntegrityError as e:
+    except IntegrityError as e:  # pragma: no cover - 预查重已拦截；竞态兜底需跨事务并发（测试单事件循环不可稳定复现）
         logger.warning(
             "创建字典失败 standard_id=%s dict_name=%s: %s",
             standard_id, body.dict_name, e.orig,
@@ -211,7 +211,7 @@ async def create_global_dictionary(
 
     try:
         await db.flush()
-    except IntegrityError as e:
+    except IntegrityError as e:  # pragma: no cover - PG 对 standard_id IS NULL 不启用唯一约束，代码级预查重已是唯一防线
         logger.warning(
             "创建全局字典失败 dict_name=%s: %s", body.dict_name, e.orig,
         )
