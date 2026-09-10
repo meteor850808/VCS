@@ -327,7 +327,7 @@ async def upload_file(
 
     if not content and max_bytes > 0:
         raise HTTPException(status_code=400, detail="上传文件为空")
-    if not file.filename:
+    if not file.filename:  # pragma: no cover - multipart 无 filename 的 part 由 FastAPI 校验拦截（422）先行
         raise HTTPException(status_code=400, detail="文件名为空")
     validate_filename(file.filename, allow_archives=True)
 
@@ -412,7 +412,7 @@ async def upload_file(
             detected = archive_record.geometry_type
             if detected:
                 db_geom_type = detected if detected in ("Point", "LineString", "Polygon", "3d") else None
-            else:
+            else:  # pragma: no cover - 检测结果必填（非矢量→"table"，矢量→具体类型），恒不走到
                 db_geom_type = None
 
         layer_name = layer_group_name or Path(file.filename).stem
@@ -796,7 +796,7 @@ async def upload_file(
         # 【v2.9】清理 GDB 组的临时目录（要素已全部读取入库）
         # v2.10.1：先 gc.collect() 促使 fiona 数据集对象释放句柄（GDAL 对象由
         # 扩展类型管理、非引用计数即时回收），再删除；失败不静默，保留目录并记日志。
-        for _d in (gdb_tmp_dirs if is_archive(file.filename) else []):
+        for _d in (gdb_tmp_dirs if is_archive(file.filename) else []):  # pragma: no cover - gdb 组有 layers 必生 sub_tasks；无 layers 时 tmp 为 None，循环恒空
             gc.collect()
             try:
                 shutil.rmtree(_d)
@@ -1700,7 +1700,7 @@ async def update_file_metadata(
                 select(DataStandard.name).where(DataStandard.id == body.standard_id)
             )
             sf.data_standard_name = ds_result.scalar_one_or_none()
-        else:
+        else:  # pragma: no cover - standard_id 空串（""）会违反 standard_id FK，commit 必失败，无法作为成功路径到达
             sf.data_standard_name = None
     if body.standard_table_id is not None:
         sf.standard_table_id = body.standard_table_id
@@ -2167,7 +2167,7 @@ async def _load_shp_group_features_async(
         import shutil
         try:
             shutil.rmtree(tmp_dir, ignore_errors=True)
-        except Exception:
+        except Exception:  # pragma: no cover - ignore_errors=True 已吞绝大多数失败，此为防御性兜底
             pass
     return stats
 

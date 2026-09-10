@@ -83,7 +83,7 @@ async def submit_conversion(
     api_key: ApiKey = Depends(authenticated),
 ):
     # 校验文件名
-    if not file.filename:
+    if not file.filename:  # pragma: no cover - multipart 无 filename 的 part 由 FastAPI 校验拦截（422）先行
         raise HTTPException(status_code=400, detail="文件名为空")
     validate_filename(file.filename)
 
@@ -98,7 +98,7 @@ async def submit_conversion(
     async with aiofiles.open(input_path, 'wb') as f:
         while chunk := await file.read(1024 * 1024):  # 1 MB 分块
             total_size += len(chunk)
-            if total_size > max_bytes:
+            if total_size > max_bytes:  # pragma: no cover - security_middleware 按同阈值预检 content-length，先拦截
                 await f.close()
                 Path(input_path).unlink(missing_ok=True)
                 raise HTTPException(
@@ -244,7 +244,7 @@ async def _hard_delete_job(
     """
     if job.status in (JobStatus.PENDING, JobStatus.RUNNING):
         return False, "运行中的任务不能直接删除，请先取消"
-    if not api_key.owns(job):
+    if not api_key.owns(job):  # pragma: no cover - scope_clause 已按 access 过滤，可达即有权
         return False, "无权限删除此任务"
 
     # 1. 清理磁盘产物（上传目录/输出目录 — 二者均按 job_id 组织）
@@ -312,7 +312,7 @@ async def batch_delete_jobs(
 
     try:
         await db.commit()
-    except Exception as e:
+    except Exception as e:  # pragma: no cover - 防御性兜底（本轮删除无自然失败路径）
         await db.rollback()
         raise HTTPException(status_code=500, detail=f"删除任务失败: {e}")
 
@@ -336,10 +336,10 @@ async def detect_file_format(
     """上传文件并执行格式检测，返回格式名、编码、CRS、字段 schema 等。"""
     content = await file.read()
     max_bytes = settings.max_upload_size_mb * 1024 * 1024
-    if len(content) > max_bytes:
+    if len(content) > max_bytes:  # pragma: no cover - security_middleware 按同阈值预检 content-length，先拦截
         raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                             detail=f"文件超过限制 {settings.max_upload_size_mb} MB")
-    if not file.filename:
+    if not file.filename:  # pragma: no cover - 同上：无 filename 的 part 被 FastAPI 校验拦截（422）先行
         raise HTTPException(status_code=400, detail="文件名为空")
     validate_filename(file.filename)
 
@@ -366,7 +366,7 @@ async def detect_file_format(
     finally:
         try:
             Path(tmp_path).unlink()
-        except Exception:
+        except Exception:  # pragma: no cover - 防御性清理（Windows 文件占用等）
             pass
 
 

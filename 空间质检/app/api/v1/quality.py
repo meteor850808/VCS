@@ -241,7 +241,7 @@ async def quality_check_upload(
     """上传文件并执行质量检查，兼容旧的 5 参数签名。"""
     report_id = str(uuid.uuid4())
     upload_dir = Path(settings.upload_dir) / "quality" / report_id
-    if not file.filename:
+    if not file.filename:  # pragma: no cover - multipart 无 filename 的 part 由 FastAPI 校验拦截（422）先行
         raise HTTPException(status_code=400, detail="文件名为空")
     validate_filename(file.filename)
     upload_dir.mkdir(parents=True, exist_ok=True)
@@ -836,7 +836,7 @@ async def batch_delete_quality_reports(
     api_key: ApiKey = Depends(authenticated),
 ):
     """批量删除质检报告。"""
-    if not report_ids:
+    if not report_ids:  # pragma: no cover - FastAPI Form(list[str]) 必填，空列表无法通过解析
         return
     result = await db.execute(
         select(QualityReport).where(
