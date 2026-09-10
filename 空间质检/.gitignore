@@ -24,6 +24,7 @@ venv/
 data/
 dump.rdb
 static/
+Redis8/*.pid
 
 # Binaries & documents
 *.zip

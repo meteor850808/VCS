@@ -35,7 +35,9 @@ def upgrade() -> None:
     op.add_column("data_standards", sa.Column("category", sa.String(64), nullable=False, server_default="custom"))
     op.add_column("data_standards", sa.Column("status", sa.String(32), nullable=False, server_default="draft"))
     op.add_column("data_standards", sa.Column("version", sa.Integer, nullable=False, server_default=sa.text("1")))
-    op.add_column("data_standards", sa.Column("updated_at", sa.DateTime(timezone=True), nullable=True))
+    # 注：data_standards.updated_at 已于 0001 建表时创建，此处不再重复 ADD
+    #（原 38 行 add_column updated_at 在全新库上会 DuplicateColumnError，
+    #  2026-09-10 空库验证时发现的迁移链缺陷，已移除）
     # file_name 改为可选
     op.alter_column("data_standards", "file_name", existing_type=sa.String(512), nullable=True)
     # 添加唯一约束
@@ -114,20 +116,29 @@ def upgrade() -> None:
         sa.UniqueConstraint("standard_id", "dict_name", name="uq_sd_standard_name"),
     )
 
-    # ── 6. dictionary_items ──
-    op.create_table(
-        "dictionary_items",
-        sa.Column("id", sa.String(36), primary_key=True),
-        sa.Column("dict_id", sa.String(36), sa.ForeignKey("standard_dictionaries.id", ondelete="CASCADE"), nullable=False, index=True),
-        sa.Column("item_code", sa.String(64), nullable=False),
-        sa.Column("item_name", sa.String(256), nullable=False),
-        sa.Column("parent_code", sa.String(64), nullable=True),
-        sa.Column("description", sa.Text, nullable=True),
-        sa.Column("ordering", sa.Integer, nullable=False, server_default=sa.text("0")),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=True),
-        sa.UniqueConstraint("dict_id", "item_code", name="uq_di_dict_code"),
-    )
+    # ── 6. dictionary_items —— 0001 已建全字段，仅迁移 dict_id 外键到新字典体系 ──
+    #（原 create_table 与 0001 重名，全新库必然 DuplicateTableError；
+    #  2026-09-10 空库验证发现的链缺陷。表结构两版一致，正解决：drop 旧 FK
+    #  → 重建指向 standard_dictionaries → 补 (dict_id, item_code) 唯一约束。）
+    conn = op.get_bind()
+    di_fk = conn.execute(sa.text(
+        """
+        SELECT con.conname, conf.relname
+        FROM pg_constraint con
+        JOIN pg_class rel  ON rel.oid = con.conrelid
+        JOIN pg_class conf ON conf.oid = con.confrelid
+        JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = ANY(con.conkey)
+        WHERE rel.relname = 'dictionary_items' AND con.contype = 'f' AND att.attname = 'dict_id'
+        """
+    )).first()
+    if di_fk is None or di_fk[1] != "standard_dictionaries":
+        fk_name = di_fk[0] if di_fk else "dictionary_items_dict_id_fkey"
+        op.drop_constraint(fk_name, "dictionary_items", type_="foreignkey")
+        op.create_foreign_key(
+            "dictionary_items_dict_id_fkey", "dictionary_items", "standard_dictionaries",
+            ["dict_id"], ["id"], ondelete="CASCADE",
+        )
+    op.create_unique_constraint("uq_di_dict_code", "dictionary_items", ["dict_id", "item_code"])
 
     # ── 7. standard_field_dict_links ──
     op.create_table(
@@ -185,16 +196,34 @@ def downgrade() -> None:
 
     # ── 删除新表 (按外键依赖逆序) ──
     op.drop_table("standard_field_dict_links")
-    op.drop_table("dictionary_items")
     op.drop_table("standard_dictionaries")
     op.drop_table("standard_fields")
     op.drop_table("standard_tables")
     op.drop_table("standard_layer_groups")
+    # dictionary_items 属 0001，不回退表；仅回退字典外键与唯一约束
+    conn = op.get_bind()
+    di_fk = conn.execute(sa.text(
+        """
+        SELECT con.conname, conf.relname
+        FROM pg_constraint con
+        JOIN pg_class rel  ON rel.oid = con.conrelid
+        JOIN pg_class conf ON conf.oid = con.confrelid
+        JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = ANY(con.conkey)
+        WHERE rel.relname = 'dictionary_items' AND con.contype = 'f' AND att.attname = 'dict_id'
+        """
+    )).first()
+    op.drop_constraint("uq_di_dict_code", "dictionary_items", type_="unique")
+    if di_fk is not None and di_fk[1] == "standard_dictionaries":
+        op.drop_constraint(di_fk[0], "dictionary_items", type_="foreignkey")
+        op.create_foreign_key(
+            "dictionary_items_dict_id_fkey", "dictionary_items", "source_dictionaries",
+            ["dict_id"], ["id"], ondelete="CASCADE",
+        )
 
     # ── 恢复 data_standards ──
     op.drop_constraint("uq_ds_api_name", "data_standards", type_="unique")
     op.drop_column("data_standards", "category")
     op.drop_column("data_standards", "status")
     op.drop_column("data_standards", "version")
-    op.drop_column("data_standards", "updated_at")
+    # 注：data_standards.updated_at 属 0001，此处不回退（配合 upgrade 修复）
     op.alter_column("data_standards", "file_name", existing_type=sa.String(512), nullable=False)

@@ -1,8 +1,8 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-10 · **P7c 全服务工厂 100% 覆盖收官**（convert/data/quality.py 清零，1455 passed / 100.00%）  
-> **当前版本**: v2.17.0
+> **最后更新**: 2026-09-10 · **v2.17.1 Alembic 迁移链空库验证修复**（0002/0003c/0003f 重复列缺陷 + 0012 Dict FK 半迁移闭环）
+> **当前版本**: v2.17.1
 
 ---
 
@@ -1437,10 +1437,10 @@ DEBUG: "true"
 
 ### 当前版本
 
-- **CONTEXT.md**: v2.17.0
-- **deploy_linux.sh**: v2.17.0
-- **deploy_windows.bat**: v2.17.0
-- **restart.bat**: v2.17.0
+- **CONTEXT.md**: v2.17.1
+- **deploy_linux.sh**: v2.17.1
+- **deploy_windows.bat**: v2.17.1
+- **restart.bat**: v2.17.1
 
 ### 版本追踪位置
 
@@ -1476,7 +1476,7 @@ DEBUG: "true"
 |------|------|------|
 | 巨型路由文件 | ~~`api/v1/data_standard_v2.py`(3645 行)`~~ → **已拆包** `api/v1/data_standard_v2/` (10 子模块)；`api/v1/data.py`(2357 行) | ~~先补路由级测试~~ → data_standard_v2 已按子模块拆分并绿测试通过；`data.py` 需先建 GDAL 沙箱夹具再拆 upload 小节 |
 | 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；~~`data.py` 18%~~ → **98%（P5k 完成：P5c 测量修正后 59% → P5k-1 72% → P5k-2 82% → P5k-3 98%，剩 20 行全部留档）**；~~`quality.py` 27%~~ → **99%（P5c，剩 3 行不可达留档）**；~~`batch.py` 30%~~ → **100%（P5d）**；~~`spatial.py` 29%~~ → **100%（P5e）**；~~`source_data.py` 27%~~ → **100%（P5f）**；~~`data_standards.py` 30%~~ → **100%（P5g）**；~~`import_export.py` 38%~~ → **100%（P5h）**；~~`rule_generator.py` 18%~~ → **100%（P5i）**；~~`attribute_checker.py` 28%~~ → **100%（P5i）**；~~`dwg_converter.py` 0%~~ → **100%（P5j，monkeypatch subprocess/tempfile 全分支，12 例）**；~~`gdb_processor.py` 27%~~ → **100%（P5l）**；~~`spatial_loader.py` 33%~~ → **100%（P5l）**；~~`feature_store.py` 53%~~ → **100%（P5m）**；~~`attribute_processing.py` 38%~~ → **100%（P5n）**；~~`crs_transform.py` 52%~~ → **100%（P5o）**；~~`core/cache.py` 46%~~ → **100%（P5p，含 redis 缺失注解崩溃修复）**；~~`quality_plans.py` 44%~~ → **100%（P5q）**；~~`admin.py` 39%~~ → **100%（P5r）** | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；P5i 已收服务级：`rule_generator.py`+`attribute_checker.py` 100%；P5j 已收 `dwg_converter.py` 100%；**P5k 全部完成**（P5k-1 chunk/merge/cancel → P5k-2 CRUD/quality → P5k-3 GDB/SHP/MDB 加载链路，共 85 例，`data.py` 98%、20 行全留档，**795 passed / 84.07%**）；**P5l 已收服务本体 ×2**：`gdb_processor.py`+`spatial_loader.py` 双双 **100%**（71 例纯服务直调冷启动、fake fiona + 哨兵几何类全分支，**866 passed / 85.99%**）；**P5m 已收 `feature_store.py` 100%**（33 例，**899 passed / 86.91%**）；**P5n 已收 `attribute_processing.py` 100%**（25 例真实 DBF/CSV/GeoJSON 字节，**924 passed / 87.84%**）；**P5o 已收 `crs_transform.py` 100%**（22 例，**946 passed / 88.13%**）；**P5p 已收 `core/cache.py` 100%**（14 例，**960 passed / 88.40%**）；**P5q 已收 `quality_plans.py` 100%**（14 例真实 PostGIS integration，**974 passed / 88.85%**）；**P5r 已收 `admin.py` 100%**（28 例管理后台全端点，**1002 passed / 89.61%**）——**P5 全目标完成：服务级 8 服务 + core/cache + 路由 2 全 100%**（覆盖目标清单全清零）；`data.py` 拆分决策留待下阶段评估（upload/merge 各 ~1300 行仍是大文件，但已全分支 98%，拆分风险低收益低，暂缓）；**P6 已收 13 服务/模型 100%**（P6a quality_checker → P6b custom_crs → P6c transform_engine → P6d format_detection → P6e 小尾巴轮 archive_extractor/data_standard_parser/esri_shapebin/export_service/mdb_processor/progress_tracker/script_generation/structure_analyzer/reporter/beat_schedule/3 模型，**1296 passed / 94.60%**） |
-| 半迁移残留（source_data 字典/关联） | v2.1「迁移后将被 StandardDictionary 替代」遗留 3 处：① 字典端点旧模型（本轮已迁 `StandardDictionary`）；② `FieldDictLink.dict_id` FK 由 `source_dictionaries.id` 改指 `standard_dictionaries.id`——**生产库需 Alembic 迁移/手动 `ALTER TABLE field_dict_links DROP CONSTRAINT …; ADD CONSTRAINT … FOREIGN KEY (dict_id) REFERENCES standard_dictionaries(id) ON DELETE CASCADE`**（vcs_test 由 create_all 重建已生效）；③ `DELETE /field-dict-links/{link_id}` 同名路由被 v2 遮蔽（历史行为，测试已固化） | 生产库升级时执行 FK 变更 SQL；后续可清理旧 `SourceDictionary` 模型与旧表 `source_dictionaries`（前端 v2 字典流已走 v2 接口） |
+| 半迁移残留（source_data 字典/关联） | v2.1「迁移后将被 StandardDictionary 替代」遗留 3 处：① 字典端点旧模型（本轮已迁 `StandardDictionary`）；② ~~`FieldDictLink.dict_id` FK 由 `source_dictionaries.id` 改指 `standard_dictionaries.id`~~ → **v2.17.1 已闭合**：新增迁移 `0012_field_dict_links_fk`（实查 pg_constraint 约束名、幂等），空库全链验证 upgrade/downgrade/重入通过；生产库升级执行 `alembic upgrade head` 即可；③ `DELETE /field-dict-links/{link_id}` 同名路由被 v2 遮蔽（历史行为，测试已固化） | 生产库执行 `alembic upgrade head`（将应用 0012）；后续可清理旧 `SourceDictionary` 模型与旧表 `source_dictionaries`（前端 v2 字典流已走 v2 接口） |
 | `DataStandard.sheet_count` 列缺失恢复 | P5g 修复前 `POST /data-standards/import` 必 500（模型无该列）；已补 `sheet_count: Integer NOT NULL DEFAULT 0` | 生产库升级时执行 `ALTER TABLE data_standards ADD COLUMN sheet_count integer NOT NULL DEFAULT 0`（vcs_test 由 create_all 重建已生效） |
 | `attribute_checker.load_standard_tables` 重复收集 | P5i 修复前：`DataStandard.layer_groups` 关系返回标准**全部**层组，而 `_collect` 又递归 children 从每个层组起步 → 父子层级标准下**每张表被收集两次**，同名检查结果（A2/A3/A7 等）增倍；已加顶层过滤（`parent_id is not None → continue`，child 组由顶层递归覆盖）。`A1` 用 set 去重曾掩盖症状 | 无需数据迁移；P5i 起单表仅产出单份检查记录 |
 | 前端 CDN 依赖 | ~~`index.html` 依赖 unpkg Leaflet（css+js）~~ → **v2.17 完成自托管**：Leaflet 1.9.4 dist 落地 `app/frontend/vendor/leaflet/`（css+js+images），index.html 改本地 `/app/vendor/leaflet/` 引用，零 CDN 请求（Playwright 验证 L v1.9.4 + 0 网络错误） | **已完成（v2.17.0）**；如后续新增第三方前端依赖，沿用 vendor/ 自托管先例 |

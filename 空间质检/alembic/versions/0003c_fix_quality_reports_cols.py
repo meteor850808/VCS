@@ -26,11 +26,12 @@ def upgrade() -> None:
     op.add_column("quality_reports", sa.Column("score_uniqueness", sa.Float(), nullable=False, server_default="0.0"))
     op.add_column("quality_reports", sa.Column("score_topology", sa.Float(), nullable=False, server_default="0.0"))
     op.add_column("quality_reports", sa.Column("standard_table_id", sa.String(36), nullable=True))
-    op.add_column("quality_reports", sa.Column("updated_at", sa.DateTime(timezone=True), nullable=True))
+    # 注：quality_reports.updated_at 已于 0001 建表时创建，此处不再重复 ADD
+    #（2026-09-10 空库验证发现的重复列缺陷，已移除）
 
 
 def downgrade() -> None:
-    op.drop_column("quality_reports", "updated_at")
+    # 注：quality_reports.updated_at 属 0001，此处不回退（配合 upgrade 修复）
     op.drop_column("quality_reports", "standard_table_id")
     op.drop_column("quality_reports", "score_topology")
     op.drop_column("quality_reports", "score_uniqueness")

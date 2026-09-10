@@ -2,7 +2,7 @@
 
 > **维护规则**: 每次发版追加新版本段落，不修改旧段落。  
 > **最后更新**: 2026-09-10  
-> **当前版本**: v2.17.0
+> **当前版本**: v2.17.1
 
 ---
 
@@ -47,6 +47,36 @@
 - 无数据库变更、无新增 Python 依赖；后端代码仅 pragma 留档注释，生产行为零变化；前端 CDN → 本地 vendor 同版本替换
 
 *版本号同步*：CONTEXT.md / BASELINE.md / deploy_linux.sh / deploy_windows.bat / restart.bat / app/main.py 均已升至 v2.17.0。
+
+---
+
+## v2.17.1 — Alembic 迁移链空库验证修复 + Dict FK 半迁移闭环 (2026-09-10)
+
+**类型**: 数据库运维修复（全新库首次 `alembic upgrade head` 跑通）
+
+### 背景
+迁移链从未在空库上完整执行过（生产库经多次手动修补迁移到 0011），本轮以临时库 `vcs_mig_verify` 从 0 到 head 全链验证，暴露 4 处链缺陷并修复：
+
+1. **0002_data_standard_v2_2** — 两处缺陷：
+   - `data_standards.updated_at` 重复 `ADD COLUMN`（0001 建表时已建 → DuplicateColumnError），已移除；
+   - `dictionary_items` 重名建表（0001 已建，FK 指 `source_dictionaries`）→ 改为**不重建表**：实查 `pg_constraint` 换 FK 指 `standard_dictionaries` + 补 `uq_di_dict_code` 唯一约束（downgrade 对称回退）。
+2. **0003c_fix_quality_reports_cols** — `quality_reports.updated_at` 重复 ADD（0001 已建），已移除（downgrade 不回退该列）。
+3. **0003f_add_spatial_updated_at** — 三张空间分区表 updated_at 重复 ADD（0001 已建），改为 no-op（保留函数维持迁移链语义）。
+4. **0012_field_dict_links_fk（新增）** — `field_dict_links.dict_id` FK 由 `source_dictionaries.id` 改指 `standard_dictionaries.id`（模型早已切换、vcs_test 由 create_all 重建已生效，生产库缺此迁移）。revision id 首次定义为 34 字符超出 `alembic_version.version_num` VARCHAR(32) → 缩短为 `0012_field_dict_links_fk`。迁移体幂等：实查 `pg_constraint` 得约束名/引用表，已指向正确表或约束缺失则跳过。
+
+### 验证（temp 库 vcs_mig_verify，用完已 DROP）
+- 全新库 `upgrade head` 全程无告警至 **`alembic_version = 0012_field_dict_links_fk`**
+- `dictionary_items` / `field_dict_links` 的 dict_id FK 均指向 `standard_dictionaries(id) ON DELETE CASCADE`
+- `data_standards.updated_at`、`point_features.updated_at` 均单列（无重复）
+- `downgrade 0011` → 0012 回退正确（FK 还原 `source_dictionaries`）；再 `upgrade head` 幂等重入通过
+
+### 生产库升级
+```bash
+alembic upgrade head   # 将应用 0002(换 FK+唯一约束) → 0003c/0003f(no-op) → 0012(FK 改指)
+```
+无应用层代码变更；迁移文件改动不影响运行时行为。
+
+*版本号同步*：CONTEXT.md / BASELINE.md / deploy_linux.sh / deploy_windows.bat / restart.bat / app/main.py 均已升至 v2.17.1。
 
 ---
 
