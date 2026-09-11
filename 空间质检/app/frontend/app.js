@@ -2535,11 +2535,18 @@ async function deleteTxResult(id){
 
 // ── Preview ───────────────────────────────────────────────
 let _pvMap=null,_pvGeo=null,_pvTile=null;
+/** 预览页属性表状态：已加载要素 + 客户端分页 + 选中定位 */
+const PV={feats:[],page:1,size:50,total:0,truncated:false,selIdx:null,_hl:null,_hlOrig:null,_hlT:null};
 function initPreview(){
   document.getElementById('pvLoadBtn').addEventListener('click',loadPvMap);
   document.getElementById('pvBasemap').addEventListener('change',e=>swPvBase(e.target.value));
   document.querySelectorAll('#pvTypeFilter input').forEach(cb=>{
     cb.addEventListener('change',()=>{if(_pvGeo)loadPvMap();});
+  });
+  document.getElementById('pvPrev').addEventListener('click',()=>pvGo(-1));
+  document.getElementById('pvNext').addEventListener('click',()=>pvGo(1));
+  document.getElementById('pvSizeSel').addEventListener('change',function(){
+    PV.size=parseInt(this.value)||50;PV.page=1;renderPvAttr();
   });
 }
 async function loadPvFiles(){
@@ -2580,11 +2587,20 @@ async function loadPvMap(){
   // Remove old legend
   document.querySelectorAll('.pv-legend').forEach(el=>el.remove());
   try{
-    const geo=await GET('/api/v1/data/'+fid+'/features?page_size=5000');
+    // 拉取上限按服务端允许的最大值 10000（超过部分在 pvPI 提示截断）
+    const geo=await GET('/api/v1/data/'+fid+'/features?page_size=10000');
     const allFeats=(geo.features||[]).filter(_gtFilter);
-    document.getElementById('pv-feat').textContent=allFeats.length.toLocaleString();
+    // 初始化属性表状态
+    PV.feats=allFeats;
+    PV.total=(geo.metadata&&geo.metadata.total!=null)?geo.metadata.total:allFeats.length;
+    PV.truncated=PV.total>allFeats.length;
+    PV.page=1;PV.selIdx=null;
+    if(PV._hl){try{PV._hl.setStyle(PV._hlOrig)}catch(e){}}PV._hl=null;
+    document.getElementById('pv-feat').textContent=PV.truncated?(allFeats.length.toLocaleString()+'+'):allFeats.length.toLocaleString();
     const layers=new Set(allFeats.map(f=>(f.properties||{}).layer_name||'').filter(Boolean));
     document.getElementById('pv-lay').textContent=layers.size||1;
+    // 先渲染属性表（空结果时清空表格并隐藏分页，避免残留）
+    renderPvAttr();
     if(!allFeats.length)return;
     // Count by geometry type
     const typeCnt={};
@@ -2618,7 +2634,6 @@ async function loadPvMap(){
       }
     }).addTo(_pvMap);
     _pvMap.fitBounds(_pvGeo.getBounds(),{padding:[30,30]});
-    renderPvAttr(allFeats);
     populateLayers(allFeats);
     // Legend
     const legend=document.createElement('div');
@@ -2636,21 +2651,100 @@ function swPvBase(val){
   const urls={osm:'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',sat:'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',dark:'https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png'};
   _pvTile=L.tileLayer(urls[val]||urls.osm,{maxZoom:19}).addTo(_pvMap);
 }
-function renderPvAttr(feats){
-  const el=document.getElementById('pvAttr');if(!feats.length){el.innerHTML='';return;}
-  const fields=new Set();feats.forEach(f=>{if(f.properties)Object.keys(f.properties).forEach(k=>fields.add(k));});
+function renderPvAttr(){
+  const el=document.getElementById('pvAttr');
+  const paging=document.getElementById('pvPaging');
+  const feats=PV.feats;
+  if(!feats.length){
+    el.innerHTML='';
+    if(paging)paging.style.display='none';
+    document.getElementById('pvAC').textContent='';
+    return;
+  }
+  // 字段全集（去重；feature_index 置首，其余按出现顺序）
+  const fields=new Set();
+  feats.forEach(f=>{if(f.properties)Object.keys(f.properties).forEach(k=>fields.add(k));});
   const fl=['feature_index',...Array.from(fields).filter(k=>k!=='feature_index')];
-  let t='<table class="dt" style="font-size:11px;"><thead><tr>';
-  fl.slice(0,10).forEach(k=>t+=`<th>${esc(k)}</th>`);
+  const total=feats.length,size=PV.size;
+  const pages=Math.max(1,Math.ceil(total/size));
+  if(PV.page>pages)PV.page=pages;
+  const start=(PV.page-1)*size,end=Math.min(start+size,total);
+  const slice=feats.slice(start,end);
+  // 全字段渲染 + 横向滚动（容器 overflow-x:auto）
+  let t='<table class="dt" style="font-size:11px;min-width:100%;white-space:nowrap;"><thead><tr>';
+  t+='<th style="width:40px;">#</th>';
+  fl.forEach(k=>t+=`<th>${esc(k)}</th>`);
   t+='</tr></thead><tbody>';
-  feats.slice(0,50).forEach(f=>{
-    t+='<tr>';
-    fl.slice(0,10).forEach(k=>{const v=(f.properties||{})[k];t+=`<td style="max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(v!=null?String(v):'')}</td>`;});
+  slice.forEach((f,i)=>{
+    const gi=start+i;
+    const sel=PV.selIdx!=null&&f.properties&&f.properties.feature_index===PV.selIdx?' pv-sel-row':'';
+    t+=`<tr class="pv-row${sel}" data-gi="${gi}" onclick="locatePvFeature(${gi})" title="点击定位到地图">`;
+    t+=`<td style="color:var(--t2);width:40px;">${gi+1}</td>`;
+    fl.forEach(k=>{
+      const v=(f.properties||{})[k];
+      const s=v!=null?String(v):'';
+      t+=`<td style="max-width:140px;overflow:hidden;text-overflow:ellipsis;" title="${esc(s)}">${esc(s)}</td>`;
+    });
     t+='</tr>';
   });
   t+='</tbody></table>';
-  document.getElementById('pvAC').textContent=`显示 ${Math.min(feats.length,50)}/${feats.length} 行`;
+  document.getElementById('pvAC').textContent=`显示第 ${start+1}-${end} 行 / 共 ${total.toLocaleString()} 行`;
+  if(paging){
+    paging.style.display='flex';
+    document.getElementById('pvPI').textContent=`共 ${total.toLocaleString()} 行 · ${fl.length} 个字段${PV.truncated?`（⚠ 文件共 ${PV.total.toLocaleString()} 个要素，仅加载前 ${total.toLocaleString()} 个）`:''}`;
+    document.getElementById('pvPN').textContent=`第 ${PV.page} 页 / 共 ${pages} 页`;
+    document.getElementById('pvPrev').disabled=PV.page===1;
+    document.getElementById('pvNext').disabled=PV.page>=pages;
+  }
   el.innerHTML=t;
+}
+/** 属性表翻页：delta=-1 上一页 / +1 下一页 */
+function pvGo(delta){
+  const pages=Math.max(1,Math.ceil(PV.feats.length/PV.size));
+  PV.page=Math.min(pages,Math.max(1,PV.page+delta));
+  renderPvAttr();
+}
+/** 点击属性行 → 地图定位到对应要素，并高亮闪烁 + 行选中 */
+function locatePvFeature(gi){
+  const f=PV.feats[gi];if(!f||!_pvGeo)return;
+  // 已选中的行再次点击 → 取消选中（保留地图要素闪烁高亮）
+  const idx=f.properties&&f.properties.feature_index;
+  if(PV.selIdx!=null&&idx!=null&&PV.selIdx===idx){
+    PV.selIdx=null;
+    const rows1=document.querySelectorAll('#pvAttr tr[data-gi]');
+    rows1.forEach(r=>r.classList.remove('pv-sel-row'));
+    return;
+  }
+  let target=null;
+  _pvGeo.eachLayer(l=>{if(!target&&l.feature===f)target=l;});
+  if(!target)return;
+  // 恢复上一个高亮
+  if(PV._hl){try{PV._hl.setStyle(PV._hlOrig)}catch(e){}}
+  // 定位：点 → flyTo；线/面/多点 → flyToBounds
+  const geom=(f.geometry||{}).type||'';
+  if(geom==='Point'){
+    const ll=target.getLatLng&&target.getLatLng();
+    if(ll)_pvMap.flyTo(ll,Math.max(_pvMap.getZoom(),16));
+  }else{
+    const b=target.getBounds&&target.getBounds();
+    if(b&&b.isValid())_pvMap.flyToBounds(b,{padding:[40,40],maxZoom:16});
+  }
+  // 高亮闪烁（1.6s 后还原）
+  PV._hl=target;
+  PV._hlOrig={};
+  ['radius','weight','color','fillColor','fillOpacity','opacity'].forEach(k=>{
+    if(k in target.options)PV._hlOrig[k]=target.options[k];
+  });
+  target.setStyle({weight:5,color:'#ffa657',fillColor:'#ffa657',radius:Math.max(target.options.radius||6,11),fillOpacity:.85,opacity:1});
+  try{target.openPopup&&target.openPopup();}catch(e){}
+  clearTimeout(PV._hlT);
+  PV._hlT=setTimeout(()=>{
+    if(PV._hl){try{PV._hl.setStyle(PV._hlOrig)}catch(e){}PV._hl=null;}
+  },1600);
+  // 行选中高亮（不重渲染表格，避免滚动位置复位）
+  PV.selIdx=idx;
+  const rows=document.querySelectorAll('#pvAttr tr[data-gi]');
+  rows.forEach(r=>r.classList.toggle('pv-sel-row',r.dataset.gi===String(gi)));
 }
 function populateLayers(feats){
   const sel=document.getElementById('pvLayer');

@@ -385,6 +385,12 @@ body{font-family:var(--sans);background:var(--bg-0);color:var(--t0);display:flex
 .pb_{display:flex;gap:6px;align-items:center;}
 .pb_ span{font-size:12px;color:var(--t2);}
 
+/* Preview attr rows: click-to-locate */
+.pv-row{cursor:pointer;}
+.pv-row:hover td{background:rgba(56,139,253,.07)!important;}
+.pv-sel-row td{background:rgba(56,139,253,.16)!important;}
+.pv-sel-row:hover td{background:rgba(56,139,253,.2)!important;}
+
 /* History */
 .txh{background:var(--bg-2);border:1px solid var(--border);border-radius:var(--r12);overflow:hidden;margin-top:20px;}
 .txhh{padding:12px 16px;border-bottom:1px solid var(--border);font-size:12px;font-weight:600;color:var(--t1);}
@@ -1260,7 +1266,22 @@ body{font-family:var(--sans);background:var(--bg-0);color:var(--t0);display:flex
   </div>
   <div style="background:var(--bg-2);border:1px solid var(--border);border-radius:var(--r12);padding:16px;margin-top:16px;">
     <div style="font-size:12px;color:var(--t1);margin-bottom:10px;font-weight:600;">属性数据 <span id="pvAC" style="font-size:11px;color:var(--t2);"></span></div>
-    <div style="max-height:280px;overflow-y:auto;" id="pvAttr"></div>
+    <div style="max-height:280px;overflow-y:auto;overflow-x:auto;" id="pvAttr"></div>
+    <!-- 预览属性表分页设置 -->
+    <div class="paging" id="pvPaging" style="display:none;">
+      <span class="pi" id="pvPI"></span>
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span style="font-size:12px;color:var(--t2);">每页</span>
+        <select id="pvSizeSel" style="width:70px;padding:4px 6px;background:var(--bg-1);border:1px solid var(--border-hi);color:var(--t0);border-radius:var(--r4);font-size:12px;">
+          <option value="50" selected>50</option>
+          <option value="100">100</option>
+          <option value="200">200</option>
+        </select>
+        <button class="btn btn-g btn-sm" id="pvPrev" disabled>← 上一页</button>
+        <span id="pvPN" style="font-size:12px;color:var(--t1);min-width:70px;text-align:center;">第 1 页</span>
+        <button class="btn btn-g btn-sm" id="pvNext" disabled>下一页 →</button>
+      </div>
+    </div>
   </div>
 </section>
 
