@@ -1,8 +1,8 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-11 · **v2.17.2 数据预览属性表增强**（前端 app.js/index.html：要素拉取上限 5000→10000 + 截断提示、属性表全字段渲染含横向滚动、客户端分页 50/100/200、点击记录地图定位/高亮闪烁/行选中/再点取消；E2E `tests/e2e/preview_attr.py` ALL OK）
-> **当前版本**: v2.17.2
+> **最后更新**: 2026-09-11 · **v2.18.0 CAD 检查功能（ezdxf 解析 + 缓存 + 前端面板）**（新增服务: cad_parser/cad_preview/cad_cache；新增路由子包: api/v1/cad/；模型扩展: stored_files.cad_metadata+cad_preview_path、stored_file_layers 增 5 列；前端: 文件详情抽屉 CAD Tab）
+> **当前版本**: v2.18.0
 
 ---
 
@@ -18,6 +18,7 @@
 | 数据库 | PostgreSQL/PostGIS | PG 15 + PostGIS 3.4 |
 | 任务队列 | Celery + Redis | Celery ≥5.4, Redis 7 |
 | GIS | Fiona/Shapely/pyproj/geoalchemy2/ogr2ogr | Fiona ≥1.9, Shapely ≥2.0 |
+| CAD | ezdxf + Pillow | ezdxf ≥1.4.0, Pillow ≥10.0 |
 | 前端 | 单文件 HTML SPA (Vanilla JS + Leaflet) | - |
 | 迁移 | Alembic | ≥1.13 |
 | 监控 | Prometheus + Flower | - |
@@ -40,7 +41,7 @@
 ```
 空间质检/
 ├── app/
-│   ├── api/v1/              # 11 个路由模块 (~138 端点, 装饰器静态计数 + 1 WebSocket)
+│   ├── api/v1/              # 12 个路由模块 (~147 端点, 装饰器静态计数 + 1 WebSocket)
 │   │   ├── router.py        # 路由聚合入口
 │   │   ├── convert.py       # 格式转换 + 任务管理 (7 endpoints) — v2.14 批量硬删除
 │   │   ├── admin.py         # API Key/分组管理 (12 endpoints)
@@ -61,10 +62,17 @@
 │   │   │   ├── field_links.py # 字段-字典关联 CRUD (4 routes)
 │   │   │   ├── versions.py    # 版本对比/回滚/publish (5 routes)
 │   │   │   └── import_export.py # 导入/导出/模板 (8 routes) — P5h 100%
+│   │   ├── cad/              # CAD 检查 (4 endpoints: info/layers/entities/preview) — v2.18
+│   │   │   ├── __init__.py   # 路由聚合 (4 routes, 按注册序导入)
+│   │   │   ├── _common.py    # 共享工具: CAD_FORMATS/_load_cad_file/_cad_metadata/_preview_dir
+│   │   │   ├── info.py       # 元数据 GET /cad/{id}/info
+│   │   │   ├── layers.py     # 图层清单 GET /cad/{id}/layers
+│   │   │   ├── entities.py   # 实体分页 GET /cad/{id}/entities
+│   │   │   └── preview.py    # 预览图 GET /cad/{id}/preview (svg/png)
 │   │   ├── spatial.py       # 空间操作 (5 endpoints) — v2.11 transform_results
 │   │   ├── source_data.py   # 源数据管理 (13 endpoints) — P5f 100%
 │   │   └── ws.py            # WebSocket 实时推送 (1 endpoint)
-│   ├── services/            # 29 个服务模块 (顶层 23 + quality 子包 6)
+│   ├── services/            # 32 个服务模块 (顶层 26 + quality 子包 6)
 │   │   ├── quality/         # 质检子包 (6 files)
 │   │   │   ├── rule_engine.py    # 规则执行引擎
 │   │   │   ├── rule_generator.py # 规则自动生成 — P5i 服务级 100%
@@ -92,6 +100,9 @@
 │   │   ├── dwg_converter.py      # DWG→DXF 转换 (LibreDWG dwg2dxf 集成) — P5j 服务级 100%
 │   │   ├── esri_shapebin.py      # PGeo SHAPE BLOB 解码器 (v2.12.1, 类型/flag 校验 + 环方向)
 │   │   ├── mdb_processor.py      # MDB 处理 (ESRI Personal Geodatabase, pyodbc; v2.12.1 CRS 提取)
+│   │   ├── cad_parser.py         # CAD 解析 (ezdxf, v2.18: 图层树/实体/文本/元数据)
+│   │   ├── cad_cache.py          # CAD 快照缓存 (v2.18: 上传时解析落库 + 预览文件)
+│   │   ├── cad_preview.py        # CAD 预览渲染 (v2.18: SVG/PNG 自绘, 不依赖 matplotlib)
 │   │   └── transform_engine.py   # 统一坐标变换引擎 (v2.13, ResolvedCRS + 域校验 + 失败统计)
 │   ├── models/              # 34 个模型类 (映射 32 张表)
 │   ├── schemas/             # Pydantic 请求/响应模型
@@ -127,7 +138,7 @@
 ├── tools/libredwg/          # LibreDWG v0.14 win64 二进制 (dwg2dxf.exe + 运行时 DLL)
 ├── tests/                   # pytest 测试套件（含 e2e/ 浏览器级回归）
 ├── docs/                    # 设计文档（revision_history + adr/ADR-0001 + review_v2.16.0 + archive/）
-├── data/                    # 运行时数据 (uploads/outputs/quality_reports)
+├── data/                    # 运行时数据 (uploads/outputs/quality_reports/previews)
 ├── docker-compose.yml       # 容器编排
 ├── Dockerfile               # 多阶段构建
 ├── requirements.txt         # Python 依赖
@@ -374,7 +385,11 @@
 | layer_count | Integer | DEFAULT 0 | 图层数 |
 | feature_count | BigInteger | DEFAULT 0 | 要素数 |
 | field_schema | JSONB | | 字段结构 |
+| cad_metadata | JSONB | NULLABLE (v2.18) | CAD 解析快照（上传时缓存: format/version/units/layers/entities 摘要） |
+| cad_preview_path | String(1024) | NULLABLE (v2.18) | CAD 预览文件相对路径（data/previews/{file_id}.svg/.png） |
 | created_at / updated_at | DateTime(tz) | | 时间戳 |
+
+> 迁移脚本: `alembic/versions/0013_cad_enhancement.py`（v2.18, stored_files + stored_file_layers 新增 CAD 列）
 
 #### `stored_file_layers` — 文件-图层聚合 (v2.10.5)
 > 真实图层清单事实源：上传/合并/reindex 后由 `feature_store.aggregate_layer_stats()` 从三分区表 GROUP BY 聚合写入（DELETE+INSERT 幂等）
@@ -388,6 +403,11 @@
 | point_count / line_count / polygon_count | Integer | DEFAULT 0 | 三维计数 |
 | feature_count | Integer | DEFAULT 0 | 要素总数 |
 | crs_note | String(256) | NULLABLE | 图层级 CRS 备注 |
+| color_index | Integer | NULLABLE (v2.18) | CAD 图层 ACI 颜色索引 |
+| color_rgb | String(16) | NULLABLE (v2.18) | 颜色 RGB 十六进制（#RRGGBB 或逗号分隔） |
+| linetype | String(64) | NULLABLE (v2.18) | CAD 线型名（如 CONTINUOUS/DASHED） |
+| is_visible | Boolean | DEFAULT True (v2.18) | CAD 图层可见性 |
+| is_frozen | Boolean | DEFAULT False (v2.18) | CAD 图层冻结状态 |
 | api_key_id | String(36) | FK→api_keys, NULLABLE, INDEX | 冗余（回填兼容；超管为 NULL） |
 | created_at / updated_at | DateTime(tz) | | 时间戳 |
 
@@ -614,7 +634,7 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 
 ---
 
-## 4. API 端点清单 (~140 endpoints, 装饰器静态计数)
+## 4. API 端点清单 (~147 endpoints, 装饰器静态计数)
 
 ### 4.1 格式转换 `/api/v1/convert` (7)
 | 方法 | 路径 | 说明 |
@@ -683,6 +703,17 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 | PUT | `/quality-plans/{plan_id}` | 更新方案 |
 | DELETE | `/quality-plans/{plan_id}` | 删除方案 |
 | POST | `/quality-plans/default` | 初始化默认方案（幂等） |
+
+### 4.5b CAD 检查 `/api/v1/cad` (4) — v2.18
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/cad/{file_id}/info` | CAD 元数据（含缓存状态，未缓存返回 421） |
+| GET | `/cad/{file_id}/layers` | CAD 图层清单（名称/颜色/线型/可见性/实体数） |
+| GET | `/cad/{file_id}/entities` | CAD 实体分页（layer/entity_type/offset/limit 过滤） |
+| GET | `/cad/{file_id}/preview` | CAD 预览图（format=svg/png, width/height 像素，读自磁盘缓存） |
+
+> 设计要点：CAD 快照在**上传提交时**一次性解析缓存（`cad_cache.cache_cad_snapshot`）——因 v2.14 后 `file_data` 被清空（下载返回 410），路由层只读 `stored_files.cad_metadata` 与 `data/previews/`，不解析字节。DWG 先经 `dwg_converter` 转 DXF 再解析，LibreDWG 缺失时跳过缓存不报错。非 dxf/dwg 文件返回 400；文件不存在/无权限 404；未缓存 421。
+> 实体缓存上限 `MAX_CACHED_ENTITIES=2000`（超限只收摘要不存实体明细）；预览渲染用自绘 Pillow（ezdxf 1.4.4 无 PillowBackend，不依赖 matplotlib）。
 
 ### 4.6 数据存储 `/api/v1/data` (18)
 | 方法 | 路径 | 说明 |
@@ -871,6 +902,9 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 | `feature_store.py` | 要素存储管理 — 分区写入/预览查询；**v2.10.5 新增 `aggregate_layer_stats()`**：三分区表 GROUP BY 实时聚合 → stored_file_layers DELETE+INSERT 幂等落表 + update() 刷新文件级三维计数（绕过身份映射）；上传/合并/reindex 四路径挂接，全部 `begin_nested()` SAVEPOINT 隔离，聚合失败不拖垮主事务；**v2.10.6 `transform_features_by_file` / `repair_features_by_file` 事务重构**：移除内部 `commit()`（由调用方统一管理事务），移除 `api_key_id` 过滤（文件级权限已在 API 端校验），修复与后续元数据更新的事务冲突；**v2.13 `transform_features_by_file` 写回路径收敛到统一引擎**（`resolve_transform_crs` + `transform_geometry`），移除重复裸 pyproj `_transform_coords`/`_transform_xy` 死代码，坐标域失败计入 `failed` 不写回损坏几何 |
 | `spatial_loader.py` | 空间数据入库；**v2.10.5 新增 `_promote_cad_layers()`**：DXF/DWG 要素属性 Layer 提升为 feature.layer_name（fiona 对 CAD 恒报 'entities'）；DXF 直传路径补挂 `_cad_lines_to_polygons`（修复闭合多段线不转面缺陷，与 DWG→DXF 链路同语义） |
 | `transform_engine.py` (v2.13) | **统一坐标变换引擎** — 汇总此前分散的变换逻辑，提供单一入口：`resolve_transform_crs()` 统一解析 CRS（复用 `custom_crs.resolve_ingest_srid_async` 权威链路，返回 `ResolvedCRS`，`srid` 供落库审计、`pyproj_crs` 供 pyproj 变换，自定义投影坐标系用 WKT 原文使 pyproj 直接可解析）；`transform_geometry` 变换前后坐标域校验（识别投影误标地理源、目标越界）+ **inf/NaN 拒绝**（结果含非有限值返回 None 计入 failed，杜绝 `[Infinity, Infinity]` 损坏几何）+ 失败统计；GeometryCollection 子几何正确递归；`TransformStats`（total/transformed/failed/skipped/warnings）；`transform_feature_dict/list` 批量接口；`transform_db_features` 跨三表读取+变换+统计。修复「手动输入坐标系无效」根因（旧 `spatial.py` 用 `resolve_crs` 无法解析 `Custom:` 前缀与自定义投影系，静默回退 WGS84） （v2.13.0-bugfix02）自定义 SRID 时从 spatial_ref_sys 复用注册(纠正后) 的 proj4text 作为 pyproj 定义（解决上海城建 假东/假北互换、变换漂移到太平洋的 bug）|
+| `cad_parser.py` (v2.18) | **CAD 解析** — ezdxf 读取 DXF：图层树（LAYER 表 + 实体计数统计）、实体明细（handle/type/layer/端点/长度/文本/块名，含 LWPOLYLINE 展开、ARC/CIRCLE 弧长周长、TEXT/MTEXT 内容、INSERT 块引用）、文本内容（TextEntry 文本+坐标+图层）、元数据（DWG/DXF 版本名映射 AC1032→R2018、单位、图块/标注/填充存在性）；`aci_to_rgb()` ACI→RGB、`_SKIP_LAYERS={"0","Defpoints"}` 过滤；超限实体只统计不存储 |
+| `cad_preview.py` (v2.18) | **CAD 预览渲染** — `CADPreviewGenerator`：`generate_svg`（XML 文本手写，bbox 自动缩放 + 图层配色）、`generate_png`/`generate_thumbnail`（自绘 Pillow `_render_pillow`，直接绘制 LINE/LWPOLYLINE/CIRCLE/ARC/TEXT/MTEXT/ELLIPSE，**不用 ezdxf 官方 PillowBackend**——v1.4.4 无该模块，亦不依赖 matplotlib）；无效/空图 fallback 占位图 |
+| `cad_cache.py` (v2.18) | **CAD 快照缓存** — 上传提交时 `cache_cad_snapshot(sf, content, filename)` 在线程池内一次解析：元数据+图层+实体写入 `sf.cad_metadata`(JSONB)，预生成 `data/previews/{file_id}.svg/.png` 写入 `sf.cad_preview_path`；DWG 先经 `dwg_converter.dwg_to_dxf`；`MAX_CACHED_ENTITIES=2000` 上限；解析失败仅日志不阻断上传；被 `data.py` 上传管线在 `_detect_and_populate` 后调用 |
 
 ---
 
@@ -955,6 +989,9 @@ MAX_UPLOAD_SIZE_MB=500
 MAX_DATA_STORE_SIZE_MB=200
 MAX_BATCH_SIZE=50
 SANDBOX_LIMIT=1000
+# 数据目录（config.py 硬编码默认值, 未暴露 env）:
+#   upload_dir="./data/uploads"  output_dir="./data/outputs"
+#   CAD 预览目录 = upload_dir 父目录下的 previews/（v2.18, 如 ./data/previews）
 ```
 
 ### Docker Compose 服务
@@ -1131,6 +1168,10 @@ tests/
 ├── test_feature_store_transform.py   # 要素存储变换
 ├── test_format_normalization.py      # 几何类型归一化单元测试
 ├── test_transfer_engine.py / test_export_service.py / test_transform_result_crs.py  # 变换/导出
+├── test_cad_parser.py                # CAD 解析服务（v2.18: 图层/实体/文本/元数据，15 用例）
+├── test_cad_preview.py               # CAD 预览渲染（v2.18: SVG/PNG/缩略图/fallback，7 用例）
+├── test_cad_routes.py                # CAD 路由集成（v2.18: info/layers/entities/preview + 400/404/421，14 用例，session 级 fixture 规避 5/min 上传限流）
+├── fixtures/cad/                     # CAD 测试夹具（v2.18: simple.dxf/complex.dxf + 生成脚本）
 └── integration/
     ├── test_mdb_integration.py       # MDB 集成（无测试文件时自动跳过）
     └── (fixtures/mdb/ 测试数据目录)
@@ -1161,12 +1202,15 @@ tests/
 | `TestCRSTransform` | 单元 | EPSG解析/中文别名/空值 |
 | `TestQualityChecker` | 单元 | 完整/缺失关键字段 |
 | `test_format_normalization` | 单元 | 3D前缀/后缀/Multi归一化/边界 |
+| `test_cad_parser` (v2.18) | 单元 | 图层树/AC→R版本映射/ACI颜色/文本提取/实体分页/超限截断 |
+| `test_cad_preview` (v2.18) | 单元 | SVG/PNG/缩略图生成/bbox缩放/空图fallback |
+| `test_cad_routes` (v2.18) | 集成 | 上传后快照缓存/四路由响应/400非CAD/404不存在/421未缓存/鉴权 |
 
 ### 运行测试
 
 ```bash
 # 需要先启动 PostgreSQL + Redis
-.venv\Scripts\python.exe -m pytest tests/ -v                      # 详细输出（全量 144 passed）
+.venv\Scripts\python.exe -m pytest tests/ -v                      # 详细输出（全量 1491 passed, v2.18.0）
 .venv\Scripts\python.exe -m pytest tests/ -v --cov=app           # 覆盖率
 .venv\Scripts\python.exe -m pytest tests/ -v --cov=app --cov-report=xml  # XML 报告
 ```
@@ -1437,10 +1481,10 @@ DEBUG: "true"
 
 ### 当前版本
 
-- **CONTEXT.md**: v2.17.2
-- **deploy_linux.sh**: v2.17.2
-- **deploy_windows.bat**: v2.17.2
-- **restart.bat**: v2.17.2
+- **CONTEXT.md**: v2.18.0
+- **deploy_linux.sh**: v2.18.0
+- **deploy_windows.bat**: v2.18.0
+- **restart.bat**: v2.18.0
 
 ### 版本追踪位置
 

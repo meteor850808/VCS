@@ -2,7 +2,45 @@
 
 > **维护规则**: 每次发版追加新版本段落，不修改旧段落。  
 > **最后更新**: 2026-09-11  
-> **当前版本**: v2.17.2
+> **当前版本**: v2.18.0
+
+---
+
+## v2.18.0 — CAD 检查功能：ezdxf 解析 + 上传缓存 + 前端面板 (2026-09-11)
+
+**类型**: 新功能（CAD 全链路：解析服务 ×2 + 缓存 + 4 个新 API 端点 + 前端 CAD Tab；数据库迁移 0013）
+
+### ① 后端 CAD 解析（`app/services/cad_parser.py` + `cad_preview.py`）
+- `CADParser`：ezdxf 读取 DXF/DWG（DWG 先经 `dwg_converter` 转 DXF）——图层树（LAYER 表 + 实体计数统计）、实体明细（handle/type/layer/端点长度/文本/块名）、文本内容（TextEntry）、元数据（DWG/DXF 版本映射 AC1032→R2018、单位、块/标注/填充存在性）。
+- `aci_to_rgb()` ACI→RGB 颜色映射；`_SKIP_LAYERS={"0","Defpoints"}` 过滤冗余层；实体缓存上限 `MAX_CACHED_ENTITIES=2000`（超限只统计不存明细）。
+- `CADPreviewGenerator`：手写 SVG（bbox 自动缩放 + 图层配色）、PNG/缩略图自绘 Pillow（`_render_pillow` 直接绘制 LINE/LWPOLYLINE/CIRCLE/ARC/TEXT/MTEXT/ELLIPSE——**ezdxf 1.4.4 无官方 PillowBackend，故自绘；不引入 matplotlib 依赖**）；空/无效图 fallback 占位。
+
+### ② 上传时缓存（`app/services/cad_cache.py` + `app/api/v1/data.py`）
+- **关键架构决策**: 项目【优化#5】上传后清空 `file_data`（下载返回 410），路由层无法查询时重新解析 ⇒ 改为**上传提交时一次性解析**：`cache_cad_snapshot()` 线程池内解析 → 元数据/图层/实体摘要写入 `stored_files.cad_metadata`(JSONB) + 预生成 `data/previews/{file_id}.svg/.png` 写入 `cad_preview_path`；失败仅日志不阻断上传（DWG 缺 LibreDWG 时同样跳过）。
+
+### ③ 新增 API（`app/api/v1/cad/` 4 端点，注册于 router.py）
+| 端点 | 说明 |
+|------|------|
+| `GET /api/v1/cad/{file_id}/info` | 元数据；未缓存 421 |
+| `GET /api/v1/cad/{file_id}/layers` | 图层清单（名称/颜色/线型/可见性/实体数） |
+| `GET /api/v1/cad/{file_id}/entities` | 实体分页（layer/entity_type/offset/limit） |
+| `GET /api/v1/cad/{file_id}/preview?format=svg\|png` | 磁盘缓存预览图 |
+
+### ④ 数据库迁移 `0013_cad_enhancement`
+- `stored_files` +2 列: `cad_metadata`(JSONB, NULLABLE)、`cad_preview_path`(String(1024), NULLABLE)
+- `stored_file_layers` +5 列: `color_index`(Integer)、`color_rgb`(String(16))、`linetype`(String(64))、`is_visible`(Boolean, DEFAULT True)、`is_frozen`(Boolean, DEFAULT False)
+- 幂等（IF NOT EXISTS）设计；`down_revision="0012_field_dict_links_fk"`。
+
+### ⑤ 前端 CAD Tab（`app/frontend/app.js` + `index.html`）
+- 文件详情抽屉新增「🏗️ CAD」Tab（仅 dxf/dwg 显示）：元数据概览 + 预览图（fetch blob 注入 img 绕过鉴权头限制）+ 图层列表（点击筛选实体）+ 实体分页表（类型图标/图层/长度/文本）；实体点击 tooltip 显示句柄与坐标。
+- 分页 50 条/页，图层过滤联动重新加载。
+
+### ⑥ 测试
+- `tests/test_cad_parser.py`（15 例）、`tests/test_cad_preview.py`（7 例）、`tests/test_cad_routes.py`（14 例，session 级 fixture 规避上传 5/min 限流；含 400/404/421 路径与缓存落库断言）。
+- 夹具 `tests/fixtures/cad/{simple,complex}.dxf` + 生成脚本。
+- 全量回归 **1491 passed**，无失败。
+
+*版本号同步*：CONTEXT.md / BASELINE.md / deploy_linux.sh / deploy_windows.bat / restart.bat / app/main.py 均已升至 v2.18.0。
 
 ---
 
