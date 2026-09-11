@@ -121,6 +121,16 @@ class StoredFile(Base):
         comment="字段结构 [{name,type,nullable,sample}, ...]"
     )
 
+    # ── CAD 元数据（v2.18）──
+    cad_metadata: Mapped[dict | None] = mapped_column(
+        JSONB, nullable=True,
+        comment="CAD 元数据缓存: {version, units, extent_min, extent_max, entity_type_counts, ...}"
+    )
+    cad_preview_path: Mapped[str | None] = mapped_column(
+        String(1024), nullable=True,
+        comment="CAD 预览文件路径 (data/previews/{file_id}.svg)"
+    )
+
     # ── 审计 ──
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)

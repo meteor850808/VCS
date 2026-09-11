@@ -9,7 +9,7 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -41,6 +41,24 @@ class StoredFileLayer(Base):
     feature_count: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0,
         comment="要素总数（冗余 = 三类之和，便于排序）",
+    )
+    # ── CAD 图层样式（v2.18）──
+    color_index: Mapped[int | None] = mapped_column(
+        Integer, nullable=True, comment="DXF ACI 颜色索引 (1-255)"
+    )
+    color_rgb: Mapped[str | None] = mapped_column(
+        String(16), nullable=True, comment="真彩色 'R,G,B'（如有）"
+    )
+    linetype: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, comment="线型名"
+    )
+    is_visible: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true",
+        comment="可见性"
+    )
+    is_frozen: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false",
+        comment="冻结状态"
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)

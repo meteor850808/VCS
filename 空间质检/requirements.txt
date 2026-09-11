@@ -52,6 +52,10 @@ prometheus-fastapi-instrumentator>=7.0.0
 # ODBC (MDB/Access support)
 pyodbc>=5.1.0
 
+# CAD parsing & preview
+ezdxf>=1.4.0
+Pillow>=10.0.0
+
 # Testing
 pytest>=8.0.0
 pytest-asyncio>=0.24.0
