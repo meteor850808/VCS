@@ -20,7 +20,7 @@ class CADPreviewGenerator:
                      height: int = 300) -> bytes | None:
         """生成 SVG 预览；文件打不开返回 None，渲染失败返回占位 SVG。"""
         try:
-            from ezdxf.addons.drawing import Frontend, RenderContext
+            from ezdxf.addons.drawing import Frontend, RenderContext, layout
             from ezdxf.addons.drawing.svg import SVGBackend
 
             doc = self._open(file_path)
@@ -28,8 +28,11 @@ class CADPreviewGenerator:
                 return None
 
             backend = SVGBackend()
-            Frontend(RenderContext(doc), backend).draw_layout(doc.modelspace())
-            s = backend.get_string()
+            # ezdxf ≥1.3: draw_layout(finalize=True) 收尾记录器，再以 Page 取字符串
+            Frontend(RenderContext(doc), backend).draw_layout(
+                doc.modelspace(), finalize=True)
+            page = layout.Page(width, height)
+            s = backend.get_string(page)
             return s.encode("utf-8") if isinstance(s, str) else s
         except Exception as e:
             logger.warning("SVG 预览失败 %s: %s", file_path, e)
@@ -125,6 +128,11 @@ class CADPreviewGenerator:
                     return _LINE_COLORS[ci % len(_LINE_COLORS)] if ci < len(_LINE_COLORS) else (0, 0, 0)
             return (0, 0, 0)
 
+        # ezdxf C 加速 Vec3 不支持 slice（center[:2] 报 "an integer is required"），
+        # 统一用 .x/.y 属性取二维坐标
+        def _xy(v) -> tuple[float, float]:
+            return (float(v.x), float(v.y))
+
         for ent in msp:
             color = _layer_color(ent.dxf.layer)
             etype = ent.dxftype()
@@ -132,7 +140,7 @@ class CADPreviewGenerator:
             if etype == "LINE":
                 sp = ent.dxf.start
                 ep = ent.dxf.end
-                draw.line([tx(sp[0]), ty(sp[1]), tx(ep[0]), ty(ep[1])],
+                draw.line([tx(sp.x), ty(sp.y), tx(ep.x), ty(ep.y)],
                           fill=color, width=1)
 
             elif etype == "LWPOLYLINE":
@@ -141,13 +149,13 @@ class CADPreviewGenerator:
                     draw.line(pts, fill=color, width=1)
 
             elif etype == "CIRCLE":
-                cx, cy = ent.dxf.center[:2]
+                cx, cy = _xy(ent.dxf.center)
                 r = ent.dxf.radius
                 draw.ellipse([tx(cx - r), ty(cy + r), tx(cx + r), ty(cy - r)],
                              outline=color, width=1)
 
             elif etype == "ARC":
-                cx, cy = ent.dxf.center[:2]
+                cx, cy = _xy(ent.dxf.center)
                 r = ent.dxf.radius
                 sa = math.radians(ent.dxf.start_angle)
                 ea = math.radians(ent.dxf.end_angle)
@@ -162,15 +170,15 @@ class CADPreviewGenerator:
             elif etype in ("TEXT", "MTEXT"):
                 try:
                     t = ent.dxf.text[:30]
-                    pos = ent.dxf.insert[:2]
+                    pos = _xy(ent.dxf.insert)
                     draw.text((tx(pos[0]), ty(pos[1])), t, fill=color)
                 except Exception:
                     pass
 
             elif etype == "ELLIPSE":
                 try:
-                    cx, cy = ent.dxf.center[:2]
-                    ma = ent.dxf.major_axis
+                    cx, cy = _xy(ent.dxf.center)
+                    ma = (ent.dxf.major_axis.x, ent.dxf.major_axis.y)
                     ratio = ent.dxf.ratio
                     r1 = math.sqrt(ma[0] ** 2 + ma[1] ** 2)
                     r2 = r1 * ratio
