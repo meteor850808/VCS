@@ -1159,16 +1159,19 @@ function closeDrawer(){
 function swDTab(tab){
   document.querySelectorAll('.dtab').forEach(b=>b.classList.remove('active'));
   document.querySelector(`.dtab[data-tab="${tab}"]`).classList.add('active');
-  ['info','map','qc','ops'].forEach(t=>document.getElementById('dtab-'+t).style.display=t===tab?'block':'none');
+  ['info','map','qc','cad','ops'].forEach(t=>document.getElementById('dtab-'+t).style.display=t===tab?'block':'none');
   if(tab==='info')loadDInfo();
   if(tab==='map')loadDMap();
   if(tab==='qc')loadDQC();
+  if(tab==='cad')loadDCAD();
   if(tab==='ops')loadDOps();
 }
 async function loadDInfo(){
   const el=document.getElementById('dtab-info');el.innerHTML='<div class="empty"><p>加载中...</p></div>';
   try{
     const m=await GET('/api/v1/data/'+_dFileId);
+    const isCad=['dxf','dwg'].includes((m.file_format||'').toLowerCase());
+    const cadBtn=document.getElementById('dtabCadBtn');if(cadBtn)cadBtn.style.display=isCad?'block':'none';
     const typeIcon=m.data_type==='geometry'?(m.geometry_type==='Point'?'📍':m.geometry_type==='LineString'?'〰️':m.geometry_type==='Polygon'?'⬜':m.geometry_type==='3d'?'🧊':'📐'):m.data_type==='table'?'📊':m.data_type==='archive'?'📦':'📄';
     const typeLabel=m.geometry_type||(m.data_type==='geometry'?'图形数据':m.data_type==='table'?'表单数据':m.data_type==='archive'?'压缩包':'未知');
     const stdLabel=m.data_standard_name||'未关联';
@@ -1374,6 +1377,136 @@ async function runDQCScoped(){
     loadDQC();
   }catch(e){st.textContent='✗ '+e.message;st.style.color='var(--red)';}
 }
+// ── CAD 检查面板（v2.18） ──
+let _cadLayerFilter=null;
+async function loadDCAD(){
+  const el=document.getElementById('dtab-cad');el.innerHTML='<div class="empty"><p>加载 CAD 信息...</p></div>';
+  try{
+    const info=await GET('/api/v1/cad/'+_dFileId+'/info');
+    const layerData=await GET('/api/v1/cad/'+_dFileId+'/layers');
+    const layers=layerData.layers||[];
+    // 加载预览
+    const prevBlob=await _t(S.base+'/api/v1/cad/'+_dFileId+'/preview?format=svg&width=480&height=360',{headers:ah()});
+    let prevUrl='';
+    if(prevBlob.ok){const b=await prevBlob.blob();prevUrl=URL.createObjectURL(b);}
+
+    const rgbStr=c=>c?`rgb(${c[0]},${c[1]},${c[2]})`:'#888';
+    const layerHtml=layers.map((l,i)=>{
+      const clr=rgbStr(l.color_rgb);
+      return`<div class="cad-layer-item${_cadLayerFilter===l.name?' active':''}"
+        onclick="toggleCADLayer('${esc(l.name)}')"
+        style="display:flex;align-items:center;gap:6px;padding:5px 8px;cursor:pointer;border-radius:4px;font-size:12px;
+        ${_cadLayerFilter===l.name?'background:rgba(56,139,253,.12);':'color:var(--t0);'}">
+        <span style="width:10px;height:10px;border-radius:2px;flex-shrink:0;background:${clr};"></span>
+        <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(l.name)}">${esc(l.name)}</span>
+        <span style="color:var(--t2);font-size:11px;white-space:nowrap;">${l.entity_count}</span>
+      </div>`;
+    }).join('');
+
+    // 元数据概览
+    const verBadge=info.version?`<span class="badge bok" style="margin-right:6px;">${esc(info.version)}</span>`:'';
+    const metaHtml=`
+      <div style="background:var(--bg-3);padding:12px;border-radius:var(--r8);margin-bottom:12px;">
+        <div style="font-size:12px;color:var(--t2);margin-bottom:4px;">📐 CAD 元数据</div>
+        <div style="font-size:13px;">${verBadge}<b>${esc(info.format)}</b> — ${esc(info.units||'未知单位')}</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px;font-size:11px;color:var(--t2);">
+          <span>实体: <b style="color:var(--t0);">${info.entity_total.toLocaleString()}</b></span>
+          <span>图层: <b style="color:var(--t0);">${info.layer_count}</b></span>
+          <span>文本: ${info.has_text?'✅':'—'}</span>
+          <span>标注: ${info.has_dimensions?'✅':'—'}</span>
+          <span>图块: ${info.has_blocks?'✅':'—'}</span>
+          <span>填充: ${info.has_hatches?'✅':'—'}</span>
+        </div>
+      </div>`;
+
+    el.innerHTML=`
+      ${prevUrl?`<div style="text-align:center;background:var(--bg-3);padding:8px;border-radius:var(--r8);margin-bottom:12px;">
+        <img src="${prevUrl}" style="max-width:100%;border-radius:4px;border:1px solid var(--border);" alt="CAD Preview">
+      </div>`:''}
+      ${metaHtml}
+      <div style="display:grid;grid-template-columns:160px 1fr;gap:12px;min-height:260px;">
+        <div style="background:var(--bg-3);padding:10px;border-radius:var(--r8);overflow-y:auto;max-height:400px;">
+          <div style="font-size:12px;font-weight:600;margin-bottom:8px;color:var(--t1);">🗂 图层</div>
+          ${layerHtml||'<div style="color:var(--t2);font-size:12px;">无图层</div>'}
+        </div>
+        <div style="background:var(--bg-3);border-radius:var(--r8);overflow-y:auto;max-height:400px;">
+          <div style="font-size:12px;font-weight:600;padding:10px 10px 6px;color:var(--t1);display:flex;align-items:center;justify-content:space-between;">
+            <span>📦 实体列表</span>
+            <span id="cadEntCount" style="font-size:11px;color:var(--t2);"></span>
+          </div>
+          <div id="cadEntTable" style="padding:0 10px 10px;"><div style="color:var(--t2);font-size:12px;padding:8px;">加载中...</div></div>
+          <div id="cadEntPag" style="padding:0 10px 10px;"></div>
+        </div>
+      </div>`;
+    _loadCADEntities(0);
+  }catch(e){
+    el.innerHTML=`<div class="empty"><p style="color:var(--red);">加载失败: ${esc(e.message)}</p></div>`;
+  }
+}
+
+function toggleCADLayer(name){
+  _cadLayerFilter=_cadLayerFilter===name?null:name;
+  _loadCADEntities(0);
+}
+
+async function _loadCADEntities(offset){
+  const lim=50;
+  let url='/api/v1/cad/'+_dFileId+'/entities?offset='+offset+'&limit='+lim;
+  if(_cadLayerFilter)url+='&layer='+encodeURIComponent(_cadLayerFilter);
+  try{
+    const pg=await GET(url);
+    const tc=document.getElementById('cadEntCount');
+    const tb=document.getElementById('cadEntTable');
+    const pgDiv=document.getElementById('cadEntPag');
+    if(tc)tc.textContent=`${pg.total} 条`;
+    if(!tb)return;
+    if(!pg.entities.length){
+      tb.innerHTML='<div style="color:var(--t2);font-size:12px;padding:8px;">无实体</div>';
+      if(pgDiv)pgDiv.innerHTML='';
+      return;
+    }
+    const typeIcon=t=>{
+      const u=(t||'').toUpperCase();
+      if(u==='LINE'||u==='LWPOLYLINE'||u==='ARC'||u==='CIRCLE'||u==='SPLINE')return '〰️';
+      if(u==='TEXT'||u==='MTEXT'||u==='DIMENSION'||u==='LEADER')return '📝';
+      if(u==='HATCH'||u==='SOLID')return '⬜';
+      if(u==='INSERT')return '📦';
+      return '•';
+    };
+    tb.innerHTML=`<table style="width:100%;font-size:11px;border-collapse:collapse;">
+      <thead><tr style="border-bottom:1px solid var(--border);text-align:left;">
+        <th style="padding:4px 6px;color:var(--t2);"></th>
+        <th style="padding:4px 6px;color:var(--t2);">类型</th>
+        <th style="padding:4px 6px;color:var(--t2);">图层</th>
+        <th style="padding:4px 6px;color:var(--t2);">长度</th>
+        <th style="padding:4px 6px;color:var(--t2);">文本</th>
+      </tr></thead>
+      <tbody>${pg.entities.map(e=>{
+        const sp=e.start_point?`(${e.start_point[0].toFixed(1)},${e.start_point[1].toFixed(1)})`:'';
+        const ep=e.end_point?`(${e.end_point[0].toFixed(1)},${e.end_point[1].toFixed(1)})`:'';
+        return`<tr style="border-bottom:1px solid var(--border);cursor:pointer;"
+          title="句柄 ${esc(e.handle)}\n起点${sp} 终点${ep}">
+          <td style="padding:4px 6px;">${typeIcon(e.entity_type)}</td>
+          <td style="padding:4px 6px;font-family:var(--mono);">${esc(e.entity_type)}</td>
+          <td style="padding:4px 6px;">${esc(e.layer)}</td>
+          <td style="padding:4px 6px;color:var(--t2);">${e.length!=null?e.length.toFixed(2):'—'}</td>
+          <td style="padding:4px 6px;color:var(--t2);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(e.text_content||'')}</td>
+        </tr>`;
+      }).join('')}</tbody></table>`;
+    if(pgDiv){
+      const tp=Math.ceil(pg.total/lim),cp=Math.floor(pg.offset/lim)+1;
+      pgDiv.innerHTML=`<div style="display:flex;align-items:center;gap:8px;font-size:11px;color:var(--t2);">
+        <button class="btn btn-sm" ${pg.offset===0?'disabled':''} onclick="_loadCADEntities(${pg.offset-lim})">‹</button>
+        <span>${cp}/${tp}</span>
+        <button class="btn btn-sm" ${pg.offset+lim>=pg.total?'disabled':''} onclick="_loadCADEntities(${pg.offset+lim})">›</button>
+      </div>`;
+    }
+  }catch(e){
+    const tb=document.getElementById('cadEntTable');
+    if(tb)tb.innerHTML=`<div style="color:var(--red);font-size:12px;padding:8px;">${esc(e.message)}</div>`;
+  }
+}
+
 function loadDOps(){
   const el=document.getElementById('dtab-ops');
   el.innerHTML=`

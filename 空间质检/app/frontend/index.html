@@ -1589,13 +1589,15 @@ body{font-family:var(--sans);background:var(--bg-0);color:var(--t0);display:flex
   <div class="dtabs">
     <button class="dtab active" data-tab="info" onclick="swDTab('info')">📋 属性</button>
     <button class="dtab" data-tab="map" onclick="swDTab('map')">🗺 地图</button>
-    <button class="dtab" data-tab="qc" onclick="swDTab('qc')">📊 质检</button>
-    <button class="dtab" data-tab="ops" onclick="swDTab('ops')">⚙ 操作</button>
+<button class="dtab" data-tab="qc" onclick="swDTab('qc')">📊 质检</button>
+      <button class="dtab" data-tab="ops" onclick="swDTab('ops')">⚙ 操作</button>
+      <button class="dtab" data-tab="cad" onclick="swDTab('cad')" id="dtabCadBtn" style="display:none;">🏗️ CAD</button>
   </div>
   <div class="db" id="drawerBody">
     <div id="dtab-info"></div>
     <div id="dtab-map" style="display:none;"><div class="dmap" id="drawerMap"></div><div id="drawerMapAttr"></div></div>
     <div id="dtab-qc" style="display:none;"></div>
+    <div id="dtab-cad" style="display:none;"></div>
     <div id="dtab-ops" style="display:none;"></div>
   </div>
 </div>
