@@ -1,6 +1,6 @@
 # CAD 功能增强实现计划（模块化重构版）
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 将 CAD 功能封装为独立子包 `app/api/v1/cad/`，包含解析、预览、API 路由、前端面板，作为项目的一个功能子项。
 
@@ -67,7 +67,7 @@ alembic/versions/
 - Modify: `app/models/stored_file_layer.py`
 - Create: `alembic/versions/0012_cad_enhancement.py`
 
-- [ ] **Step 1: 添加依赖**
+- [x] **Step 1: 添加依赖**
 
 在 `requirements.txt` 末尾添加:
 
@@ -77,13 +77,13 @@ ezdxf>=1.4.0
 Pillow>=10.0.0
 ```
 
-- [ ] **Step 2: 安装依赖**
+- [x] **Step 2: 安装依赖**
 
 ```bash
 .venv\Scripts\pip install ezdxf Pillow
 ```
 
-- [ ] **Step 3: 扩展 StoredFile 模型**
+- [x] **Step 3: 扩展 StoredFile 模型**
 
 在 `app/models/stored_file.py` 的 `StoredFile` 类中，`field_schema` 字段之后、`created_at` 之前添加:
 
@@ -99,7 +99,7 @@ Pillow>=10.0.0
     )
 ```
 
-- [ ] **Step 4: 扩展 StoredFileLayer 模型**
+- [x] **Step 4: 扩展 StoredFileLayer 模型**
 
 在 `app/models/stored_file_layer.py` 的 `StoredFileLayer` 类中，`feature_count` 字段之后、`created_at` 之前添加:
 
@@ -130,7 +130,7 @@ Pillow>=10.0.0
 from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
 ```
 
-- [ ] **Step 5: 创建迁移脚本**
+- [x] **Step 5: 创建迁移脚本**
 
 创建 `alembic/versions/0012_cad_enhancement.py`:
 
@@ -171,19 +171,19 @@ def downgrade() -> None:
     op.drop_column("stored_files", "cad_metadata")
 ```
 
-- [ ] **Step 6: 运行迁移**
+- [x] **Step 6: 运行迁移**
 
 ```bash
 .venv\Scripts\alembic upgrade head
 ```
 
-- [ ] **Step 7: 验证现有测试通过**
+- [x] **Step 7: 验证现有测试通过**
 
 ```bash
 .venv\Scripts\python.exe -m pytest tests/test_api.py -v --tb=short -x
 ```
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add requirements.txt app/models/stored_file.py app/models/stored_file_layer.py alembic/versions/0012_cad_enhancement.py
@@ -202,7 +202,7 @@ git commit -m "feat(cad): add ezdxf/Pillow deps and DB migration for CAD module"
 **Interfaces:**
 - Produces: `CADParser`, `LayerInfo`, `EntityInfo`, `CADMetadata`, `CADDocument`
 
-- [ ] **Step 1: 生成测试 DXF fixture**
+- [x] **Step 1: 生成测试 DXF fixture**
 
 创建 `tests/fixtures/cad/generate_test_files.py`:
 
@@ -246,7 +246,7 @@ if __name__ == "__main__":
 
 运行生成 fixture。
 
-- [ ] **Step 2: 编写测试**
+- [x] **Step 2: 编写测试**
 
 创建 `tests/test_cad_parser.py`:
 
@@ -354,13 +354,13 @@ class TestCADParserParse:
             assert e.entity_type == "LINE"
 ```
 
-- [ ] **Step 3: 确认测试失败**
+- [x] **Step 3: 确认测试失败**
 
 ```bash
 .venv\Scripts\python.exe -m pytest tests/test_cad_parser.py -x --tb=short 2>&1 | head -15
 ```
 
-- [ ] **Step 4: 实现 cad_parser.py**
+- [x] **Step 4: 实现 cad_parser.py**
 
 创建 `app/services/cad_parser.py`:
 
@@ -606,13 +606,13 @@ class CADParser:
                            layer_count, has_text, has_dimensions, has_blocks, has_hatches)
 ```
 
-- [ ] **Step 5: 运行测试通过**
+- [x] **Step 5: 运行测试通过**
 
 ```bash
 .venv\Scripts\python.exe -m pytest tests/test_cad_parser.py -v
 ```
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add app/services/cad_parser.py tests/test_cad_parser.py tests/fixtures/cad/
@@ -627,7 +627,7 @@ git commit -m "feat(cad): implement CADParser with ezdxf DXF parsing"
 - Create: `app/services/cad_preview.py`
 - Create: `tests/test_cad_preview.py`
 
-- [ ] **Step 1: 编写测试**
+- [x] **Step 1: 编写测试**
 
 创建 `tests/test_cad_preview.py`:
 
@@ -667,7 +667,7 @@ class TestCADPreview:
         assert svg is None or b"Preview" in (svg or b"")
 ```
 
-- [ ] **Step 2: 确认失败 → 实现**
+- [x] **Step 2: 确认失败 → 实现**
 
 创建 `app/services/cad_preview.py`:
 
@@ -743,7 +743,7 @@ class CADPreviewGenerator:
             return b""
 ```
 
-- [ ] **Step 3: 测试通过 → Commit**
+- [x] **Step 3: 测试通过 → Commit**
 
 ```bash
 .venv\Scripts\python.exe -m pytest tests/test_cad_preview.py -v
@@ -766,7 +766,7 @@ git commit -m "feat(cad): implement CADPreviewGenerator SVG/PNG rendering"
 - Modify: `app/api/v1/router.py`
 - Create: `tests/test_cad_routes.py`
 
-- [ ] **Step 1: 创建 `app/schemas/cad.py`**
+- [x] **Step 1: 创建 `app/schemas/cad.py`**
 
 ```python
 # -*- coding: utf-8 -*-
@@ -824,7 +824,7 @@ class CADLayersResponse(BaseModel):
     layers: list[CADLayerResponse]
 ```
 
-- [ ] **Step 2: 创建 `app/api/v1/cad/_common.py`**
+- [x] **Step 2: 创建 `app/api/v1/cad/_common.py`**
 
 ```python
 # -*- coding: utf-8 -*-
@@ -890,7 +890,7 @@ def _cleanup(path: str | None):
             pass
 ```
 
-- [ ] **Step 3: 创建路由模块**
+- [x] **Step 3: 创建路由模块**
 
 **`app/api/v1/cad/info.py`**:
 
@@ -1080,7 +1080,7 @@ async def get_cad_preview(
         C._cleanup(cad_path)
 ```
 
-- [ ] **Step 4: 创建 `app/api/v1/cad/__init__.py`**
+- [x] **Step 4: 创建 `app/api/v1/cad/__init__.py`**
 
 ```python
 """CAD 路由包 — 聚合所有 CAD 子模块路由。"""
@@ -1100,7 +1100,7 @@ router.include_router(entities_router, tags=["CAD-实体"])
 router.include_router(preview_router, tags=["CAD-预览"])
 ```
 
-- [ ] **Step 5: 注册到主路由**
+- [x] **Step 5: 注册到主路由**
 
 在 `app/api/v1/router.py` 中添加:
 
@@ -1115,7 +1115,7 @@ from app.api.v1.cad import router as cad_router
 router.include_router(cad_router)
 ```
 
-- [ ] **Step 6: 编写路由测试**
+- [x] **Step 6: 编写路由测试**
 
 创建 `tests/test_cad_routes.py`:
 
@@ -1216,7 +1216,7 @@ class TestCADPreview:
         assert resp.status_code == 404
 ```
 
-- [ ] **Step 7: 测试通过 → Commit**
+- [x] **Step 7: 测试通过 → Commit**
 
 ```bash
 .venv\Scripts\python.exe -m pytest tests/test_cad_routes.py -v
@@ -1232,7 +1232,7 @@ git commit -m "feat(cad): add CAD route sub-package with info/layers/entities/pr
 - Modify: `app/frontend/index.html`
 - Modify: `app/frontend/app.js`
 
-- [ ] **Step 1: 在 index.html 中添加 CAD Tab**
+- [x] **Step 1: 在 index.html 中添加 CAD Tab**
 
 在文件详情 Tab 栏按钮区添加:
 
@@ -1267,7 +1267,7 @@ git commit -m "feat(cad): add CAD route sub-package with info/layers/entities/pr
 .cad-entities-container{background:#1a1a2e;border:1px solid #333;border-radius:6px;padding:10px;overflow-y:auto;max-height:300px}
 ```
 
-- [ ] **Step 2: 在 app.js 中添加 CAD 逻辑**
+- [x] **Step 2: 在 app.js 中添加 CAD 逻辑**
 
 ```javascript
 // ── CAD 检查 (v2.18) ──
@@ -1354,7 +1354,7 @@ function filterCADLayer(name) {
 
 在文件详情加载函数中，当 `file_format` 为 `dxf`/`dwg` 时调用 `loadCADInfo(fileId)`。
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add app/frontend/index.html app/frontend/app.js
@@ -1365,23 +1365,23 @@ git commit -m "feat(cad): add CAD inspection panel to frontend"
 
 ## Task 6: 回归测试 + 文档更新
 
-- [ ] **Step 1: 全量回归**
+- [x] **Step 1: 全量回归**
 
 ```bash
 .venv\Scripts\python.exe -m pytest tests/ -v --tb=short
 ```
 
-- [ ] **Step 2: 覆盖率检查**
+- [x] **Step 2: 覆盖率检查**
 
 ```bash
 .venv\Scripts\python.exe -m pytest tests/ --cov=app/services/cad_parser.py --cov=app/services/cad_preview.py --cov=app/api/v1/cad/ --cov-report=term-missing
 ```
 
-- [ ] **Step 3: 更新 BASELINE.md**
+- [x] **Step 3: 更新 BASELINE.md**
 
 更新版本号、目录结构、API 端点清单、服务模块、依赖等章节。
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add BASELINE.md
