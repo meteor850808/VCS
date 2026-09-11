@@ -13,6 +13,7 @@ from app.api.v1.quality_rules import router as quality_rules_router
 from app.api.v1.source_data import router as source_data_router
 from app.api.v1.data_standard_v2 import router as data_standard_v2_router
 from app.api.v1.quality_plans import router as quality_plans_router
+from app.api.v1.cad import router as cad_router
 
 router = APIRouter(prefix="/api/v1")
 router.include_router(convert_router)
@@ -29,3 +30,5 @@ router.include_router(data_standard_v2_router)
 router.include_router(source_data_router)
 # v2.10 质检方案 CRUD
 router.include_router(quality_plans_router)
+# v2.18 CAD 功能子包
+router.include_router(cad_router)

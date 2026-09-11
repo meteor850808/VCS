@@ -398,6 +398,15 @@ async def upload_file(
     # 格式检测 + 字段填充
     _detect_and_populate(archive_record, content, file.filename)
 
+    # 【v2.18 CAD 快照】DXF/DWG 上传提交前解析并缓存元数据/图层/预览
+    # （【优化#5】提交后 file_data 被清空，查询时无法再读字节，故此处一次性缓存）
+    if not is_archive(file.filename) and archive_record.file_format in ("dxf", "dwg"):
+        try:
+            from app.services.cad_cache import cache_cad_snapshot
+            await cache_cad_snapshot(archive_record, content, file.filename)
+        except Exception as _cad_e:
+            logger.warning("CAD 快照缓存失败（不影响上传）: %s", _cad_e)
+
     # 新增数据标准：根据数据结构自动创建（数据标准→数据层组→数据表）
     if auto_create_standard and archive_record.field_schema:
         from app.models.data_standard import DataStandard
