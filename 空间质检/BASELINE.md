@@ -2,7 +2,7 @@
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
 > **最后更新**: 2026-09-11 · **v2.18.0 CAD 检查功能（ezdxf 解析 + 缓存 + 前端面板）**（新增服务: cad_parser/cad_preview/cad_cache；新增路由子包: api/v1/cad/；模型扩展: stored_files.cad_metadata+cad_preview_path、stored_file_layers 增 5 列；前端: 文件详情抽屉 CAD Tab）
-> **当前版本**: v2.18.1
+> **当前版本**: v2.18.2 · 新增浏览器级 CAD Tab 接线验收 E2E 脚本 `tests/e2e/cad_tab_wiring.py`（236 行 · Playwright 驱动真实 SPA 详情抽屉→CAD Tab→元数据/图层树/SVG预览/实体分页/图层筛选全链断言 · 可编译性已 py_compile 验证）
 
 ---
 
