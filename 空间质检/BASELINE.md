@@ -1205,7 +1205,7 @@ tests/
 | `test_cad_parser` (v2.18) | 单元 | 图层树/AC→R版本映射/ACI颜色/文本提取/实体分页/超限截断 |
 | `test_cad_preview` (v2.18) | 单元 | SVG/PNG/缩略图生成/bbox缩放/空图fallback |
 | `test_cad_routes` (v2.18) | 集成 | 上传后快照缓存/四路由响应/400非CAD/404不存在/421未缓存/鉴权 |
-| \	est_cad_real_dwg\ (v2.18.1) | 回归 | 真实 DWG→LibreDWG dwg2dxf→DXF→CADParser→SVG/PNG 全链（fixture: real_sample.dwg，4 用例） |
+| `test_cad_real_dwg` (v2.18.1) | 回归 | 真实 DWG→LibreDWG dwg2dxf→DXF→CADParser→SVG/PNG 全链（fixture: real_sample.dwg，4 用例） |
 | `test_cad_real_dwg` (v2.18.1) | 回归 | 真实 DWG→LibreDWG dwg2dxf→DXF→CADParser→SVG/PNG 全链（fixture: real_sample.dwg，4 用例） |
 | `test_cad_real_dwg` (v2.18.1) | 回归 | 真实 DWG→LibreDWG dwg2dxf→DXF→CADParser→SVG/PNG 全链（fixture: real_sample.dwg，4 用例） |
 
