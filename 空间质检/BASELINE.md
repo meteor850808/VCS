@@ -2,7 +2,7 @@
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
 > **最后更新**: 2026-09-11 · **v2.18.0 CAD 检查功能（ezdxf 解析 + 缓存 + 前端面板）**（新增服务: cad_parser/cad_preview/cad_cache；新增路由子包: api/v1/cad/；模型扩展: stored_files.cad_metadata+cad_preview_path、stored_file_layers 增 5 列；前端: 文件详情抽屉 CAD Tab）
-> **当前版本**: v2.18.0
+> **当前版本**: v2.18.1
 
 ---
 
@@ -1171,7 +1171,7 @@ tests/
 ├── test_cad_parser.py                # CAD 解析服务（v2.18: 图层/实体/文本/元数据，15 用例）
 ├── test_cad_preview.py               # CAD 预览渲染（v2.18: SVG/PNG/缩略图/fallback，7 用例）
 ├── test_cad_routes.py                # CAD 路由集成（v2.18: info/layers/entities/preview + 400/404/421，14 用例，session 级 fixture 规避 5/min 上传限流）
-├── fixtures/cad/                     # CAD 测试夹具（v2.18: simple.dxf/complex.dxf + 生成脚本）
+├── fixtures/cad/                     # CAD 测试夹具（v2.18: simple.dxf/complex.dxf + 生成脚本；v2.18.1: 新增真实 DWG real_sample.dwg 回归锚）
 └── integration/
     ├── test_mdb_integration.py       # MDB 集成（无测试文件时自动跳过）
     └── (fixtures/mdb/ 测试数据目录)
@@ -1205,6 +1205,9 @@ tests/
 | `test_cad_parser` (v2.18) | 单元 | 图层树/AC→R版本映射/ACI颜色/文本提取/实体分页/超限截断 |
 | `test_cad_preview` (v2.18) | 单元 | SVG/PNG/缩略图生成/bbox缩放/空图fallback |
 | `test_cad_routes` (v2.18) | 集成 | 上传后快照缓存/四路由响应/400非CAD/404不存在/421未缓存/鉴权 |
+| \	est_cad_real_dwg\ (v2.18.1) | 回归 | 真实 DWG→LibreDWG dwg2dxf→DXF→CADParser→SVG/PNG 全链（fixture: real_sample.dwg，4 用例） |
+| `test_cad_real_dwg` (v2.18.1) | 回归 | 真实 DWG→LibreDWG dwg2dxf→DXF→CADParser→SVG/PNG 全链（fixture: real_sample.dwg，4 用例） |
+| `test_cad_real_dwg` (v2.18.1) | 回归 | 真实 DWG→LibreDWG dwg2dxf→DXF→CADParser→SVG/PNG 全链（fixture: real_sample.dwg，4 用例） |
 
 ### 运行测试
 
