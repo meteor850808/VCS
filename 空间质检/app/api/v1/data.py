@@ -1766,10 +1766,13 @@ async def download_file(
         body = await _run_export_sync(export_shapefile_zip, payload, wkt, base)
         media_type, filename = "application/zip", f"{base}.zip"
     elif fmt == "gpkg":
+        from app.services.export_service import _group_by_geometry
         wkt = await _resolve_export_wkt(db, srid, sf.detected_crs)
+        multi = len(_group_by_geometry(features)) > 1
         body = await _run_export_sync(export_gpkg, payload, wkt, base)
         media_type, filename = (
-            "application/geopackage+sqlite3", f"{base}.gpkg",
+            ("application/zip", f"{base}_gpkg.zip") if multi
+            else ("application/geopackage+sqlite3", f"{base}.gpkg")
         )
     elif fmt == "mdb":
         body = await _run_export_sync(export_mdb, payload, base)

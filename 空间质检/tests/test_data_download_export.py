@@ -7,6 +7,7 @@
   FeatureCollection → geojson/shp/gpkg/csv/mdb 实时导出
 - 无原始字节且无特征 → 410；ZIP 壳（is_archive）→ 400 提示展开导出
 """
+import json
 import os
 import uuid
 
@@ -103,6 +104,59 @@ class TestExportCsv:
         assert "geometry" in header and "layer_name" in header and "name" in header
         assert "POINT (121.47 31.23)" in csv_text
         assert "道路" in csv_text
+
+
+# ── v2.19.1：混合几何类型分组导出 ──────────────────────────────────────────
+
+class TestMixedGeometryExport:
+    """DWG/GDB 真实数据常混合 Point+LineString+Polygon；SHP/GPKG 单层限一种类型。"""
+
+    def test_shapefile_zip_split_by_geom_type(self):
+        from app.services.export_service import export_shapefile_zip
+        import zipfile, io
+        fc = _fc([
+            _feat({"type": "Point", "coordinates": [1, 2]}, "L1"),
+            _feat({"type": "Point", "coordinates": [3, 4]}, "L2"),
+            _feat({"type": "LineString", "coordinates": [[0, 0], [5, 5]]}, "L3"),
+            _feat({"type": "MultiPolygon", "coordinates": [[[[0, 0], [0, 1], [1, 1], [0, 0]]]]}, "L4"),
+        ])
+        z = zipfile.ZipFile(io.BytesIO(export_shapefile_zip(json.dumps(fc).encode(), None, "混")))
+        shps = sorted(n for n in z.namelist() if n.endswith(".shp"))
+        assert set(shps) == {"混_Point.shp", "混_LineString.shp", "混_MultiPolygon.shp"}, shps
+        for n in shps:
+            assert ("混_" + n.split(".")[0].split("_")[-1] + ".prj" in z.namelist()) is False  # 无 wkt 不写 prj
+
+    def test_gpkg_layers_per_geom_type(self):
+        from app.services.export_service import export_gpkg
+        import zipfile, io
+        fc = _fc([
+            _feat({"type": "Point", "coordinates": [1, 2]}, "L1"),
+            _feat({"type": "LineString", "coordinates": [[0, 0], [5, 5]]}, "L2"),
+        ])
+        z = zipfile.ZipFile(io.BytesIO(export_gpkg(json.dumps(fc).encode(), None, "mix_geom")))
+        names = z.namelist()
+        assert set(names) == {"mix_geom_Point.gpkg", "mix_geom_LineString.gpkg"}, names
+        for n in names:
+            with z.open(n) as fh:
+                assert fh.read()[:4] == b"SQLi"  # sqlite magic
+            # 读回要素数
+            import tempfile, os
+            import fiona
+            p = os.path.join(tempfile.gettempdir(), n)
+            with open(p, "wb") as f:
+                f.write(z.read(n))
+            try:
+                with fiona.open(p) as src:
+                    assert len(src) == 1
+            finally:
+                os.remove(p)
+
+    def test_single_geom_keeps_legacy_name(self):
+        from app.services.export_service import export_shapefile_zip
+        import zipfile, io
+        fc = _fc([_feat({"type": "Point", "coordinates": [1, 2]}, "L1")])
+        z = zipfile.ZipFile(io.BytesIO(export_shapefile_zip(json.dumps(fc).encode(), None, "单")))
+        assert any(n == "单.shp" for n in z.namelist())
 
 
 # ── 端点：/data/{file_id}/download?format=... ───────────────────────────────

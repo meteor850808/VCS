@@ -1,8 +1,8 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-16 · **v2.19.0 数据下载 → 多格式导出**（`/data/{id}/download` 支持 format=geojson/shp/gpkg/csv/mdb：未显式传 format 且有原始字节时保持原样下载（向后兼容）；否则按 stored_file_id 聚合三张特征分区表实时导出；ZIP 壳→400 提示展开；无原始字节且无特征→410。shp 打包 zip 含 .prj(WKT)，gpkg 内嵌 CRS；csv 为 utf-8-sig + WKT；**mdb 为全新路径**：ADOX/ACE OLEDB 建空库 + pyodbc 写表，按 layer_name 拆表、几何 GeoJSON 文本+MEMO 双列存，无需 Esri 私有引擎。GDB 因 fiona 无 FileGDB 写驱动（仅 OpenFileGDB 只读）不可行）
-> **当前版本**: v2.19.0 · 数据导出（geojson/shp/gpkg/csv/mdb；MDB 分层 Access 库；兼容旧原始字节下载）
+> **最后更新**: 2026-09-16 · **v2.19.1 混合几何类型导出修复**（真实 DWG/GDB 数据常混合 Point+LineString+Polygon，Shapefile/GPKG 单层仅允许单一几何类型：`export_shapefile_zip` 按几何类型分组，每类型一组 `.shp`（文件名 base_<Type>.shp，单类型保持 base.shp 不变）；`export_gpkg` 混合类型时每类型写独立 .gpkg 并打包 zip（fiona 本机 GDAL 无法对同一 gpkg append 第二层，NULL pointer），端点 gpkg 分支据此动态返回 zip/gpkg；真实数据 3757 特征端到端验证：shp 4 类型拆分、gpkg 混合 zip、mdb 按 13 图层拆 8 表全通过）
+> **当前版本**: v2.19.1 · 数据导出 v2.19.0 + 混合几何类型分组（shp 分文件 / gpkg 混合打包 zip）
 
 ---
 

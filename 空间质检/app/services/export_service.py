@@ -116,6 +116,16 @@ def export_geojson(output_data: bytes, *_args, **_kw) -> bytes:
     return output_data
 
 
+def _group_by_geometry(feats: list[dict]) -> dict[str, list[dict]]:
+    """按几何类型分组（v2.19.1：Shapefile/GPKG 单层只允许单一几何类型；
+    真实 DWG/GDB 混合 Point+LineString+Polygon 数据需分文件/分层导出）。"""
+    groups: dict[str, list[dict]] = {}
+    for f in feats:
+        gtype = (f.get("geometry") or {}).get("type") or "None"
+        groups.setdefault(gtype, []).append(f)
+    return groups
+
+
 def export_shapefile_zip(
     output_data: bytes, wkt: str | None, stem: str,
 ) -> bytes:
@@ -123,56 +133,84 @@ def export_shapefile_zip(
 
     wkt: 目标坐标系 WKT；为空时 fiona 不写 .prj（默认 WGS84 语义）。
     stem: 主文件名前缀（会做文件名清洗）。
+
+    v2.19.1：混合几何类型按类型分组，每组一个 .shp（文件名 base_<Type>.shp），
+    兼容单一类型数据（文件名保持 base.shp 不变）。
     """
     import fiona
 
     feats = _iter_features(output_data)
-    schema, nprops = _build_schema(feats)
-    records = _fiona_records(feats, schema.get("properties") or {})
     base = _safe_stem(stem)
+    grouped = _group_by_geometry(feats)
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-        # fiona 需要真实文件名以推断扩展名 → 写临时文件再读回打包
         import tempfile, os
         with tempfile.TemporaryDirectory() as td:
-            shp_path = os.path.join(td, base + ".shp")
-            kwargs = {
-                "driver": "ESRI Shapefile",
-                "schema": schema,
-                # 用 UTF-8 编码写 .dbf/.cpg，避免中文属性在 iso-8859-1 下变 '?'
-                "encoding": "UTF-8",
-            }
-            if wkt:
-                kwargs["crs_wkt"] = wkt
-            with fiona.open(shp_path, "w", **kwargs) as dst:
-                dst.writerecords(records)
-            for ext in (".shp", ".shx", ".dbf", ".prj", ".cpg"):
-                p = os.path.join(td, base + ext)
-                if os.path.exists(p):
-                    zf.writestr(base + ext, open(p, "rb").read())
+            for gtype, sub in grouped.items():
+                suffix = "" if len(grouped) == 1 else "_" + gtype
+                shp_path = os.path.join(td, base + suffix + ".shp")
+                schema, _ = _build_schema(sub)
+                records = _fiona_records(sub, schema.get("properties") or {})
+                kwargs = {
+                    "driver": "ESRI Shapefile",
+                    "schema": schema,
+                    # 用 UTF-8 编码写 .dbf/.cpg，避免中文属性在 iso-8859-1 下变 '?'
+                    "encoding": "UTF-8",
+                }
+                if wkt:
+                    kwargs["crs_wkt"] = wkt
+                with fiona.open(shp_path, "w", **kwargs) as dst:
+                    dst.writerecords(records)
+                for ext in (".shp", ".shx", ".dbf", ".prj", ".cpg"):
+                    p = os.path.join(td, base + suffix + ext)
+                    if os.path.exists(p):
+                        zf.writestr(base + suffix + ext, open(p, "rb").read())
     return buf.getvalue()
 
 
 def export_gpkg(output_data: bytes, wkt: str | None, stem: str) -> bytes:
-    """用 fiona 写 GeoPackage(.gpkg) 单文件。GPKG 内嵌 CRS 定义，兼容自定义投影。"""
+    """用 fiona 写 GeoPackage(.gpkg)。GPKG 内嵌 CRS 定义，兼容自定义投影。
+
+    v2.19.1：混合几何类型下，fiona(本机 GDAL) 无法对同一文件追加第二层
+    （append 模式 NULL pointer），故每类型各写一个独立 .gpkg 并打包为 zip
+    （文件名 base_<Type>.gpkg）；单类型保持单文件返回（向后兼容）。
+    """
     import fiona
     import tempfile, os
 
     feats = _iter_features(output_data)
-    schema, _ = _build_schema(feats)
-    records = _fiona_records(feats, schema.get("properties") or {})
     base = _safe_stem(stem)
+    grouped = _group_by_geometry(feats)
 
     with tempfile.TemporaryDirectory() as td:
-        gpkg_path = os.path.join(td, base + ".gpkg")
-        kwargs = {"driver": "GPKG", "schema": schema}
-        if wkt:
-            kwargs["crs_wkt"] = wkt
-        with fiona.open(gpkg_path, "w", **kwargs) as dst:
-            dst.writerecords(records)
-        with open(gpkg_path, "rb") as f:
-            return f.read()
+        if len(grouped) == 1:
+            gpkg_path = os.path.join(td, base + ".gpkg")
+            gtype, sub = next(iter(grouped.items()))
+            schema, _ = _build_schema(sub)
+            records = _fiona_records(sub, schema.get("properties") or {})
+            kwargs = {"driver": "GPKG", "schema": schema}
+            if wkt:
+                kwargs["crs_wkt"] = wkt
+            with fiona.open(gpkg_path, "w", layer=base, **kwargs) as dst:
+                dst.writerecords(records)
+            with open(gpkg_path, "rb") as f:
+                return f.read()
+
+        # 混合几何：每类型独立文件 → zip
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for gtype, sub in grouped.items():
+                gpkg_path = os.path.join(td, f"{base}_{gtype}.gpkg")
+                schema, _ = _build_schema(sub)
+                records = _fiona_records(sub, schema.get("properties") or {})
+                kwargs = {"driver": "GPKG", "schema": schema}
+                if wkt:
+                    kwargs["crs_wkt"] = wkt
+                with fiona.open(gpkg_path, "w", layer=f"{base}_{gtype}", **kwargs) as dst:
+                    dst.writerecords(records)
+                zf.write(gpkg_path, arcname=f"{base}_{gtype}.gpkg")
+        return buf.getvalue()
 
 
 def _safe_stem(name: str) -> str:
