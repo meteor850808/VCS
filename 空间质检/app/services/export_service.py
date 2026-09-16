@@ -1,4 +1,4 @@
-"""坐标转换结果导出服务 — 支持 GeoJSON / Shapefile(zip 打包) / GeoPackage。
+"""坐标转换结果导出服务 — 支持 GeoJSON / Shapefile(zip 打包) / GeoPackage / MDB / CSV。
 
 用 fiona(GDAL/OGR) 将 `transform_results.output_data`(GeoJSON FeatureCollection)
 实时导出为不同 GIS 格式。核心动机：GeoJSON(RFC 7946) 的 `crs` 成员**无法原生表达
@@ -11,6 +11,11 @@ CRS 定义，两者都能完整保留自定义投影。
 - Shapefile 不支持混合几何类型，schema 几何类型取第一个非空要素。
 - SHAPE 属性字段(.dbf)只支持标量(str/int/float/bool)；非标量属性丢弃并备注。
 - SHP 是多文件格式，统一打包为 `.zip` 交付，内含水 .shp/.shx/.dbf/.prj/.cpg。
+
+MDB / CSV（v2.19.0 数据导出，source 为文件特征的 FeatureCollection）：
+- MDB：ADOX(ACE OLEDB 12.0) 建空库 + pyodbc 写入，按 layer_name 拆表，
+  几何以 GeoJSON 文本 + WKT 双列存 MEMO；非 Esri PGDB 专有结构。
+- CSV：UTF-8 BOM，几何输出 WKT。
 """
 
 from __future__ import annotations
@@ -184,3 +189,162 @@ def _safe_stem(name: str) -> str:
             out.append(ch)
     stem = "".join(out) or "transform_result"
     return stem[:96]
+
+
+# ── MDB（Access 数据库）导出 ────────────────────────────────────────────────
+#
+# 依赖：pyodbc + Microsoft Access Driver（写数据）；win32com + ACE OLEDB 12.0
+# （ADOX 创建空库 —— ODBC 驱动无法直接创建新 .mdb 文件）。部署需安装
+# Microsoft Access Database Engine（本机已装）。
+# 几何以 GeoJSON 文本 + WKT 双列存 MEMO，任何可读 Access 的工具（含 ArcGIS 表
+# 视图、QGIS + ODBC）均可打开；非 Esri Personal GDB 专有结构。
+
+_ACCESS_INT = "INTEGER"
+_ACCESS_DOUBLE = "DOUBLE"
+_ACCESS_TEXT = "TEXT(16)"
+_ACCESS_MEMO = "MEMO"
+
+
+def _safe_table_name(name: str) -> str:
+    """清洗为 Access 合法表名：前缀 `lyr_` 规避英文保留字，<64 字符。"""
+    out = []
+    for ch in (name or "")[:60]:
+        out.append(ch if (ch.isalnum() or ch == "_") else "_")
+    stem = "".join(out).strip("_") or "features"
+    return stem if stem == "features" else "lyr_" + stem
+
+
+def _safe_column_name(name: str) -> str:
+    """清洗为 Access 合法列名：前缀 `f_` 规避保留字（name/desc 等）。"""
+    out = []
+    for ch in (name or "")[:60]:
+        out.append(ch if (ch.isalnum() or ch == "_") else "_")
+    col = "".join(out).strip("_") or "f"
+    return "f_" + col
+
+
+def _scalar_sql_type(v) -> str:
+    if isinstance(v, bool):
+        return _ACCESS_TEXT
+    if isinstance(v, int):
+        return _ACCESS_INT
+    if isinstance(v, float):
+        return _ACCESS_DOUBLE
+    return _ACCESS_MEMO  # 长字符串（TEXT 上限 255 不可靠）
+
+
+def _create_empty_mdb(path: str) -> None:
+    """用 ADOX(ACE OLEDB 12.0) 创建空 .mdb —— 文件必须不存在。"""
+    import win32com.client
+
+    cat = win32com.client.Dispatch("ADOX.Catalog")
+    cat.Create("Provider=Microsoft.ACE.OLEDB.12.0;Data Source=" + path)
+    cat = None  # 释放 COM
+
+
+def export_mdb(output_data: bytes, stem: str = "export") -> bytes:
+    """导出 .mdb：按 `layer_name` 拆分多表，几何 JSON 存 MEMO 列（另付 WKT 列）。"""
+    import os
+    import tempfile
+    import pyodbc
+
+    feats = _iter_features(output_data)
+    groups: dict[str, list[dict]] = {}
+    for f in feats:
+        props, _ = _scalar_props(f.get("properties") or {})
+        layer = props.get("layer_name") or ""
+        groups.setdefault(_safe_table_name(str(layer)), []).append(f)
+
+    mdb_path = os.path.join(
+        tempfile.gettempdir(), f"vcs_export_{os.urandom(8).hex()}.mdb"
+    )
+    try:
+        _create_empty_mdb(mdb_path)
+        conn = pyodbc.connect(
+            r"DRIVER={Microsoft Access Driver (*.mdb, *.accdb)};DBQ=" + mdb_path,
+            autocommit=True,
+        )
+        try:
+            cur = conn.cursor()
+            for tname, flist in groups.items():
+                # 属性列 schema（layer_name 是表维度，不单列）
+                schema_props: dict[str, str] = {}
+                for f in flist:
+                    props, _ = _scalar_props(f.get("properties") or {})
+                    for k, v in props.items():
+                        if k == "layer_name":
+                            continue
+                        if k not in schema_props:
+                            schema_props[k] = _scalar_sql_type(v)
+                cols = ["fid INTEGER", "geometry_type TEXT(24)",
+                        "geometry MEMO", "geometry_wkt MEMO"]
+                for k, t in schema_props.items():
+                    cols.append(f"[{_safe_column_name(k)}] {t}")
+                cur.execute(f"CREATE TABLE [{tname}] ({', '.join(cols)})")
+
+                for i, f in enumerate(flist):
+                    g = f.get("geometry") or {}
+                    gtype = g.get("type") or None
+                    geomtxt = json.dumps(g, ensure_ascii=False) if gtype else None
+                    wkt_txt = None
+                    if gtype:
+                        try:
+                            from shapely.geometry import shape
+                            wkt_txt = shape(g).wkt
+                        except Exception:
+                            wkt_txt = None
+                    props, _ = _scalar_props(f.get("properties") or {})
+                    vals: list = [i, gtype, geomtxt, wkt_txt]
+                    for k in schema_props:
+                        vals.append(props.get(k))
+                    q = ", ".join("?" * len(vals))
+                    cur.execute(f"INSERT INTO [{tname}] VALUES ({q})", vals)
+        finally:
+            conn.close()
+        with open(mdb_path, "rb") as f:
+            return f.read()
+    finally:
+        if os.path.exists(mdb_path):
+            os.remove(mdb_path)
+
+
+def export_csv(output_data: bytes, stem: str = "export") -> bytes:
+    """导出 CSV：fid/layer_name/geometry_type/geometry(WKT) + 标量属性并集。
+
+    输出 utf-8-sig（带 BOM），Excel 直接双击打开中文不乱码。
+    """
+    import csv
+    import io as _io
+
+    feats = _iter_features(output_data)
+    from shapely.geometry import shape
+
+    prop_order: list[str] = []
+    for f in feats:
+        props, _ = _scalar_props(f.get("properties") or {})
+        for k in props:
+            if k not in prop_order:
+                prop_order.append(k)
+    base_cols = ["fid", "layer_name", "geometry_type", "geometry"]
+    extra_cols = [c for c in prop_order if c != "layer_name"]
+
+    buf = _io.StringIO(newline="")
+    w = csv.writer(buf)
+    w.writerow(base_cols + extra_cols)
+
+    for i, f in enumerate(feats):
+        props, _ = _scalar_props(f.get("properties") or {})
+        g = f.get("geometry") or {}
+        gtype = g.get("type") or ""
+        wkt_txt = ""
+        if gtype:
+            try:
+                wkt_txt = shape(g).wkt
+            except Exception:
+                wkt_txt = json.dumps(g, ensure_ascii=False)
+        row = [i, props.get("layer_name") or "", gtype, wkt_txt]
+        for c in extra_cols:
+            row.append(props.get(c))
+        w.writerow(row)
+
+    return buf.getvalue().encode("utf-8-sig")

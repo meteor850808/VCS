@@ -1,8 +1,8 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-11 · **v2.18.0 CAD 检查功能（ezdxf 解析 + 缓存 + 前端面板）**（新增服务: cad_parser/cad_preview/cad_cache；新增路由子包: api/v1/cad/；模型扩展: stored_files.cad_metadata+cad_preview_path、stored_file_layers 增 5 列；前端: 文件详情抽屉 CAD Tab）
-> **当前版本**: v2.18.2 · 新增浏览器级 CAD Tab 接线验收 E2E 脚本 `tests/e2e/cad_tab_wiring.py`（236 行 · Playwright 驱动真实 SPA 详情抽屉→CAD Tab→元数据/图层树/SVG预览/实体分页/图层筛选全链断言 · 可编译性已 py_compile 验证）
+> **最后更新**: 2026-09-16 · **v2.19.0 数据下载 → 多格式导出**（`/data/{id}/download` 支持 format=geojson/shp/gpkg/csv/mdb：未显式传 format 且有原始字节时保持原样下载（向后兼容）；否则按 stored_file_id 聚合三张特征分区表实时导出；ZIP 壳→400 提示展开；无原始字节且无特征→410。shp 打包 zip 含 .prj(WKT)，gpkg 内嵌 CRS；csv 为 utf-8-sig + WKT；**mdb 为全新路径**：ADOX/ACE OLEDB 建空库 + pyodbc 写表，按 layer_name 拆表、几何 GeoJSON 文本+MEMO 双列存，无需 Esri 私有引擎。GDB 因 fiona 无 FileGDB 写驱动（仅 OpenFileGDB 只读）不可行）
+> **当前版本**: v2.19.0 · 数据导出（geojson/shp/gpkg/csv/mdb；MDB 分层 Access 库；兼容旧原始字节下载）
 
 ---
 
@@ -729,7 +729,7 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 | GET | `/data/{file_id}/features` | 查询空间要素(GeoJSON) |
 | GET | `/data/{file_id}` | 文件元数据（v2.10.5 响应含三维计数） |
 | GET | `/data/{file_id}/structure` | 文件结构(图层/字段)；**v2.10.5 重写为 stored_file_layers 真实图层清单**（每层 P/L/G 计数+feature_count 降序；无聚合行的历史数据回退旧伪单层结构） |
-| GET | `/data/{file_id}/download` | 下载文件 |
+| GET | `/data/{file_id}/download` | 下载原始文件 / 导出特征数据。**v2.19.0**：新增 `format` 查询参数（geojson/shp/gpkg/csv/mdb，默认 geojson）；未显式传 format 且留原始字节 → 原样下载；否则聚合三张特征分区表实时导出（ZIP 壳 → 400 提示展开；无原始字节且无特征 → 410）。shp 打包 zip 含 .prj；gpkg 内嵌 CRS；csv utf-8-sig+WKT；mdb 为 ADOX/ACE OLEDB 建的 Access 库（按 layer_name 拆表，几何 GeoJSON 文本+WKT 双 MEMO 列） |
 | PATCH | `/data/{file_id}` | 更新元数据 |
 | POST | `/data/batch-classify` | 批量关联标准 |
 | DELETE | `/data/{file_id}` | 删除文件+空间分区 |
@@ -880,7 +880,7 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 | `geometry_repair.py` | 几何修复 — buffer(0) + make_valid |
 | `crs_transform.py` | 坐标系变换 — pyproj 投影转换 |
 | `custom_crs.py` (v2.10.5) | 自定义坐标系 SRID 解析/注册 — 无 EPSG 编码的投影坐标系确定性分配 SRID 910000~998999（SHA-256，跨进程稳定）并幂等注册 spatial_ref_sys；含假东/假北互换检测纠正（PostGIS 优先读 srtext，故 WKT/proj4 双修正 + 旧行自愈）、坐标域合理性校验、入库 SRID 防线（地理坐标系下坐标超 ±180/±90 告警） |
-| `export_service.py` (v2.13-bugfix) | 转换结果导出 — 基于 fiona(GDAL/OGR) 实时将 `transform_results.output_data`(GeoJSON) 导出为 GeoJSON / Shapefile(zip) / GeoPackage；SHP `.prj` 用 `spatial_ref_sys.srtext`(WKT) 完整保留自定义投影（shanghaicity 等）、`.dbf` UTF-8 编码中文不丢；同步库在事件循环外线程池执行；`_inject_crs_member` 对自定义 SRID(>=910000) 用 VCS-CUSTOM 命名空间、标准 EPSG 用 `urn:ogc:def:crs:EPSG::<srid>` |
+| `export_service.py` (v2.19) | 转换结果 + 特征数据导出 — 基于 fiona(GDAL/OGR) 实时将 GeoJSON 导出为 GeoJSON / Shapefile(zip，含 .prj WKT + .dbf UTF-8) / GeoPackage（内嵌 CRS）/ **MDB** / **CSV**；v2.19.0 新增 `export_mdb`（win32com+ADOX.Catalog/ACE OLEDB 12.0 建空库 → pyodbc 写表，按 `layer_name` 拆表、`_safe_table_name`/`_safe_column_name` 前缀规避保留字、几何 GeoJSON 文本+MEMO 双列存、Access TEXT 上限 255 故长文本用 MEMO）与 `export_csv`（utf-8-sig + WKT + 属性并集列）；`_safe_stem` 清洗中文文件名（保留 CJK）；同步库在事件循环外线程池执行；GDB 不可行（fiona 缺 FileGDB 写驱动，仅 OpenFileGDB 只读） |
 | `spatial_loader.py` | 空间数据入库 — 要素分表写入 PostGIS；格式路由按扩展名（未知格式走 Fiona 嗅探，不猜测默认格式）；DWG 路径含 CAD 闭合多段线→面语义还原（`_cad_lines_to_polygons`） |
 | `spatial_query.py` | 空间查询 — GeoJSON 输出 |
 | `feature_store.py` | 要素存储管理 — 分区表操作 |
@@ -1213,7 +1213,7 @@ tests/
 
 ```bash
 # 需要先启动 PostgreSQL + Redis
-.venv\Scripts\python.exe -m pytest tests/ -v                      # 详细输出（全量 1491 passed, v2.18.0）
+.venv\Scripts\python.exe -m pytest tests/ -v                      # 详细输出（全量 1511 passed, v2.19.0）
 .venv\Scripts\python.exe -m pytest tests/ -v --cov=app           # 覆盖率
 .venv\Scripts\python.exe -m pytest tests/ -v --cov=app --cov-report=xml  # XML 报告
 ```
@@ -1291,6 +1291,7 @@ DEBUG: "true"
 - **门槛**: `--cov-fail-under=25`（写入 `pytest.ini` addopts，本地与 CI 一致，低于即失败）
 - **v2.16.0 路由级测试成果**:
   - 新增 `tests/test_data_routes.py`（15 例）：`data.py` 查询/CRUD/统计/下载/批量/删除/范围隔离
+  - 新增 `tests/test_data_download_export.py`（16 例）：**v2.19.0 数据导出全链路**：`export_service.py` export_mdb/export_csv 单元测试（layer 拆表、字段类型、CSV 头+WKT）；端点 `?format=geojson/shp/gpkg/csv/mdb` 集成测试（聚合特征→导出→二进制断言）；向后兼容原始字节下载；ZIP 壳 400；无特征 410；非法格式 400；404；自定义 SRID PROJCS PRJ 文件写入；detected_crs 非法/无 PROJCS 兜底；pyproj fallback 异常路径
   - 新增 `tests/test_standard_v2_routes.py`（17 例）：标准/层组/表/字段/字典/字典项/字段-字典关联/版本/发布/导入/导出/模板
   - **`data_standard_v2.py` 14% → 32%**（达标，已拆包为 `data_standard_v2/` 包 10 子模块）
 - **P0 服务层测试成果**（消灭 0% 文件）:
@@ -1484,10 +1485,10 @@ DEBUG: "true"
 
 ### 当前版本
 
-- **CONTEXT.md**: v2.18.0
-- **deploy_linux.sh**: v2.18.0
-- **deploy_windows.bat**: v2.18.0
-- **restart.bat**: v2.18.0
+- **CONTEXT.md**: v2.19.0
+- **deploy_linux.sh**: v2.19.0
+- **deploy_windows.bat**: v2.19.0
+- **restart.bat**: v2.19.0
 
 ### 版本追踪位置
 

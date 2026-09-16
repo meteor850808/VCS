@@ -484,3 +484,41 @@ async def repair_features_by_file(
                 continue
 
     return {"repaired": fixed, "total": total}
+
+
+async def load_file_features_geojson(
+    db: AsyncSession, stored_file_id: str,
+) -> list[dict]:
+    """读取某文件三张分区表的全部要素，组装 GeoJSON Feature 列表（坐标保持不变）。
+
+    v2.19.0：数据「下载 → 导出」的数据源。与 transform_db_features 不同，
+    本函数**不做坐标系变换**，忠实还原入库时的几何与属性。
+    每条 Feature 的 properties 会补 `layer_name`（供 MDB 分层/展示），
+    `_feature_table` 标记来源表。
+    """
+    from shapely.geometry import mapping as _shp_mapping
+
+    features: list[dict] = []
+    for tbl in ALL_FEATURE_TABLES:
+        rows = await db.execute(
+            select(tbl).where(tbl.stored_file_id == stored_file_id)
+        )
+        for feat in rows.scalars().all():
+            wkt_str = (
+                await db.execute(
+                    select(geo_func.ST_AsText(feat.geometry)).where(tbl.id == feat.id)
+                )
+            ).scalar()
+            if not wkt_str:
+                continue
+            geom = shp_wkt.loads(wkt_str)
+            if geom.is_empty:
+                continue
+            props = dict(feat.properties or {})
+            props.setdefault("layer_name", feat.layer_name or "")
+            features.append({
+                "type": "Feature",
+                "geometry": _shp_mapping(geom),
+                "properties": props,
+            })
+    return features

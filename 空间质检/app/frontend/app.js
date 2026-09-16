@@ -941,7 +941,10 @@ async function loadRecent(){
         </div>
         <div style="display:flex;gap:4px;">
           <button class="btn btn-g btn-sm" onclick="openDrawer('${esc(f.id)}','${esc(f.original_name)}')">详情</button>
-          <button class="btn btn-g btn-sm" onclick="dlFile('${esc(f.id)}')">⬇</button>
+          ${f.is_archive
+            ?'<span style="font-size:11px;color:var(--t2);" title="压缩包无独立特征数据，请展开后对内部文件导出">ZIP</span>'
+            :`<div style="display:inline-flex;align-items:center;gap:2px;"><button class="btn btn-g btn-sm" onclick="dlFile('${esc(f.id)}')" title="下载原始文件" style="padding:2px 6px;">⬇</button>${dlFmtWrap(`dlFile('${esc(f.id)}',this.value)`)}</div>`}
+        </div>
         </div>
       </div>`).join('');
   }catch(e){el.innerHTML='<div class="empty"><p style="color:var(--t2);">加载失败</p></div>';}
@@ -1048,7 +1051,9 @@ async function loadFiles(){
           <div style="display:flex;gap:3px;">
             <button class="btn btn-sm bi" onclick="rowQC('${esc(f.id)}',this)" title="质量检查" style="background:var(--cdim);color:var(--cyan);">📊</button>
             <button class="btn btn-sm bi" onclick="rowTx('${esc(f.id)}')" title="坐标转换" style="background:var(--pdim);color:var(--purple);">🔄</button>
-            <button class="btn btn-sm bi" onclick="dlFile('${esc(f.id)}')" title="下载" style="background:var(--gdim);color:var(--green);">⬇</button>
+            ${f.is_archive
+              ?'<span title="压缩包无独立特征数据，请展开后对内部文件导出" style="font-size:11px;color:var(--t2);">ZIP</span>'
+              :`<div style="display:inline-flex;align-items:center;gap:2px;"><button class="btn btn-sm bi" onclick="dlFile('${esc(f.id)}')" title="下载原始文件" style="background:var(--gdim);color:var(--green);">⬇</button>${dlFmtWrap(`dlFile('${esc(f.id)}',this.value)`)}</div>`}
             <button class="btn btn-sm bi" onclick="delFile('${esc(f.id)}')" title="删除" style="background:var(--rdim);color:var(--red);">🗑</button>
           </div>
           <div id="op-${esc(f.id)}" style="font-size:10px;color:var(--t1);margin-top:2px;"></div>
@@ -1095,16 +1100,27 @@ async function delFile(id){
     toast('文件已删除','success');loadFiles();
   }catch(e){toast('删除失败: '+e.message,'error');}
 }
-async function dlFile(id){
+async function dlFile(id,fmt){ // v2.19.0: fmt ∈ geojson/shp/gpkg/csv/mdb；省略时后端回退原始字节下载
+  fmt=fmt||'';
   try{
-    const r=await fetch(S.base+'/api/v1/data/'+id+'/download',{headers:ah()});
-    if(!r.ok)throw new Error('HTTP '+r.status);
+    const qs=fmt?('?format='+encodeURIComponent(fmt)):'';
+    const r=await fetch(S.base+'/api/v1/data/'+id+'/download'+qs,{headers:ah()});
+    if(!r.ok){
+      const e=await r.json().catch(()=>({}));
+      throw new Error(e.detail||'HTTP '+r.status);
+    }
     const blob=await r.blob();
     const cd=r.headers.get('content-disposition')||'';
     const fn=cd.match(/filename\*?=(?:UTF-8'')?([^;]+)/)?.[1]?.replace(/"/g,'')||'download';
     const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=decodeURIComponent(fn);
-    document.body.appendChild(a);a.click();document.body.removeChild(a);toast('下载成功','success');
-  }catch(e){toast('下载失败: '+e.message,'error');}
+    document.body.appendChild(a);a.click();document.body.removeChild(a);toast('导出成功','success');
+  }catch(e){toast('导出失败: '+e.message,'error');}
+}
+function dlFmtWrap(onchange){ // 复用格式下拉：<select> 触发即导出并复位
+  return `<select onchange="${onchange};this.value='geojson';" style="padding:2px 2px;font-size:10px;background:var(--bg1);color:var(--t1);border:1px solid var(--bd);border-radius:4px;max-width:74px;" title="选择导出格式">
+    <option value="geojson">GeoJSON</option><option value="shp">SHP(ZIP)</option>
+    <option value="gpkg">GPKG</option><option value="mdb">MDB</option><option value="csv">CSV</option>
+  </select>`;
 }
 async function rowQC(id,btn){
   const div=document.getElementById('op-'+id);
@@ -1213,8 +1229,9 @@ async function loadDInfo(){
         </table>
       </div>
     </div>`:''}
-    <div style="margin-top:14px;display:flex;gap:8px;">
+    <div style="margin-top:14px;display:flex;gap:8px;align-items:center;">
       <button class="btn btn-p btn-sm" onclick="dlFile('${_dFileId}')">⬇ 下载</button>
+      ${dlFmtWrap(`dlFile('${_dFileId}',this.value)`)}
       <button class="btn btn-d btn-sm" onclick="delFile('${_dFileId}');closeDrawer()">🗑 删除</button>
     </div>`;
     _loadDLayerTable(_dFileId);
@@ -1267,9 +1284,15 @@ async function _loadDLayerTable(fid){
 }
 async function loadDMap(){
   if(!_dMap){
-    _dMap=L.map('drawerMap').setView([35,110],4);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19}).addTo(_dMap);
-    setTimeout(()=>_dMap.invalidateSize(),100);
+      // v2.18.3 空间数据浏览展示配置：DWG/DXF 是模型平面坐标（数量级 1e4~1e5，
+      // 如 31463,-24833，y 向上），Leaflet 默认地理 CRS 会误当经纬度 → 地图框只见
+      // 一条直线/乱线。改为 L.CRS.Simple 平面坐标系 + y 翻转（DXF y↑ / Leaflet y↓），
+      // 配合下方已存在的 fitBounds 按 feature 实际范围收紧展示。
+      const _ModelCRS=L.Util.extend({},L.CRS.Simple,{
+        transformation:new L.Transformation(1,0,-1,0)
+      });
+      _dMap=L.map('drawerMap',{crs:_ModelCRS}).fitWorld();
+      setTimeout(()=>_dMap.invalidateSize(),100);
   }
   if(_dGeo){_dMap.removeLayer(_dGeo);_dGeo=null;}
   try{
@@ -2667,7 +2690,7 @@ async function deleteTxResult(id){
 }
 
 // ── Preview ───────────────────────────────────────────────
-let _pvMap=null,_pvGeo=null,_pvTile=null;
+let _pvMap=null,_pvGeo=null,_pvTile=null,_pvIsCad=false;
 /** 预览页属性表状态：已加载要素 + 客户端分页 + 选中定位 */
 const PV={feats:[],page:1,size:50,total:0,truncated:false,selIdx:null,_hl:null,_hlOrig:null,_hlT:null};
 function initPreview(){
@@ -2689,7 +2712,10 @@ async function loadPvFiles(){
     const sel=document.getElementById('pvFile');
     while(sel.options.length>1)sel.remove(1);
     files.forEach(f=>{
-      const o=new Option(f.original_name+' ('+fsz(f.file_size)+')',f.id);sel.appendChild(o);
+      const o=new Option(f.original_name+' ('+fsz(f.file_size)+')',f.id);
+      // v2.18.3 文件格式标记：供 loadPvMap 判断 CAD 平面坐标（dxf/dwg）以选用 CRS.Simple
+      o.dataset.format=(f.file_format||'').toLowerCase();
+      sel.appendChild(o);
     });
   }catch(e){console.error('loadPvFiles failed:',e);}
 }
@@ -2712,9 +2738,27 @@ function _gtFilter(feat){
 }
 async function loadPvMap(){
   const fid=document.getElementById('pvFile').value;if(!fid)return;
-  if(!_pvMap){
-    _pvMap=L.map('pvMap').setView([35,110],4);
-    _pvTile=L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19}).addTo(_pvMap);
+  const _sel=document.getElementById('pvFile');
+  const _fmt=(_sel.selectedOptions[0]&&_sel.selectedOptions[0].dataset.format)||'';
+  // v2.18.3 空间数据浏览 CAD 平面坐标适配（与详情抽屉 loadDMap 同语义）：
+  // DWG/DXF 图纸是模型平面坐标（数量级 1e4~1e5，y 向上），Leaflet 默认地理
+  // CRS 会误当经纬度 → Web Mercator 投影溢出 → 地图框只见一条直线/乱线。
+  // CAD 文件改用 L.CRS.Simple 平面坐标系 + y 翻转；Leaflet 不支持运行时切 CRS，
+  // 故文件类型变化时重建地图（地理数据 → 默认 CRS + OSM 底图）。
+  const _isCad=(_fmt==='dxf'||_fmt==='dwg');
+  if(!_pvMap||_pvIsCad!==_isCad){
+    if(_pvMap){_pvMap.remove();_pvMap=null;_pvGeo=null;_pvTile=null;}
+    _pvIsCad=_isCad;
+    if(_pvIsCad){
+      const _ModelCRS=L.Util.extend({},L.CRS.Simple,{
+        transformation:new L.Transformation(1,0,-1,0)
+      });
+      _pvMap=L.map('pvMap',{crs:_ModelCRS}).fitWorld();
+    }else{
+      _pvMap=L.map('pvMap').setView([35,110],4);
+      _pvTile=L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19}).addTo(_pvMap);
+    }
+    setTimeout(()=>_pvMap.invalidateSize(),100);
   }
   if(_pvGeo){_pvMap.removeLayer(_pvGeo);_pvGeo=null;}
   // Remove old legend
@@ -2780,7 +2824,10 @@ async function loadPvMap(){
   }catch(e){toast('加载失败: '+e.message,'error');}
 }
 function swPvBase(val){
-  if(!_pvMap)return;if(_pvTile)_pvMap.removeLayer(_pvTile);
+  if(!_pvMap)return;
+  // CAD 平面坐标系下无地理底图可对齐（瓦片按经纬度切分），忽略底图切换
+  if(_pvIsCad){return;}
+  if(_pvTile)_pvMap.removeLayer(_pvTile);
   const urls={osm:'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',sat:'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',dark:'https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png'};
   _pvTile=L.tileLayer(urls[val]||urls.osm,{maxZoom:19}).addTo(_pvMap);
 }

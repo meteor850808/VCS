@@ -1643,12 +1643,69 @@ async def get_file_structure(
     )
 
 
-@router.get("/data/{file_id}/download", summary="下载文件内容")
+_EXPORT_FORMATS = {"geojson", "shp", "gpkg", "csv", "mdb"}
+
+
+async def _resolve_export_wkt(db, srid: int | None, detected_crs: str | None) -> str | None:
+    """解析导出用 CRS WKT：spatial_ref_sys.srtext → detected_crs(WKT) → pyproj → None。"""
+    if srid:
+        row = (
+            await db.execute(
+                text("SELECT srtext FROM spatial_ref_sys WHERE srid = :s"), {"s": srid}
+            )
+        ).mappings().first()
+        if row and row["srtext"]:
+            return row["srtext"]
+        if srid < 910000:  # 标准 EPSG，pyproj 兜底
+            try:
+                from pyproj import CRS
+                return CRS.from_epsg(srid).to_wkt()
+            except Exception:
+                pass
+    if detected_crs and "PROJCS" in detected_crs:
+        try:
+            from pyproj import CRS
+            CRS.from_wkt(detected_crs)  # 验证合法性，非法 WKT 不传给 fiona（避免 500）
+            return detected_crs
+        except Exception:
+            pass
+    return None
+
+
+def _run_export_sync(func, *args):
+    """在线程池执行同步导出函数，避免阻塞 FastAPI 事件循环。"""
+    import asyncio
+    import functools
+    loop = asyncio.get_running_loop()
+    return loop.run_in_executor(None, functools.partial(func, *args))
+
+
+@router.get("/data/{file_id}/download", summary="下载原始文件 / 导出特征数据")
 async def download_file(
     file_id: str,
+    format: str | None = Query(None, description="导出格式: geojson/shp/gpkg/csv/mdb"),
     db: AsyncSession = Depends(get_db),
     api_key: ApiKey = Depends(authenticated),
 ):
+    """下载文件内容。
+
+    v2.19.0 语义（下载 → 导出）：
+    - 未显式传 `format` 且记录留有原始字节（file_data）→ 返回原始文件（向后兼容）；
+    - 其余情况：按 stored_file_id 聚合三张特征分区表，实时导出为
+      geojson / shp(zip) / gpkg / csv / mdb（MDB 分层 Access 库）。
+    - ZIP 壳（is_archive）→ 400 提示展开；无原始字节且无特征 → 410。
+    """
+    from urllib.parse import quote
+
+    from app.services.export_service import (
+        _safe_stem,
+        export_csv,
+        export_gpkg,
+        export_mdb,
+        export_shapefile_zip,
+    )
+    from app.services.feature_store import load_file_features_geojson
+
     result = await db.execute(
         select(StoredFile).where(
             StoredFile.id == file_id,
@@ -1658,22 +1715,75 @@ async def download_file(
     sf = result.scalar_one_or_none()
     if not sf:
         raise HTTPException(status_code=404, detail="文件不存在或无权限访问")
-    # 【优化#5】上传文件仅做提取，不留存原始字节
-    if not sf.file_data:
+
+    fmt = (format or "geojson").lower()
+    if fmt not in _EXPORT_FORMATS:
+        raise HTTPException(
+            status_code=400,
+            detail="不支持的导出格式: 可选 geojson / shp / gpkg / csv / mdb",
+        )
+
+    # ── 分支 1：未显式指定格式且留原始字节 → 下载原始文件（向后兼容）──────
+    if not format and sf.file_data:
+        encoded_name = quote(sf.original_name)
+        return Response(
+            content=sf.file_data,
+            media_type=sf.content_type,
+            headers={
+                "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_name}",
+                "Content-Length": str(sf.file_size),
+            },
+        )
+
+    # ── 分支 2：导出管线 ────────────────────────────────────────────────────
+    if sf.is_archive:
+        raise HTTPException(
+            status_code=400,
+            detail="压缩包无独立特征数据，请展开后对内部文件导出",
+        )
+
+    features = await load_file_features_geojson(db, sf.id)
+    if not features:
         raise HTTPException(
             status_code=410,
-            detail="原始文件数据已清理（仅做数据入库），无法下载。请重新上传。",
+            detail="原始文件数据未留存且无可导出要素，请重新上传",
         )
-    # 中文文件名须用 RFC 5987 filename*（UTF-8 percent 编码），
-    # 否则 latin-1 编码失败会导致下载报错/文件名乱码（DOC/DOCX 偶发失效根因之一）
-    from urllib.parse import quote
-    encoded_name = quote(sf.original_name)
+    payload = json.dumps(
+        {"type": "FeatureCollection", "features": features},
+        ensure_ascii=False,
+    ).encode("utf-8")
+    srid = sf.detected_crs_srid or 4326
+    stem = _safe_stem(sf.original_name)
+    base = f"{stem}_epsg_{srid}"
+
+    if fmt == "geojson":
+        # 复用转换结果的 CRS 声明逻辑（自定义 SRID 写 VCS-CUSTOM 命名空间）
+        from app.api.v1.spatial import _inject_crs_member
+        body = await _run_export_sync(_inject_crs_member, payload, srid)
+        media_type, filename = "application/geo+json", f"{stem}_epsg_{srid}.geojson"
+    elif fmt == "shp":
+        wkt = await _resolve_export_wkt(db, srid, sf.detected_crs)
+        body = await _run_export_sync(export_shapefile_zip, payload, wkt, base)
+        media_type, filename = "application/zip", f"{base}.zip"
+    elif fmt == "gpkg":
+        wkt = await _resolve_export_wkt(db, srid, sf.detected_crs)
+        body = await _run_export_sync(export_gpkg, payload, wkt, base)
+        media_type, filename = (
+            "application/geopackage+sqlite3", f"{base}.gpkg",
+        )
+    elif fmt == "mdb":
+        body = await _run_export_sync(export_mdb, payload, base)
+        media_type, filename = "application/msaccess", f"{base}.mdb"
+    else:  # csv
+        body = await _run_export_sync(export_csv, payload, base)
+        media_type, filename = "text/csv; charset=utf-8", f"{base}.csv"
+
     return Response(
-        content=sf.file_data,
-        media_type=sf.content_type,
+        content=body,
+        media_type=media_type,
         headers={
-            "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_name}",
-            "Content-Length": str(sf.file_size),
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+            "Content-Length": str(len(body)),
         },
     )
 
