@@ -1,4 +1,4 @@
-"""坐标转换结果导出服务 — 支持 GeoJSON / Shapefile(zip 打包) / GeoPackage / MDB / CSV。
+"""坐标转换结果导出服务 — 支持 GeoJSON / Shapefile(zip 打包) / GeoPackage / MDB / CSV / File Geodatabase。
 
 用 fiona(GDAL/OGR) 将 `transform_results.output_data`(GeoJSON FeatureCollection)
 实时导出为不同 GIS 格式。核心动机：GeoJSON(RFC 7946) 的 `crs` 成员**无法原生表达
@@ -23,9 +23,10 @@ from __future__ import annotations
 import io
 import json
 import logging
+import math
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +78,46 @@ def _build_schema(feats: list[dict]) -> tuple[dict, int]:
                 props_schema[k] = "str"  # dbf bool 不稳定，统一按 str
             elif isinstance(v, int):
                 props_schema[k] = "int"
+            elif isinstance(v, float):
+                props_schema[k] = "float"
+            else:
+                props_schema[k] = "str"
+    if geom_type is None:
+        raise ValueError("无法从转换结果推导几何类型")
+    schema = {
+        "geometry": geom_type,
+        "properties": props_schema or {"fid": "int"},
+    }
+    return schema, len(props_schema)
+
+
+def _build_gdb_schema(feats: list[dict]) -> tuple[dict, int]:
+    """推导 OpenFileGDB 专用 schema——int 溢出(>32-bit)列映射 int64。
+
+    v2.19.5：ArcGIS 个人地理数据库(.mdb) 被 Pro 废止，改产 File Geodatabase。
+    OpenFileGDB 驱动原生支持 Integer64（esriFieldTypeInteger64），大整数
+    （如地籍编号 1100230546425258）不会像 mdb 那样需要转文本保整；
+    但 fiona 的 "int" 映射 Integer32，必须显式升级为 "int64" 防溢出。
+    各层独立构建 schema（FGD 每 Feature Class 单几何类型），返回值与
+    _build_schema 相同。
+    """
+    geom_type = None
+    props_schema: dict[str, str] = {}
+    for feat in feats:
+        g = (feat.get("geometry") or {}).get("type")
+        if g in _ALLOWED_GEOM:
+            geom_type = geom_type or g
+        for k, v in _scalar_props(feat.get("properties") or {})[0].items():
+            if k in props_schema:
+                # 跨行合并：任一值超 32-bit → 升级 int64（与 _merge_access_type 同思路）
+                if props_schema[k] == "int" and isinstance(v, int) \
+                        and not -(2**31) <= v < 2**31:
+                    props_schema[k] = "int64"
+                continue
+            if isinstance(v, bool):
+                props_schema[k] = "str"
+            elif isinstance(v, int):
+                props_schema[k] = "int64" if not -(2**31) <= v < 2**31 else "int"
             elif isinstance(v, float):
                 props_schema[k] = "float"
             else:
@@ -252,6 +293,127 @@ def export_gpkg(output_data: bytes, wkt: str | None, stem: str) -> bytes:
                     dst.writerecords(records)
                 zf.write(gpkg_path, arcname=f"{base}_{gtype}.gpkg")
         return buf.getvalue()
+
+
+def export_gdb(output_data: bytes, wkt: str | None, stem: str) -> bytes:
+    """用 fiona 写 File Geodatabase（`.gdb` 目录）并打包为 zip。
+
+    v2.19.5：ArcGIS Pro **不支持**个人地理数据库(.mdb)，官方只提供
+    Convert Personal Geodatabase 转换工具；本机 GDAL 3.6+ 的 OpenFileGDB
+    驱动原生支持**创建/写入** File Geodatabase（无 arcpy 依赖）。
+    File Geodatabase 是 ArcGIS Pro 的直接原生格式：解压 zip 后
+    在 Pro 中「添加数据 → 文件夹 → *.gdb」即可显示图形。
+
+    结构语义：
+    - 按 `layer_name` 分组 → 每个图层一个 Feature Class（名 `lyr_<layer>`，
+      与 MDB 表名同规则）；同层混合几何类型 → 追加 `_<Type>` 后缀拆分。
+    - CRS：经 `crs_wkt` 传入（自定义投影 PROJCS 完整保留，与 shp/gpkg 一致）。
+    - 属性：全部标量保留原始中文列名；大整数列升级 int64 保整。
+    - 返回 zip：根目录 `{base}.gdb/`，内含 gdbtable/系统表文件。
+    """
+    import fiona
+    import tempfile, os
+
+    feats = _iter_features(output_data)
+    base = _safe_stem(stem)
+
+    # 分组：(layer, gtype) → 要素列表；layer_name 是表维度列，不单列（同 mdb）
+    groups: dict[tuple[str, str], list[dict]] = {}
+    for f in feats:
+        props, _ = _scalar_props(f.get("properties") or {})
+        layer = props.pop("layer_name", None) or ""
+        f = {**f, "properties": props}
+        gtype = (f.get("geometry") or {}).get("type") or "None"
+        groups.setdefault((str(layer), gtype), []).append(f)
+
+    # 每 layer 内几何类型数：同层多类型需加后缀
+    per_layer_geom: dict[str, set[str]] = {}
+    for (layer, gtype) in groups:
+        per_layer_geom.setdefault(layer, set()).add(gtype)
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        gdb_path = os.path.join(td, base + ".gdb")
+        layer_names: list[str] = []
+        for (layer, gtype), sub in groups.items():
+            fc_name = _safe_table_name(layer)
+            if len(per_layer_geom.get(layer, set())) > 1:
+                fc_name = f"{fc_name}_{gtype}"
+            schema, _ = _build_gdb_schema(sub)
+            records = _fiona_records(sub, schema.get("properties") or {})
+            x_origin, y_origin = _gdb_origin(sub)
+            kwargs = {
+                "driver": "OpenFileGDB", "schema": schema, "layer": fc_name,
+                # Integer64 需 Pro 3.2+ 目标版本，否则大整数降级 Float64 丢精度
+                "TARGET_ARCGIS_VERSION": "ARCGIS_PRO_3_2_OR_LATER",
+                # 坐标网格原点取该组要素最小值（见 _gdb_origin 注释）
+                "XORIGIN": str(x_origin), "YORIGIN": str(y_origin),
+            }
+            if wkt:
+                kwargs["crs_wkt"] = wkt
+            # 实测：OpenFileGDB 对已存在数据集以 "w" 打开是**追加**语义
+            # （各 layer 共存）；"a" 模式反而报 NULL pointer error（同 v2.19.1
+            # GPKG 追加问题）。首层创建数据集，后续层追加到同一 .gdb。
+            # CHECK_WITH_INVERT_PROJ=False：OpenFileGDB 写入多边形/线时会对
+            # 每个点做逆向投影域校验（EPSG 投影坐标如 CGCS2000 3°带常被误判
+            # "Point outside of projection domain"），关闭收敛校验（同 gdalwarp
+            # #4934 处理）；ESA 域检查不影响 ArcGIS 打开。
+            with fiona.Env(CHECK_WITH_INVERT_PROJ=False):
+                with fiona.open(gdb_path, "w", **kwargs) as dst:
+                    dst.writerecords(records)
+            layer_names.append(fc_name)
+
+        # 打包 zip：根目录 base.gdb/
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for root, _dirs, files in os.walk(gdb_path):
+                for fn in files:
+                    fp = os.path.join(root, fn)
+                    arc = os.path.join(base + ".gdb", os.path.relpath(fp, gdb_path))
+                    zf.write(fp, arcname=arc.replace("\\", "/"))
+    return buf.getvalue()
+
+
+def _gdb_origin(features: list[dict]) -> tuple[int, int]:
+    """为 OpenFileGDB 坐标网格计算安全原点（XORIGIN/YORIGIN）。
+
+    OpenFileGDB/GDB 把坐标编码为相对网格原点的正整数偏移：
+    `int((coord - origin) * scale)`，要求 `coord >= origin`，否则
+    （Project-CRS 或地理 CRS 默认 origin≈-400）出现负坐标（如 AutoCAD
+    图纸坐标拼接后 x/y 可为负）直接报
+    `GDAL Error: Cannot encode Y value.`（写层中断、导出失败）。
+
+    ArcGIS 建库时自动把原点设到数据范围外；OpenFileGDB 创建选项
+    XORIGIN/YORIGIN 即对应此网格原点。这里取该组要素坐标最小值外扩
+    一个整数（向下取整 -1），保证全部坐标落在网格正半区。
+
+    2D 坐标即够；3D 的 Z/M 有独立 ZORIGIN/MORIGIN（默认 -100000，
+    高程/横距在该范围内无需调整；若异常仍由 fiona 原生报错暴露）。
+    """
+    min_x = min_y = None
+    for f in features:
+        g = f.get("geometry") or {}
+        c = g.get("coordinates")
+        if not c:
+            continue
+        for pt in _walk_coords(c):
+            x, y, *_ = pt
+            if min_x is None or x < min_x:
+                min_x = x
+            if min_y is None or y < min_y:
+                min_y = y
+    if min_x is None:
+        return 0, 0
+    return math.floor(min_x) - 1, math.floor(min_y) - 1
+
+
+def _walk_coords(obj) -> Iterable[tuple]:
+    """递归遍历 GeoJSON coordinates，产出最底层坐标元组（x, y[, z]）。"""
+    if isinstance(obj, (list, tuple)):
+        if obj and isinstance(obj[0], (int, float)):
+            yield tuple(obj)
+        else:
+            for child in obj:
+                yield from _walk_coords(child)
 
 
 def _safe_stem(name: str) -> str:

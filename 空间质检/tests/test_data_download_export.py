@@ -299,6 +299,193 @@ class TestExportCsv:
         assert "道路" in csv_text
 
 
+# ── v2.19.5：File Geodatabase (.gdb) 导出 ──────────────────────────────────
+
+class TestExportGdb:
+    """export_gdb：OpenFileGDB(GDAL 3.6+) 写 .gdb 目录 → zip 交付。
+
+    File Geodatabase 是 ArcGIS Pro 原生格式（Pro 不支持个人地理数据库 .mdb），
+    用 GDAL 的 OpenFileGDB 驱动纯 Python 写入（无 arcpy 依赖）。
+    """
+
+    # 可复用的 CRS WKT（EPSG:4527 投影，测试坐标系往返）；
+    # 用 pyproj 生成标准 GDAL WKT——生产环境来自 spatial_ref_sys.srtext
+    WKT4527 = None
+
+    def _wkt4527(self) -> str:
+        if TestExportGdb.WKT4527 is None:
+            from pyproj import CRS
+            TestExportGdb.WKT4527 = CRS.from_epsg(4527).to_wkt()
+        return TestExportGdb.WKT4527
+
+    def _unzip_to_tmp(self, blob: bytes) -> str:
+        """把 export_gdb 的 zip 解压到临时目录，返回 .gdb 目录路径。"""
+        import tempfile, zipfile, io
+        td = tempfile.mkdtemp(prefix="vcs_gdb_test_")
+        with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+            zf.extractall(td)
+        gdb_dirs = [os.path.join(td, n) for n in os.listdir(td) if n.endswith(".gdb")]
+        assert len(gdb_dirs) == 1, gdb_dirs
+        return gdb_dirs[0]
+
+    def test_export_gdb_layered_feature_classes(self):
+        """点层 + 面层 → .gdb 内两个 Feature Class，fiona 读回要素/几何。
+
+        注意：投影 CRS 下多边形坐标也必须是合法投影坐标（OpenFileGDB 写入
+        默认带 CHECK_WITH_INVERT_PROJ 域校验，非法域坐标会触发
+        "Point outside of projection domain"）。
+        """
+        from app.services.export_service import export_gdb
+        fc = _fc([
+            _feat({"type": "Point", "coordinates": [418000.0, 3280000.0]},
+                  "道路", kind="Q"),
+            _feat({"type": "Polygon",
+                   "coordinates": [[[418000.0, 3280000.0], [418100.0, 3280000.0],
+                                    [418100.0, 3280100.0], [418000.0, 3280000.0]]]},
+                  "用地", kind="A"),
+        ])
+        import json
+        blob = export_gdb(json.dumps(fc).encode(), self._wkt4527(), "测试导出")
+        gdb = self._unzip_to_tmp(blob)
+        import fiona
+        with fiona.open(gdb) as src:
+            layer_names = sorted(fiona.listlayers(gdb))
+            assert layer_names == ["lyr_用地", "lyr_道路"], layer_names
+            with fiona.open(gdb, layer="lyr_道路") as lyr:
+                assert len(lyr) == 1
+                feat = next(iter(lyr))
+                assert feat["geometry"]["type"] == "Point"
+                assert feat["properties"]["kind"] == "Q"
+            with fiona.open(gdb, layer="lyr_用地") as lyr:
+                assert len(lyr) == 1
+                # OpenFileGDB 存储 Polygon 为 MultiPolygon（OGR 行为）
+                assert next(iter(lyr))["geometry"]["type"] == "MultiPolygon"
+                # layer_name 是表维度列，不冗余进属性
+                assert "layer_name" not in lyr.schema["properties"]
+
+    def test_export_gdb_mixed_geometry_same_layer(self):
+        """同一 layer 内点+线混合 → 按几何类型拆两个 Feature Class。"""
+        from app.services.export_service import export_gdb
+        fc = _fc([
+            _feat({"type": "Point", "coordinates": [1, 2]}, "混合", k=1),
+            _feat({"type": "LineString", "coordinates": [[0, 0], [5, 5]]},
+                  "混合", k=2),
+        ])
+        import json
+        blob = export_gdb(json.dumps(fc).encode(), None, "mix")
+        gdb = self._unzip_to_tmp(blob)
+        import fiona
+        with fiona.open(gdb) as src:
+            layer_names = sorted(fiona.listlayers(gdb))
+            assert layer_names == ["lyr_混合_LineString", "lyr_混合_Point"], layer_names
+
+    def test_export_gdb_negative_coords(self):
+        """负坐标（AutoCAD 图纸坐标，坐标含负数）可正常写入。
+
+        回归 v2.19.5：OpenFileGDB 默认网格原点 XORIGIN/YORIGIN 为 0/负偏置，
+        负坐标触发 "Cannot encode Y value" 写层中断。export_gdb 按数据 bbox
+        自动计算原点后，图纸坐标（如 DWG -10665~13548 范围）可正常落盘。
+        """
+        from app.services.export_service import export_gdb
+        fc = _fc([
+            _feat({"type": "Point", "coordinates": [13548.9, -10665.3]},
+                  "图纸", k=1),
+            _feat({"type": "Polygon",
+                   "coordinates": [[[-10890.2, -10667.7], [13607.1, -10667.7],
+                                    [13607.1, 13550.6], [-10890.2, -10667.7]]]},
+                  "图纸", k=2),
+        ])
+        import json
+        blob = export_gdb(json.dumps(fc).encode(), None, "dwg_neg")
+        gdb = self._unzip_to_tmp(blob)
+        import fiona
+        with fiona.open(gdb) as src:
+            layer_names = sorted(fiona.listlayers(gdb))
+            assert layer_names == ["lyr_图纸_Point", "lyr_图纸_Polygon"], layer_names
+            # 读回验证坐标保真（MultiPolygon 壳坐标与写入一致）
+            with fiona.open(gdb, layer="lyr_图纸_Polygon") as lyr:
+                coords = next(iter(lyr))["geometry"]["coordinates"]
+                flat = []
+                def _walk(o):
+                    if isinstance(o, (int, float)):
+                        flat.append(o)
+                    elif isinstance(o, (list, tuple)):
+                        for i in o:
+                            _walk(i)
+                _walk(coords)
+                # 坐标经 GDB 网格量化（默认 1e-9 弧度 / 1e-4 米）存在
+                # 1e-12 级浮点残差，属正常（ArcGIS 打开无感知）
+                assert min(flat) == pytest.approx(-10890.2, abs=1e-6), min(flat)
+                assert max(flat) == pytest.approx(13607.1, abs=1e-6), max(flat)
+
+    def test_export_gdb_no_layer_fallback(self):
+        """无 layer_name 属性 → 单一 features Feature Class。"""
+        from app.services.export_service import export_gdb
+        fc = _fc([
+            {"type": "Feature", "geometry": {"type": "Point",
+                                             "coordinates": [1, 2]},
+             "properties": {}},
+        ])
+        import json
+        blob = export_gdb(json.dumps(fc).encode(), None, "nolayer")
+        gdb = self._unzip_to_tmp(blob)
+        import fiona
+        with fiona.open(gdb) as src:
+            assert fiona.listlayers(gdb) == ["features"]
+
+    def test_export_gdb_crs_roundtrip(self):
+        """传入 WKT → Feature Class 的 CRS 可读回且含投影定义。"""
+        from app.services.export_service import export_gdb
+        fc = _fc([_feat({"type": "Point", "coordinates": [418000.0, 3280000.0]},
+                        "A", name="测")])
+        import json
+        blob = export_gdb(json.dumps(fc).encode(), self._wkt4527(), "crs_test")
+        gdb = self._unzip_to_tmp(blob)
+        import fiona
+        with fiona.open(gdb, layer="lyr_A") as lyr:
+            crs = lyr.crs
+            wkt = lyr.crs_wkt or ""
+            assert crs.to_epsg() == 4527 or "CGCS2000" in wkt, (crs, wkt[:200])
+            assert "PROJCS" in wkt
+
+    def test_export_gdb_bigint_preserved(self):
+        """大整数属性（地籍编号 1100230546425258）以 int64 保整回读。"""
+        from app.services.export_service import export_gdb
+        props = {
+            "layer_name": "大整数",
+            "单元编号": 1100230546425258,
+            "面积": 81546.82743997556,
+            "状态": "历史",
+        }
+        fc = _fc([_feat({"type": "Point", "coordinates": [1, 2]}, "大整数",
+                        **props)])
+        import json
+        blob = export_gdb(json.dumps(fc).encode(), None, "bigint")
+        gdb = self._unzip_to_tmp(blob)
+        import fiona
+        with fiona.open(gdb, layer="lyr_大整数") as lyr:
+            # OpenFileGDB 经 TARGET_ARCGIS_VERSION=PRO_3_2 存 Integer64；
+            # fiona 读回 schema 类型显示 "int"（64-bit 已无损）
+            assert lyr.schema["properties"]["单元编号"] == "int", lyr.schema
+            feat = next(iter(lyr))
+            assert feat["properties"]["单元编号"] == 1100230546425258
+            assert feat["properties"]["状态"] == "历史"
+            # layer_name 是表维度列，不应冗余出现在属性中
+            assert "layer_name" not in lyr.schema["properties"]
+
+    def test_export_gdb_zip_structure(self):
+        """zip 根含 <base>.gdb/ 目录与 gdbtable/gdb 系统文件。"""
+        from app.services.export_service import export_gdb
+        fc = _fc([_feat({"type": "Point", "coordinates": [1, 2]}, "A")])
+        import json, zipfile, io
+        blob = export_gdb(json.dumps(fc).encode(), None, "结构测试")
+        with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+            names = zf.namelist()
+        assert any(n.startswith("结构测试.gdb/") for n in names), names[:10]
+        assert any(n.endswith(".gdbtable") for n in names), names[:10]
+        assert any(n.endswith("gdb") for n in names), names[:10]  # gdb 系统目录
+
+
 # ── v2.19.1：混合几何类型分组导出 ──────────────────────────────────────────
 
 class TestMixedGeometryExport:
@@ -510,6 +697,21 @@ class TestDownloadExportEndpoint:
         assert resp.status_code == 200, resp.text
         assert resp.content[:1] == b"\x00"
         assert "application/msaccess" in resp.headers.get("content-type", "")
+
+    async def test_export_gdb(self, client, _file_with_point_feature):
+        """format=gdb → 200，zip 内含 .gdb 目录（ArcGIS Pro 原生格式）。"""
+        fid, raw = _file_with_point_feature["id"], _file_with_point_feature["key"]
+        resp = await client.get(
+            f"/api/v1/data/{fid}/download?format=gdb",
+            headers={"X-API-Key": raw},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.content[:2] == b"PK"  # zip magic
+        assert "application/zip" in resp.headers.get("content-type", "")
+        assert "gdb" in resp.headers.get("content-disposition", "")
+        import zipfile, io
+        names = zipfile.ZipFile(io.BytesIO(resp.content)).namelist()
+        assert any(n.endswith(".gdbtable") for n in names), names[:10]
 
     async def test_export_csv(self, client, _file_with_point_feature):
         fid, raw = _file_with_point_feature["id"], _file_with_point_feature["key"]

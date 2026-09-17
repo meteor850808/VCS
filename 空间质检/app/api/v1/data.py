@@ -1643,7 +1643,7 @@ async def get_file_structure(
     )
 
 
-_EXPORT_FORMATS = {"geojson", "shp", "gpkg", "csv", "mdb"}
+_EXPORT_FORMATS = {"geojson", "shp", "gpkg", "csv", "mdb", "gdb"}
 
 
 async def _resolve_export_wkt(db, srid: int | None, detected_crs: str | None) -> str | None:
@@ -1683,7 +1683,7 @@ def _run_export_sync(func, *args):
 @router.get("/data/{file_id}/download", summary="下载原始文件 / 导出特征数据")
 async def download_file(
     file_id: str,
-    format: str | None = Query(None, description="导出格式: geojson/shp/gpkg/csv/mdb"),
+    format: str | None = Query(None, description="导出格式: geojson/shp/gpkg/csv/mdb/gdb"),
     db: AsyncSession = Depends(get_db),
     api_key: ApiKey = Depends(authenticated),
 ):
@@ -1700,6 +1700,7 @@ async def download_file(
     from app.services.export_service import (
         _safe_stem,
         export_csv,
+        export_gdb,
         export_gpkg,
         export_mdb,
         export_shapefile_zip,
@@ -1720,7 +1721,7 @@ async def download_file(
     if fmt not in _EXPORT_FORMATS:
         raise HTTPException(
             status_code=400,
-            detail="不支持的导出格式: 可选 geojson / shp / gpkg / csv / mdb",
+            detail="不支持的导出格式: 可选 geojson / shp / gpkg / csv / mdb / gdb",
         )
 
     # ── 分支 1：未显式指定格式且留原始字节 → 下载原始文件（向后兼容）──────
@@ -1778,6 +1779,11 @@ async def download_file(
         elif fmt == "mdb":
             body = await _run_export_sync(export_mdb, payload, base)
             media_type, filename = "application/msaccess", f"{base}.mdb"
+        elif fmt == "gdb":
+            wkt = await _resolve_export_wkt(db, srid, sf.detected_crs)
+            body = await _run_export_sync(export_gdb, payload, wkt, base)
+            # 目录格式统一 zip 交付（解压后 *.gdb 目录可直接拖入 ArcGIS Pro）
+            media_type, filename = "application/zip", f"{base}_gdb.zip"
         else:  # csv
             body = await _run_export_sync(export_csv, payload, base)
             media_type, filename = "text/csv; charset=utf-8", f"{base}.csv"
