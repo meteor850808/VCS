@@ -88,6 +88,178 @@ class TestExportMdb:
                 os.remove(path)
 
 
+class TestExportAccessLiteral:
+    """v2.19.3：Access 长文本不能参数绑定（HYC00/106），改内联字面量转义。"""
+
+    def test_literal_scalars(self):
+        from app.services.export_service import _access_literal
+        assert _access_literal(None) == "NULL"
+        assert _access_literal(True) == "1"
+        assert _access_literal(False) == "0"
+        assert _access_literal(7) == "7"
+        assert _access_literal(1.5) == "1.5"
+        assert _access_literal("abc") == "'abc'"
+
+    def test_literal_escapes_single_quote(self):
+        from app.services.export_service import _access_literal
+        assert _access_literal("O'Brien") == "'O''Brien'"
+
+    def test_literal_long_text(self):
+        from app.services.export_service import _access_literal
+        long = "x" * 10_000
+        lit = _access_literal(long)
+        assert lit == "'" + long + "'"  # 长文本内联（参数绑定会 HYC00）
+
+    def test_merge_access_type(self):
+        from app.services.export_service import (
+            _ACCESS_DOUBLE, _ACCESS_INT, _ACCESS_MEMO, _merge_access_type,
+        )
+        assert _merge_access_type(_ACCESS_INT, 1) == _ACCESS_INT
+        assert _merge_access_type(_ACCESS_INT, 1.5) == _ACCESS_DOUBLE
+        assert _merge_access_type(_ACCESS_DOUBLE, 3) == _ACCESS_DOUBLE
+        assert _merge_access_type(_ACCESS_INT, "abc") == _ACCESS_MEMO
+        assert _merge_access_type(_ACCESS_MEMO, 5) == _ACCESS_MEMO
+        assert _merge_access_type(_ACCESS_DOUBLE, "5") == _ACCESS_MEMO
+
+    def test_scalar_sql_type_bigint_to_memo(self):
+        # v2.19.3：Access INTEGER 为 32-bit，超范围（地籍编号）必须转文本列
+        from app.services.export_service import (
+            _ACCESS_INT, _ACCESS_MEMO, _scalar_sql_type,
+        )
+        assert _scalar_sql_type(2**31 - 1) == _ACCESS_INT
+        assert _scalar_sql_type(2**31) == _ACCESS_MEMO
+        assert _scalar_sql_type(-2**31) == _ACCESS_INT
+        assert _scalar_sql_type(-2**31 - 1) == _ACCESS_MEMO
+        assert _scalar_sql_type(11_0023_0546_425258) == _ACCESS_MEMO
+
+    def test_export_mdb_bigint_preserved(self):
+        # 真实 Access 回读：大整数以 MEMO 文本保整，不回退 DOUBLE 丢精度
+        import pyodbc
+        from app.services.export_service import export_mdb
+        props = {
+            "layer_name": "大整数",
+            "单元编号": 1100230546425258,
+            "面积": 81546.82743997556,
+            "状态": "历史",
+        }
+        fc = _fc([_feat({"type": "Point", "coordinates": [1, 2]}, "大整数",
+                        **props)])
+        blob = export_mdb(json.dumps(fc).encode(), "t")
+        import tempfile
+        p = tempfile.mktemp(suffix=".mdb")
+        with open(p, "wb") as f:
+            f.write(blob)
+        try:
+            conn = pyodbc.connect(
+                r"DRIVER={Microsoft Access Driver (*.mdb, *.accdb)};DBQ=" + p)
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT [f_单元编号], [f_面积], [f_状态] FROM [lyr_大整数]")
+            rows = cur.fetchall()
+            conn.close()
+            assert rows[0][0] == "1100230546425258", f"大整数保整失败: {rows[0][0]!r}"
+            assert abs(rows[0][1] - 81546.82743997556) < 1e-6
+            assert rows[0][2] == "历史"
+        finally:
+            os.remove(p)
+
+    def test_export_mdb_uses_inline_literals(self, monkeypatch):
+        """INSERT 必须为内联字面量（无 '?' 参数占位），长文本含 ''' 转义。"""
+        import sys
+        from unittest.mock import MagicMock
+
+        import app.services.export_service as es
+        def _fake_create(path):
+            open(path, "wb").write(b"\x00")
+        monkeypatch.setattr(es, "_create_empty_mdb", _fake_create)
+
+        fake_pyodbc = MagicMock()
+        fake_cur = fake_pyodbc.connect.return_value.cursor.return_value
+        monkeypatch.setitem(sys.modules, "pyodbc", fake_pyodbc)
+
+        long_attr = "线" * 4000  # 超 Access 参数绑定限制的长文本
+        fc = _fc([
+            _feat({"type": "Point", "coordinates": [121.47, 31.23]},
+                  "道路", note="O'Reilly", desc=long_attr),
+        ])
+        es.export_mdb(json.dumps(fc).encode(), "t")
+
+        sqls = [c.args[0] for c in fake_cur.execute.call_args_list]
+        insert_sql = next(s for s in sqls if s.strip().upper().startswith("INSERT"))
+        assert "?" not in insert_sql
+        assert "O''Reilly" in insert_sql          # 单引号转义
+        assert "'" + long_attr + "'" in insert_sql  # 长文本内联
+        create_sql = next(s for s in sqls if "CREATE TABLE" in s)
+        assert "[f_note]" in create_sql and "[f_desc]" in create_sql
+        assert "[f_desc] MEMO" in create_sql
+
+
+class TestShpAsciiFields:
+    """v2.19.3：shapefile .dbf 列名仅允许 ASCII≤10 —— GDB 中文列名映射。"""
+
+    def test_field_map_chinese_names(self):
+        from app.services.export_service import _shapefile_field_map
+        pmap = _shapefile_field_map(["地块名称(项目名称)", "REMARKS", "VERSION"])
+        names = list(pmap.values())
+        for n in names:
+            assert n.isascii() and len(n) <= 10
+        # 稳定可复现
+        assert _shapefile_field_map(["地块名称(项目名称)", "REMARKS", "VERSION"]) == pmap
+
+    def test_field_map_conflict_dedup(self):
+        from app.services.export_service import _shapefile_field_map
+        pmap = _shapefile_field_map(["NameAAA", "nameaaa", "NameAAAB"])
+        names = list(pmap.values())
+        assert len(set(n.lower() for n in names)) == len(names)  # 无冲突
+
+    def test_field_map_all_chinese_fallback(self):
+        from app.services.export_service import _shapefile_field_map
+        pmap = _shapefile_field_map(["地块", "道路", "用地"])
+        names = list(pmap.values())
+        assert names == ["F1", "F2", "F3"]
+
+    def test_export_shapefile_sanitizes_columns(self, monkeypatch):
+        """export_shapefile_zip 传给 fiona 的 schema/记录列名必须全 ASCII。"""
+        import sys
+        from unittest.mock import MagicMock
+
+        import app.services.export_service as es
+
+        captured = {}
+
+        class FakeDst:
+            def __init__(self, path, mode, **kwargs):
+                captured["schema"] = kwargs.get("schema")
+                captured["records"] = None
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def writerecords(self, records):
+                captured["records"] = records
+
+        fake_fiona = MagicMock()
+        fake_fiona.open = FakeDst
+        monkeypatch.setitem(sys.modules, "fiona", fake_fiona)
+
+        fc = _fc([
+            _feat({"type": "Polygon",
+                   "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]]},
+                  "地块", **{"地块名称(项目名称)": "C06-0203", "REMARKS": "ok"}),
+        ])
+        es.export_shapefile_zip(json.dumps(fc).encode(), None, "t")
+
+        for col in captured["schema"]["properties"]:
+            assert col.isascii() and len(col) <= 10
+        # 记录键与 schema 对齐
+        rec_props = captured["records"][0]["properties"]
+        assert set(rec_props) <= set(captured["schema"]["properties"])
+        assert "地块名称(项目名称)" not in rec_props
+
+
 class TestExportCsv:
     """export_csv：CSV 文本含表头与要素行（几何 → WKT）。"""
 

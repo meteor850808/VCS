@@ -90,12 +90,51 @@ def _build_schema(feats: list[dict]) -> tuple[dict, int]:
     return schema, len(props_schema)
 
 
-def _fiona_records(feats: list[dict], schema_props: dict) -> list[dict]:
-    """把 GeoJSON Feature 列表转成 fiona write 记录（含简化属性 + fid）。"""
+def _shapefile_field_map(orig_names: list[str]) -> dict[str, str]:
+    """原始属性名 → DBF 合法 ASCII 列名（≤10 字符，去重）。
+
+    v2.19.3：Shapefile 的 .dbf 字段名仅允许 ASCII（且 ≤10 字符），GDB/DWG
+    提取特征常带中文列名（如「地块名称(项目名称)」），原样写入时 GDAL
+    报错且错误消息含 GBK 字节导致 fiona 解码崩溃（UnicodeDecodeError）。
+    中文/长列名映射为稳定 ASCII 名（保留 ASCII 片段，冲突加序号）；
+    csv/mdb/gpkg 不受此限，保留原始列名。
+    """
+    used: set[str] = set()
+    out: dict[str, str] = {}
+    for i, name in enumerate(orig_names):
+        base = "".join(c for c in name if c.isascii() and (c.isalnum() or c == "_"))
+        base = base.strip("_")[:8] or f"F{i + 1}"
+        cand, k = base, 1
+        while cand.lower() in used:
+            cand = f"{base[:7]}{k}"
+            k += 1
+        used.add(cand.lower())
+        out[name] = cand
+    return out
+
+
+def _build_shapefile_schema(feats: list[dict]) -> tuple[dict, dict[str, str]]:
+    """shapefile 专用：建 schema + 返回 原名→ASCII 列名 映射。"""
+    schema, _ = _build_schema(feats)
+    names = list(schema["properties"])
+    pmap = _shapefile_field_map(names)
+    schema["properties"] = {pmap[k]: v for k, v in schema["properties"].items()}
+    return schema, pmap
+
+
+def _fiona_records(feats: list[dict], schema_props: dict,
+                   name_map: dict[str, str] | None = None) -> list[dict]:
+    """把 GeoJSON Feature 列表转成 fiona write 记录（含简化属性 + fid）。
+
+    name_map: 原始属性名 → ASCII 列名映射（shapefile 用；其余格式传 None）。
+    """
     records = []
     for i, feat in enumerate(feats):
         props, _ = _scalar_props(feat.get("properties") or {})
-        row = dict(props)
+        if name_map:
+            row = {name_map.get(k, k): v for k, v in props.items()}
+        else:
+            row = dict(props)
         if not schema_props:
             row = {"fid": i}
         else:
@@ -146,12 +185,14 @@ def export_shapefile_zip(
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         import tempfile, os
-        with tempfile.TemporaryDirectory() as td:
+        # ignore_cleanup_errors: Windows 下 GDAL/fiona 对 .dbf 的句柄偶发
+        # 延迟释放（WinError 32 文件占用），清理失败不应让整个导出 500。
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             for gtype, sub in grouped.items():
                 suffix = "" if len(grouped) == 1 else "_" + gtype
                 shp_path = os.path.join(td, base + suffix + ".shp")
-                schema, _ = _build_schema(sub)
-                records = _fiona_records(sub, schema.get("properties") or {})
+                schema, name_map = _build_shapefile_schema(sub)
+                records = _fiona_records(sub, schema.get("properties") or {}, name_map)
                 kwargs = {
                     "driver": "ESRI Shapefile",
                     "schema": schema,
@@ -183,7 +224,7 @@ def export_gpkg(output_data: bytes, wkt: str | None, stem: str) -> bytes:
     base = _safe_stem(stem)
     grouped = _group_by_geometry(feats)
 
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         if len(grouped) == 1:
             gpkg_path = os.path.join(td, base + ".gpkg")
             gtype, sub = next(iter(grouped.items()))
@@ -265,10 +306,52 @@ def _scalar_sql_type(v) -> str:
     if isinstance(v, bool):
         return _ACCESS_TEXT
     if isinstance(v, int):
-        return _ACCESS_INT
+        # Access INTEGER 为 32-bit 有符号；超范围（地籍编号等大整数）
+        # 写入会 22018「数据类型不匹配」→ 转文本列保整。
+        if -(2**31) <= v <= 2**31 - 1:
+            return _ACCESS_INT
+        return _ACCESS_MEMO
     if isinstance(v, float):
         return _ACCESS_DOUBLE
     return _ACCESS_MEMO  # 长字符串（TEXT 上限 255 不可靠）
+
+
+_NUMERIC_TYPES = {_ACCESS_INT, _ACCESS_DOUBLE}
+
+
+def _merge_access_type(cur: str, v) -> str:
+    """合并列类型：首个值定基，后续值若与既有族冲突则升格。
+
+    - 数值族（INTEGER/DOUBLE）互通 → 统一 DOUBLE（保留小数）；
+    - 出现 str（含 None→MEMO 兜底）→ 整列 MEMO（Access 数值列写文本
+      报 22018「标准表达式数据类型不匹配」）。
+    """
+    want = _scalar_sql_type(v)
+    if cur == want:
+        return cur
+    if cur in _NUMERIC_TYPES and want in _NUMERIC_TYPES:
+        return _ACCESS_DOUBLE
+    return _ACCESS_MEMO
+
+
+def _access_literal(v, force_quote: bool = False) -> str:
+    """Access SQL 内联字面量（转义单引号）。
+
+    长文本（几何 JSON/WKT、MEMO 属性）**不能**走参数绑定：
+    Microsoft Access ODBC 驱动的 SQLBindParameter 对 >255 字节参数
+    报 HYC00「所选函数未实现」(106)。故凡可能超长的值一律拼为
+    SQL 字面量（'' 转义），短标量继续类型化字面量。
+
+    force_quote: MEMO/TEXT 列一律引号包裹——大整数（如地籍编号）
+    以数字字面量写入 MEMO 列仍可能触发 22018 类型错误，转文本保整。
+    """
+    if v is None:
+        return "NULL"
+    if isinstance(v, bool):
+        return "1" if v else "0"
+    if isinstance(v, (int, float)) and not force_quote:
+        return str(v)
+    return "'" + str(v).replace("'", "''") + "'"
 
 
 def _create_empty_mdb(path: str) -> None:
@@ -319,6 +402,9 @@ def export_mdb(output_data: bytes, stem: str = "export") -> bytes:
                             continue
                         if k not in schema_props:
                             schema_props[k] = _scalar_sql_type(v)
+                        else:
+                            # 全列扫描合并类型，避免跨行混型导致 22018
+                            schema_props[k] = _merge_access_type(schema_props[k], v)
                 cols = ["fid INTEGER", "geometry_type TEXT(24)",
                         "geometry MEMO", "geometry_wkt MEMO"]
                 for k, t in schema_props.items():
@@ -337,11 +423,23 @@ def export_mdb(output_data: bytes, stem: str = "export") -> bytes:
                         except Exception:
                             wkt_txt = None
                     props, _ = _scalar_props(f.get("properties") or {})
+                    # 各列类型序列：基础四列 + 属性列（决定字面量引号策略）
+                    col_kinds: list[str] = [_ACCESS_INT, _ACCESS_TEXT, _ACCESS_MEMO, _ACCESS_MEMO]
+                    for k in schema_props:
+                        col_kinds.append(schema_props[k])
                     vals: list = [i, gtype, geomtxt, wkt_txt]
                     for k in schema_props:
                         vals.append(props.get(k))
-                    q = ", ".join("?" * len(vals))
-                    cur.execute(f"INSERT INTO [{tname}] VALUES ({q})", vals)
+                    # 内联字面量（param 绑定对 Access 长文本 HYC00/106）；
+                    # MEMO/TEXT 列强制引号包裹（大整数数字字面量写文本列仍 22018）
+                    q = ", ".join(
+                        _access_literal(
+                            v,
+                            force_quote=kind in (_ACCESS_MEMO, _ACCESS_TEXT),
+                        )
+                        for v, kind in zip(vals, col_kinds)
+                    )
+                    cur.execute(f"INSERT INTO [{tname}] VALUES ({q})")
         finally:
             conn.close()
         with open(mdb_path, "rb") as f:
