@@ -135,7 +135,7 @@ class TestExportAccessLiteral:
     def test_export_mdb_bigint_preserved(self):
         # 真实 Access 回读：大整数以 MEMO 文本保整，不回退 DOUBLE 丢精度
         import pyodbc
-        from app.services.export_service import export_mdb
+        from app.services.export_service import export_mdb, _is_jet4_mdb
         props = {
             "layer_name": "大整数",
             "单元编号": 1100230546425258,
@@ -150,6 +150,8 @@ class TestExportAccessLiteral:
         with open(p, "wb") as f:
             f.write(blob)
         try:
+            # v2.19.4：产物必须是 Jet4 / Access 2000 格式（否则 Access 打不开）
+            assert _is_jet4_mdb(p), "导出 .mdb 不是 Jet4 格式（Access 将无法打开）"
             conn = pyodbc.connect(
                 r"DRIVER={Microsoft Access Driver (*.mdb, *.accdb)};DBQ=" + p)
             cur = conn.cursor()
@@ -160,6 +162,25 @@ class TestExportAccessLiteral:
             assert rows[0][0] == "1100230546425258", f"大整数保整失败: {rows[0][0]!r}"
             assert abs(rows[0][1] - 81546.82743997556) < 1e-6
             assert rows[0][2] == "历史"
+        finally:
+            os.remove(p)
+
+    def test_is_jet4_mdb(self):
+        """_is_jet4_mdb 识别 Jet4 头（Standard Jet DB + ver 0x01）。"""
+        import tempfile
+        from app.services.export_service import (
+            _is_jet4_mdb, export_mdb,
+        )
+        fc = _fc([_feat({"type": "Point", "coordinates": [1, 2]}, "A")])
+        p = tempfile.mktemp(suffix=".mdb")
+        with open(p, "wb") as f:
+            f.write(export_mdb(json.dumps(fc).encode(), "t"))
+        try:
+            assert _is_jet4_mdb(p) is True
+            # 空文件 / 任意字节 → False
+            with open(p, "wb") as f:
+                f.write(b"\x00" * 64)
+            assert _is_jet4_mdb(p) is False
         finally:
             os.remove(p)
 

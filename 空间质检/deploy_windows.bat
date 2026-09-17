@@ -24,7 +24,7 @@ set OLDPORT3=45680
 
 echo.
 echo ========================================
-echo   VCS v2.19.3 One-Click Deploy (Windows)
+echo   VCS v2.19.4 One-Click Deploy (Windows)
 echo   Code : %PROJECT_DIR%app
 echo   Port : %PORT%
 echo ========================================

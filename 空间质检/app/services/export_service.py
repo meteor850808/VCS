@@ -354,8 +354,66 @@ def _access_literal(v, force_quote: bool = False) -> str:
     return "'" + str(v).replace("'", "''") + "'"
 
 
+_JET4_TEMPLATE = b"Standard Jet DB"  # Jet4 / Access 2000 格式签名
+_JET4_TEMPLATE_VER = b"\x01"  # 版本字节（Access 2000）
+
+
+def _jet4_template_path() -> str | None:
+    """定位打包的 Jet4.0 空 .mdb 模板（`app/resources/empty_jet4.mdb`）。
+
+    模板来源：由 tests/fixtures 的 ArcGIS 个人地理数据库（Jet4 格式）清空
+    用户表后固化。运行时直接复制模板 + pyodbc 写入，**不经过 ADOX 建库**。
+    """
+    import os
+    import __main__ as _main
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = [
+        os.path.join(here, "resources", "empty_jet4.mdb"),
+        os.path.join(os.path.dirname(here), "resources", "empty_jet4.mdb"),
+        os.path.join(os.path.dirname(here), "tests", "fixtures", "mdb",
+                     "sample_migration.mdb"),
+    ]
+    for c in candidates:
+        if os.path.isfile(c):
+            return c
+    return None
+
+
+def _is_jet4_mdb(path: str) -> bool:
+    """快速校验：文件头 `Standard Jet DB` + 版本字节 0x01（Access 2000）。"""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(24)
+    except OSError:
+        return False
+    return (head[4:20].rstrip(b"\x00") == _JET4_TEMPLATE
+            and len(head) > 20 and head[20:21] == _JET4_TEMPLATE_VER)
+
+
 def _create_empty_mdb(path: str) -> None:
-    """用 ADOX(ACE OLEDB 12.0) 创建空 .mdb —— 文件必须不存在。"""
+    """创建空 .mdb（**Jet4 / Access 2000 格式**）。
+
+    v2.19.4：优先复制打包的 Jet4 模板 `app/resources/empty_jet4.mdb`
+    —— 直接 ADOX(ACE OLEDB 12.0) 建库在 Office ClickToRun 环境会被重定向到
+    ACE 16.0，生成的实为 **.accdb 内部结构**（头 `Standard ACE DB` + 版本 02），
+    但扩展名仍是 .mdb，Microsoft Access / ArcGIS 打开报「无法识别/不是有效数据库」。
+    模板复制免除建库，且 ACE 驱动原地读写 Jet4 库**不会升级格式**（实测头不变）。
+
+    回退链：包内模板 → tests/fixtures 夹具（若模板未打包）→ ADOX 建库（旧行为）。
+    """
+    import os
+    import shutil
+    src = _jet4_template_path()
+    if src and _is_jet4_mdb(src):
+        if src.endswith("sample_migration.mdb"):
+            # 夹具自带 Esri GDB 系统表，复制后用备份为空库
+            shutil.copy(src, path)
+            _drop_all_user_tables(path)
+        else:
+            shutil.copy(src, path)
+        if os.path.isfile(path):
+            return
+
     try:
         import win32com.client
     except ImportError as e:  # pragma: no cover - 依赖缺失路径
@@ -366,6 +424,32 @@ def _create_empty_mdb(path: str) -> None:
     cat = win32com.client.Dispatch("ADOX.Catalog")
     cat.Create("Provider=Microsoft.ACE.OLEDB.12.0;Data Source=" + path)
     cat = None  # 释放 COM
+
+
+def _drop_all_user_tables(path: str) -> None:
+    """用 pyodbc 删除模板中残留的用户表（保 MSys* 系统表），逐表容错。"""
+    import pyodbc
+    conn = pyodbc.connect(
+        r"DRIVER={Microsoft Access Driver (*.mdb, *.accdb)};DBQ=" + path,
+        autocommit=True,
+    )
+    try:
+        cur = conn.cursor()
+        for table in (
+            "GDB_ColumnInfo", "GDB_GeomColumns", "GDB_ItemRelationships",
+            "GDB_ItemRelationshipTypes", "GDB_Items", "GDB_Items_Shape_Index",
+            "GDB_ItemTypes", "GDB_ReplicaLog", "GDB_SpatialRefs",
+            "LANDSURVEY_DEMARCATE_RANGE", "LANDSURVEY_DEMARCATE_RANGE_SHAPE_Index",
+            "LANDSURVEY_DETAIL_PARCEL", "LANDSURVEY_DETAIL_PARCEL_SHAPE_Index",
+            "LANDSURVEY_PLANNING_RANGE", "LANDSURVEY_PLANNING_RANGE_SHAPE_Index",
+            "SelectedObjects", "Selections",
+        ):
+            try:
+                cur.execute(f"DROP TABLE [{table}]")
+            except Exception:
+                pass  # 已删除或不存在
+    finally:
+        conn.close()
 
 
 def export_mdb(output_data: bytes, stem: str = "export") -> bytes:

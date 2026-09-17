@@ -1,8 +1,8 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-17 · **v2.19.3 真实数据 MDB/SHP 导出三连根因修复**（用户真实 GDB 文件 `图纸_道路图纸`（srid 918073）下载导出失败排查：① MDB 长文本参数绑定 `HYC00`（Access ODBC 对 >255B 参数 SQLBindParameter 未实现 106）→ 全部改内联 SQL 字面量（`_access_literal`，单引号 `''` 转义）；② MDB 大整数（地籍编号 `1100230546425258` 超 Access INTEGER 32-bit 上限）`22018 数据类型不匹配` → `_scalar_sql_type` 超范围转 MEMO 文本列保整 + `_merge_access_type` 全列类型合并 + INSERT 按列类型强制引号；③ SHP 中文/超长属性列名（GDB 中文字段直写 dbf）触发 GDAL 报错且消息含 GBK 字节导致 fiona 解码崩溃 `UnicodeDecodeError` → `_shapefile_field_map` 生成 ASCII≤10 去重列名 + `_build_shapefile_schema`（gpkg/csv/mdb 保留中文列名）；另 shp/gpkg `TemporaryDirectory(ignore_cleanup_errors=True)` 修复导出后 .dbf 句柄占用 WinError32。真实 185 特征 + 9 特征两文件五格式直连 + HTTP 全绿，全量 1525 passed / 99.20%）
-> **当前版本**: v2.19.3 · 数据导出 v2.19.0 + 混合几何分组 v2.19.1 + 依赖补全/异常兜底 v2.19.2 + 真实数据导出根因修复 v2.19.3
+> **最后更新**: 2026-09-17 · **v2.19.4 MDB 输出格式修复：Jet4 / Access 2000**（用户反馈「MDB 生成成功但无法打开」——定位：`_create_empty_mdb` 用 ADOX(ACE OLEDB 12.0) 建库，在 Office ClickToRun 环境 `Microsoft.ACE.OLEDB.12.0` 被重定向到 ACE 16.0，生成的实为 **.accdb 内部结构**（文件头 `Standard ACE DB` + 版本字节 0x02），扩展名却是 .mdb，Microsoft Access / ArcGIS 打开报「无法识别/不是有效数据库」；修复：固化打包真 Jet4 空库模板 `app/resources/empty_jet4.mdb`（头 `Standard Jet DB` + 0x01，由 tests/fixtures 的 ArcGIS 个人 gdb 清空用户表生成），`_create_empty_mdb` 改为**复制模板 + pyodbc 原地写入**（ACE 驱动读写 Jet4 库不会升级格式，实测头不变），模板缺失退回 ADOX；新增 `_is_jet4_mdb` 头校验 + `_jet4_template_path`；单测新增 `test_is_jet4_mdb` 并把 Jet4 断言并入大整数保整用例；真实文件 + HTTP 复测 mdb 头 JET4_OK，全量 1526 passed / 99.02%）
+> **当前版本**: v2.19.4 · 数据导出 v2.19.0 + 混合几何分组 v2.19.1 + 依赖补全 v2.19.2 + 真实数据导出根因修复 v2.19.3 + MDB Jet4 格式修复 v2.19.4
 
 ---
 
@@ -730,7 +730,7 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 | GET | `/data/{file_id}/features` | 查询空间要素(GeoJSON) |
 | GET | `/data/{file_id}` | 文件元数据（v2.10.5 响应含三维计数） |
 | GET | `/data/{file_id}/structure` | 文件结构(图层/字段)；**v2.10.5 重写为 stored_file_layers 真实图层清单**（每层 P/L/G 计数+feature_count 降序；无聚合行的历史数据回退旧伪单层结构） |
-| GET | `/data/{file_id}/download` | 下载原始文件 / 导出特征数据。**v2.19.0**：新增 `format` 查询参数（geojson/shp/gpkg/csv/mdb，默认 geojson）；未显式传 format 且留原始字节 → 原样下载；否则聚合三张特征分区表实时导出（ZIP 壳 → 400 提示展开；无原始字节且无特征 → 410）。shp 打包 zip 含 .prj；gpkg 内嵌 CRS；csv utf-8-sig+WKT；mdb 为 ADOX/ACE OLEDB 建的 Access 库（按 layer_name 拆表，几何 GeoJSON 文本+WKT 双 MEMO 列）。**v2.19.2**：导出管线异常兜底（500 友好 JSON + `logger.exception` 留 traceback）。**v2.19.3**：MDB 内联字面量免参数绑定（HYC00/106）、大整数/混型列文本保整（22018）、SHP 中文列名 ASCII 映射（fiona UnicodeDecodeError） |
+| GET | `/data/{file_id}/download` | 下载原始文件 / 导出特征数据。**v2.19.0**：新增 `format` 查询参数（geojson/shp/gpkg/csv/mdb，默认 geojson）；未显式传 format 且留原始字节 → 原样下载；否则聚合三张特征分区表实时导出（ZIP 壳 → 400 提示展开；无原始字节且无特征 → 410）。shp 打包 zip 含 .prj；gpkg 内嵌 CRS；csv utf-8-sig+WKT；mdb 为 ADOX/ACE OLEDB 建的 Access 库（按 layer_name 拆表，几何 GeoJSON 文本+WKT 双 MEMO 列）。**v2.19.2**：导出管线异常兜底（500 友好 JSON + `logger.exception` 留 traceback）。**v2.19.3**：MDB 内联字面量免参数绑定（HYC00/106）、大整数/混型列文本保整（22018）、SHP 中文列名 ASCII 映射（fiona UnicodeDecodeError）。**v2.19.4**：MDB 输出改为 Jet4 / Access 2000 格式（`app/resources/empty_jet4.mdb` 模板复制 + pyodbc 原地写入）——原 ADOX 建库在 ClickToRun 环境被重定向到 ACE 16 生成 accdb 内部结构导致 Access 无法打开 |
 | PATCH | `/data/{file_id}` | 更新元数据 |
 | POST | `/data/batch-classify` | 批量关联标准 |
 | DELETE | `/data/{file_id}` | 删除文件+空间分区 |
@@ -1486,10 +1486,10 @@ DEBUG: "true"
 
 ### 当前版本
 
-- **CONTEXT.md**: v2.19.3
-- **deploy_linux.sh**: v2.19.3
-- **deploy_windows.bat**: v2.19.3
-- **restart.bat**: v2.19.3
+- **CONTEXT.md**: v2.19.4
+- **deploy_linux.sh**: v2.19.4
+- **deploy_windows.bat**: v2.19.4
+- **restart.bat**: v2.19.4
 
 ### 版本追踪位置
 
