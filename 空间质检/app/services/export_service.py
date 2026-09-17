@@ -273,7 +273,12 @@ def _scalar_sql_type(v) -> str:
 
 def _create_empty_mdb(path: str) -> None:
     """用 ADOX(ACE OLEDB 12.0) 创建空 .mdb —— 文件必须不存在。"""
-    import win32com.client
+    try:
+        import win32com.client
+    except ImportError as e:  # pragma: no cover - 依赖缺失路径
+        raise RuntimeError(
+            "导出 MDB 需要 pywin32（ADOX 建库），请先执行: pip install pywin32"
+        ) from e
 
     cat = win32com.client.Dispatch("ADOX.Catalog")
     cat.Create("Provider=Microsoft.ACE.OLEDB.12.0;Data Source=" + path)

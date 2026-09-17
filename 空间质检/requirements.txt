@@ -49,8 +49,9 @@ structlog>=24.0.0
 # Monitoring
 prometheus-fastapi-instrumentator>=7.0.0
 
-# ODBC (MDB/Access support)
+# ODBC + COM (MDB/Access support: pyodbc write + win32com ADOX create)
 pyodbc>=5.1.0
+pywin32>=305; sys_platform == "win32"
 
 # CAD parsing & preview
 ezdxf>=1.4.0

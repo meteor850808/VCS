@@ -1756,30 +1756,37 @@ async def download_file(
     stem = _safe_stem(sf.original_name)
     base = f"{stem}_epsg_{srid}"
 
-    if fmt == "geojson":
-        # 复用转换结果的 CRS 声明逻辑（自定义 SRID 写 VCS-CUSTOM 命名空间）
-        from app.api.v1.spatial import _inject_crs_member
-        body = await _run_export_sync(_inject_crs_member, payload, srid)
-        media_type, filename = "application/geo+json", f"{stem}_epsg_{srid}.geojson"
-    elif fmt == "shp":
-        wkt = await _resolve_export_wkt(db, srid, sf.detected_crs)
-        body = await _run_export_sync(export_shapefile_zip, payload, wkt, base)
-        media_type, filename = "application/zip", f"{base}.zip"
-    elif fmt == "gpkg":
-        from app.services.export_service import _group_by_geometry
-        wkt = await _resolve_export_wkt(db, srid, sf.detected_crs)
-        multi = len(_group_by_geometry(features)) > 1
-        body = await _run_export_sync(export_gpkg, payload, wkt, base)
-        media_type, filename = (
-            ("application/zip", f"{base}_gpkg.zip") if multi
-            else ("application/geopackage+sqlite3", f"{base}.gpkg")
-        )
-    elif fmt == "mdb":
-        body = await _run_export_sync(export_mdb, payload, base)
-        media_type, filename = "application/msaccess", f"{base}.mdb"
-    else:  # csv
-        body = await _run_export_sync(export_csv, payload, base)
-        media_type, filename = "text/csv; charset=utf-8", f"{base}.csv"
+    try:
+        if fmt == "geojson":
+            # 复用转换结果的 CRS 声明逻辑（自定义 SRID 写 VCS-CUSTOM 命名空间）
+            from app.api.v1.spatial import _inject_crs_member
+            body = await _run_export_sync(_inject_crs_member, payload, srid)
+            media_type, filename = "application/geo+json", f"{stem}_epsg_{srid}.geojson"
+        elif fmt == "shp":
+            wkt = await _resolve_export_wkt(db, srid, sf.detected_crs)
+            body = await _run_export_sync(export_shapefile_zip, payload, wkt, base)
+            media_type, filename = "application/zip", f"{base}.zip"
+        elif fmt == "gpkg":
+            from app.services.export_service import _group_by_geometry
+            wkt = await _resolve_export_wkt(db, srid, sf.detected_crs)
+            multi = len(_group_by_geometry(features)) > 1
+            body = await _run_export_sync(export_gpkg, payload, wkt, base)
+            media_type, filename = (
+                ("application/zip", f"{base}_gpkg.zip") if multi
+                else ("application/geopackage+sqlite3", f"{base}.gpkg")
+            )
+        elif fmt == "mdb":
+            body = await _run_export_sync(export_mdb, payload, base)
+            media_type, filename = "application/msaccess", f"{base}.mdb"
+        else:  # csv
+            body = await _run_export_sync(export_csv, payload, base)
+            media_type, filename = "text/csv; charset=utf-8", f"{base}.csv"
+    except Exception:
+        logger.exception("export_failed", extra={"export_file_id": file_id, "export_fmt": fmt, "export_srid": srid})
+        raise HTTPException(
+            status_code=500,
+            detail="导出失败，请稍后重试或联系管理员",
+        ) from None
 
     return Response(
         content=body,
