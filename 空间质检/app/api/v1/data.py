@@ -123,22 +123,6 @@ def _is_vector_file(filename: str) -> bool:
     return Path(filename).suffix.lower() in VECTOR_EXTENSIONS
 
 
-def _extract_layer_name(original_name: str, source_archive: str | None = None) -> str:
-    """从 original_name 中提取图层名（逻辑名称），用于前端展示。
-
-    规则:
-      - 压缩包内文件: original_name="archive.zip/layer.shp" → "layer"
-      - 单文件: original_name="layer.shp" → "layer"
-    """
-    if source_archive:
-        # 压缩包内文件: original_name = "archive.zip/layer_name.ext"
-        parts = original_name.split("/", 1)
-        if len(parts) > 1:
-            return Path(parts[1]).stem
-    # 单文件直接取文件名（去扩展名）
-    return Path(original_name).stem
-
-
 async def _ingest_srid(sf: StoredFile | None, db: AsyncSession) -> int:
     """解析入库 SRID（v2.10.5）— 替代裸 crs_to_srid() 的 4326 盲回退。
 
@@ -920,8 +904,7 @@ async def check_upload(
 
 CHUNK_DIR = Path(settings.upload_dir) / "chunks"
 CHUNK_DIR.mkdir(parents=True, exist_ok=True)
-CHUNK_SIZE_MB = 2          # 每片 2MB
-MAX_CHUNKS = 500           # 最大片数 (2MB × 500 = 1GB)
+MAX_CHUNKS = 500           # 最大片数 (10MB × 500 = 5GB)
 CHUNK_EXPIRE_HOURS = 24    # 未合并切片过期时间
 
 
@@ -948,11 +931,12 @@ async def upload_chunk(
     # 写入切片文件
     chunk_path = chunk_subdir / f"{chunk_index:06d}.chunk"
     content = await chunk.read()
-    expected_max = CHUNK_SIZE_MB * 1024 * 1024
+    # 切片大小以 settings.file_chunk_size_mb 为唯一权威（v2.20 收敛内存联 2MB 漂移）
+    expected_max = settings.file_chunk_size_mb * 1024 * 1024
     if len(content) > expected_max * 1.5:  # 允许 50% 余量
         raise HTTPException(
             status_code=413,
-            detail=f"切片大小 {len(content) / 1024 / 1024:.1f} MB 超过预期 {CHUNK_SIZE_MB} MB",
+            detail=f"切片大小 {len(content) / 1024 / 1024:.1f} MB 超过预期 {settings.file_chunk_size_mb} MB",
         )
 
     async with aiofiles.open(chunk_path, "wb") as f:
@@ -2611,6 +2595,7 @@ async def check_stored_file_quality(
         score_consistency=scores["consistency"],
         score_uniqueness=scores["uniqueness"],
         score_topology=scores["topology"],
+        score_overall=scores["overall"],
         json_report_path=json_path,
     )
     db.add(report)
@@ -2636,6 +2621,7 @@ async def check_stored_file_quality(
         score_consistency=report.score_consistency,
         score_uniqueness=report.score_uniqueness,
         score_topology=report.score_topology,
+        score_overall=report.score_overall,
         html_report_path=report.html_report_path,
         json_report_path=report.json_report_path,
         checked_layers=report.checked_layers,

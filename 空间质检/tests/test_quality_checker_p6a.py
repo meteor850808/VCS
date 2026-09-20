@@ -73,6 +73,27 @@ class TestComputeScores:
         s = qc.compute_scores([], [])
         assert s["topology"] == 1.0 and s["overall"] == 1.0
 
+    def test_weights_normalized(self):
+        """v2.20 契约：WEIGHTS 求和为 1.0（防权重漂移）。"""
+        total = sum(qc.WEIGHTS.values())
+        assert abs(total - 1.0) < 1e-9
+        assert set(qc.WEIGHTS) == {
+            "completeness", "accuracy", "consistency", "uniqueness", "topology",
+        }
+
+    def test_frontend_no_hardcoded_weights(self):
+        """v2.20 契约：前端 app.js 不得再硬编码五维权重（防漂移回归）。
+
+        前端只消费后端返回的 score_overall。
+        """
+        from pathlib import Path
+        js = Path(__file__).resolve().parents[1] / "app" / "frontend" / "app.js"
+        src = js.read_text(encoding="utf-8")
+        for literal in ("*0.25", "*0.25", "*0.20", "*0.15", "*0.15",
+                        "score_completeness*", "score_topology*0"):
+            assert literal not in src, f"前端残留硬编码权重: {literal}"
+        assert "score_overall" in src, "前端应消费后端 score_overall"
+
 
 class TestDictConverters:
     """225-254 两个 dict 转换。"""

@@ -179,6 +179,8 @@ class QualityReportDetail(BaseModel):
     score_consistency: float = 0.0
     score_uniqueness: float = 0.0
     score_topology: float = 0.0
+    # v2.20: 综合分（前端不再自行按权重硬编码计算；唯一来源 quality_checker.WEIGHTS）
+    score_overall: float = 0.0
     html_report_path: str | None = None
     json_report_path: str | None = None
     # 【v2.10.5】质检圈定的图层清单（NULL=全部图层）

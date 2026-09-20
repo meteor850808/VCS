@@ -1,8 +1,14 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-20 · **v2.19.6 压缩包自动清理语义修复（方案 A）**：用户反馈「一天清理 ZIP 后，ZIP 数据好像没有实际写到 PG」——实测复现根因是 `POST /data/cleanup-archives`（默认 days=1）调 `_delete_file_recursive` **递归删掉全部子文件记录并 DROP 其 PostGIS 分区**（数据实为"写完被删"，非"没写入"）；改为**只删压缩包壳记录、保留解压数据**：清理时先将子记录 `source_archive` 解除关联（提升为独立文件记录），再删壳记录，**永不 DROP 分区**；显式删除（DELETE /data/{id}、batch-delete、同名覆盖）仍走 `_delete_file_recursive` 递归语义（删父+子+分区）不受影响；新增 `tests/test_data_crud_quality.py` 2 例（cleanup 后子记录保留 source_archive 置空分区 count=1 / 显式 DELETE 仍递归删分区），全量 1534→**1536 passed**（49.45s）；测试踩坑：`db_session` 读事务对 `api_keys` 的 AccessShareLock 会阻塞端点内 DROP TABLE（DROP 需对被引用表取 AccessExclusiveLock）——故新测试不预查 ApiKey）
-> **当前版本**: v2.19.6 · 数据导出 v2.19.0 + 混合几何分组 v2.19.1 + 依赖补全 v2.19.2 + 真实数据导出根因修复 v2.19.3 + MDB Jet4 格式修复 v2.19.4 + File Geodatabase 导出 v2.19.5 + 压缩包自动清理修复 v2.19.6
+> **最后更新**: 2026-09-20 · **v2.20.0 架构收敛批次（C7/C2/C3/C1/C4 评估）**：
+> ① C7 切片大小漂移修复：`data.py` 内联 `CHUNK_SIZE_MB=2` vs `settings.file_chunk_size_mb=10`（v2.1 起技术方案权威值）→ 统一到 settings，`expected_max`/413 消息/`MAX_CHUNKS` 注释同步（10MB×500=5GB）；oversize 契约测试更新为 16MB payload。
+> ② C2 secret_key 死配置：全仓零引用（认证走 API Key SHA-256 + admin_init_key 引导，无签名密钥），**非安全漏洞**；保留字段以兼容存量 .env（pydantic-settings extra_forbidden 严格模式），标注 v2.20 弃用，`.env.example` 移除该行；欠债见 §17。
+> ③ C3 日志轮转：`logging_setup._ensure_file_handler()` 幂等装配 RotatingFileHandler（`log_file=./data/logs/vcs.log`、`log_max_bytes=10MB`、`log_backup_count=5` 可配置），写盘失败优雅降级仅控制台，根治 server_out.log 无限增长。
+> ④ C1 评分权重收敛：`quality_checker.WEIGHTS` 定为唯一权威；`score_overall` 列（库中早已存在但从未写入/映射）补 ORM 映射并落库；`GET /quality/{id}`、`GET /quality/{id}/html`、三条 `QualityReportDetail` 构造路径统一经 `quality._overall_from_scores(WEIGHTS)`；前端 app.js 删除 3 处硬编码权重改用后端 `score_overall`；权重归一化 + 前端无硬编码守卫 + GET 0.815 契约测试。
+> ⑤ C4 评估：data.py 4 个内联助手（`_guess_mime`/`_is_vector_file`/`_extract_layer_name`/`_ingest_srid`）均**无跨模块调用方**，抽取到 file_utils 属无价值重构，放弃（ADR-0001 路由拆分仍需 test-first 专项）；删除生产死代码 `_extract_layer_name`（连同其 3 个测试与留档引用）。
+> 全量 **1537 passed**（v2.19.6 的 1536 基准 +4 新契约测试 −3 死代码测试）。
+> **当前版本**: v2.20.0 · 数据导出 v2.19.0 + 混合几何分组 v2.19.1 + 依赖补全 v2.19.2 + 真实数据导出根因修复 v2.19.3 + MDB Jet4 格式修复 v2.19.4 + File Geodatabase 导出 v2.19.5 + 压缩包自动清理修复 v2.19.6 + 架构收敛批次（C7 切片漂移/C2 死配置弃用/C3 日志轮转/C1 权重收敛）v2.20.0
 
 ---
 
@@ -721,7 +727,7 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 |------|------|------|
 | POST | `/data/upload` | 上传文件(自动检测+解压+关联标准) |
 | GET | `/data/upload/check` | 秒传检查(SHA-256 去重) |
-| POST | `/data/upload/chunk` | 分片上传 |
+| POST | `/data/upload/chunk` | 分片上传（**v2.20：单片上限=settings.file_chunk_size_mb【10MB】×1.5 余量=15MB，超限 413**；v2.1 起 file_chunk_size_mb 为唯一权威，data.py 内联 2MB 漂移已收敛） |
 | GET | `/data/upload/chunk-status` | 分片进度查询 |
 | POST | `/data/upload/merge` | 合并分片并入库 |
 | DELETE | `/data/upload/chunk` | 取消上传 |
@@ -737,7 +743,7 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 | POST | `/data/batch-delete` | 批量删除（同递归语义） |
 | POST | `/data/cleanup-archives` | 清理 N 天前的压缩包壳（days=1..30，默认 1）。**v2.19.6 方案 A**：只删 `is_archive=True` 的壳记录，**保留子文件记录与 PostGIS 分区**——先将子记录 `source_archive` 解除关联（提升为独立文件记录）再删壳（自动清理永不 DROP 分区/不丢数据）；显式删除（DELETE/batch-delete/同名覆盖）仍递归删不受影响 |
 | POST | `/data/{file_id}/reindex` | 重建空间索引（完成后重跑图层聚合） |
-| POST | `/data/{file_id}/quality-check` | 质检(Form)；**v2.10.5 新增 `layers` 参数(JSON 数组)——圈定后所有拓扑规则仅在所选图层内计算，未知图层名 400；报告落 checked_layers** |
+| POST | `/data/{file_id}/quality-check` | 质检(Form)；**v2.10.5 新增 `layers` 参数(JSON 数组)——圈定后所有拓扑规则仅在所选图层内计算，未知图层名 400；报告落 checked_layers**。**v2.20：响应新增 `score_overall`（综合分由后端按 `quality_checker.WEIGHTS` 计算，前端不再自行加权）** |
 
 ### 4.7 数据标准 v1 `/api/v1/data-standards` (5)
 | 方法 | 路径 | 说明 |
@@ -982,9 +988,14 @@ CELERY_BROKER_URL=redis://localhost:6379/0
 CELERY_RESULT_BACKEND=redis://localhost:6379/1
 
 # 安全
-SECRET_KEY=change-me-in-production
+SECRET_KEY=change-me-in-production   # 【v2.20 弃用】全仓零引用，勿再配置；存量 .env 可保留（字段仅兼容）或删除
 # 引导密钥（v2.15.1 起强制）：必须为强随机值；缺失/弱口令时应用拒绝启动
 ADMIN_INIT_KEY=<replace-with-strong-random-key>
+
+# 日志（v2.20 新增，可配置）
+LOG_FILE=./data/logs/vcs.log   # 空串=仅控制台不写盘
+LOG_MAX_BYTES=10485760         # 单文件轮转阈值（10MB）
+LOG_BACKUP_COUNT=5             # 滚动保留份数
 
 # 应用
 MAX_UPLOAD_SIZE_MB=500
@@ -1208,14 +1219,12 @@ tests/
 | `test_cad_preview` (v2.18) | 单元 | SVG/PNG/缩略图生成/bbox缩放/空图fallback |
 | `test_cad_routes` (v2.18) | 集成 | 上传后快照缓存/四路由响应/400非CAD/404不存在/421未缓存/鉴权 |
 | `test_cad_real_dwg` (v2.18.1) | 回归 | 真实 DWG→LibreDWG dwg2dxf→DXF→CADParser→SVG/PNG 全链（fixture: real_sample.dwg，4 用例） |
-| `test_cad_real_dwg` (v2.18.1) | 回归 | 真实 DWG→LibreDWG dwg2dxf→DXF→CADParser→SVG/PNG 全链（fixture: real_sample.dwg，4 用例） |
-| `test_cad_real_dwg` (v2.18.1) | 回归 | 真实 DWG→LibreDWG dwg2dxf→DXF→CADParser→SVG/PNG 全链（fixture: real_sample.dwg，4 用例） |
 
 ### 运行测试
 
 ```bash
 # 需要先启动 PostgreSQL + Redis
-.venv\Scripts\python.exe -m pytest tests/ -v                      # 详细输出（全量 1511 passed, v2.19.0）
+.venv\Scripts\python.exe -m pytest tests/ -v                      # 详细输出（全量 1537 passed, v2.20.0）
 .venv\Scripts\python.exe -m pytest tests/ -v --cov=app           # 覆盖率
 .venv\Scripts\python.exe -m pytest tests/ -v --cov=app --cov-report=xml  # XML 报告
 ```
@@ -1289,8 +1298,8 @@ DEBUG: "true"
 > async 代码覆盖率被系统性低估（实测同一 handler 测试 quality.py 18% → 28%）。
 > 修正后全量数值整体上移，与旧数值**不可直接比较**（见下方各版本记录均标注测量口径）。
 
-- **当前基线**: **73%** 总覆盖率（`pytest --cov=app --cov-config=.coveragerc`，**635 例通过**；4 例 pyodbc 预存失败除外）
-- **门槛**: `--cov-fail-under=25`（写入 `pytest.ini` addopts，本地与 CI 一致，低于即失败）
+- **当前基线（v2.20.0）**: **98.94%** 总覆盖率（`pytest --cov=app --cov-config=.coveragerc`，**1537 例通过**；11127 stmts / 118 miss）。P7c（v2.17.0）曾达 100%，此后 v2.18 CAD + v2.19 导出新增代码致使轻微回跌——miss 集中 `cad_cache.py`(24)/`cad_preview.py`(34)/`export_service.py`(34)/`cad_parser.py`(10)/`logging_setup.py`(C3,3)；补测方向见 §17「覆盖回跌」行
+- **门槛**: `--cov-fail-under=25`（写入 `pytest.ini` addopts，本地与 CI 一致，低于即失败；历史基线 73% 见下方 v2.16.0 记录）
 - **v2.16.0 路由级测试成果**:
   - 新增 `tests/test_data_routes.py`（15 例）：`data.py` 查询/CRUD/统计/下载/批量/删除/范围隔离
   - 新增 `tests/test_data_download_export.py`（16 例）：**v2.19.0 数据导出全链路**：`export_service.py` export_mdb/export_csv 单元测试（layer 拆表、字段类型、CSV 头+WKT）；端点 `?format=geojson/shp/gpkg/csv/mdb` 集成测试（聚合特征→导出→二进制断言）；向后兼容原始字节下载；ZIP 壳 400；无特征 410；非法格式 400；404；自定义 SRID PROJCS PRJ 文件写入；detected_crs 非法/无 PROJCS 兜底；pyproj fallback 异常路径
@@ -1487,10 +1496,10 @@ DEBUG: "true"
 
 ### 当前版本
 
-- **CONTEXT.md**: v2.19.6
-- **deploy_linux.sh**: v2.19.6
-- **deploy_windows.bat**: v2.19.6
-- **restart.bat**: v2.19.6
+- **CONTEXT.md**: v2.20.0
+- **deploy_linux.sh**: v2.20.0
+- **deploy_windows.bat**: v2.20.0
+- **restart.bat**: v2.20.0
 
 ### 版本追踪位置
 
@@ -1533,6 +1542,8 @@ DEBUG: "true"
 | 批量 `except Exception` | 全库 100+ 处吞异常 | 区分业务错误码与 5xx 完整 traceback；best-effort 用 `contextlib.suppress` |
 | 第三方二进制运行时不入库 | `tools/libredwg/`（~35MB DWGTools DLL/EXE）被 .gitignore 排除，为 DWG 转换运行依赖 | 已建 `tools/README.md` 说明获取来源；部署时按 README vendor 或镜像 apt 安装 `libredwg-utils`（登记） |
 | WebSocket 剩余 Redis pubsub 未盖 | ~~`ws.py` 80%~~ → **已完成 100%**（`tests/test_ws_flow.py` 与 `test_ws_guard.py` 用 fake WebSocket + monkeypatch 隔离 DB/Redis，覆盖握手/订阅/转发/WebSocketDisconnect/守卫全分支；全量覆盖报告中 ws.py 110 stmts 0 miss） | **已完成（v2.17 前已闭环）**；剩余真实 Redis pubsub 集成验证依赖环境（可选） |
+| secret_key 死配置（v2.20 弃用保留） | **C2**：`settings.secret_key` 全仓零引用（认证走 API Key SHA-256 + admin_init_key，无签名密钥），`"change-me-in-production"` 默认值非风险源；因 Settings `extra_forbidden` 严格模式，删除字段会让带 `SECRET_KEY` 的存量 .env 启动失败，故保留字段仅作兼容 | **v2.20 已标注弃用**（config.py 注释 + `.env.example`/§9 移除）；彻底删除需先清全部存量 .env 的 `SECRET_KEY` 行（或改 extra 策略），再移除字段 |
+| 覆盖回跌（v2.18/v2.19 新代码） | P7c（v2.17.0）全库 100% 后新增功能代码未配套全覆盖：v2.20.0 实测 **98.94%**（118 miss）——`cad_cache.py` 24、`cad_preview.py` 34（SVG/Pillow 渲染分支）、`export_service.py` 34（gdb/mdb 深层导出）、`cad_parser.py` 10、`logging_setup.py` 3（C3 轮转分支）、cad 路由 4、`data.py` 7（`_overall_from_scores` 相关新分支） | 按文件补契约/分支测试收回 100%；低优先（98.94% 已远高于门槛） |
 
 ---
 

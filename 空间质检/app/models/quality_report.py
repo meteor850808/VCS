@@ -64,6 +64,12 @@ class QualityReport(Base):
     score_consistency: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     score_uniqueness: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     score_topology: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    # v2.20: 五维加权综合分（唯一来源 quality_checker.WEIGHTS；列在库中早已存在，
+    # 此前从未写入/映射。无默认值——存量行保持 NULL → 读取时按 WEIGHTS 即时重算）
+    score_overall: Mapped[float | None] = mapped_column(
+        Float, nullable=True,
+        comment="v2.20 五维加权综合分（quality_checker.WEIGHTS）",
+    )
     html_report_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     json_report_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     created_at: Mapped[datetime] = mapped_column(

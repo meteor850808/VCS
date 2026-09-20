@@ -130,9 +130,9 @@ async def test_chunk_over_max_chunks(client, api_key_header):
 
 @pytest.mark.asyncio
 async def test_chunk_oversize_payload(client, api_key_header):
-    """单片超过 3MB（2MB×1.5 余量）→ 413。"""
+    """单片超过 15MB（settings.file_chunk_size_mb=10 ×1.5 余量）→ 413。"""
     resp = await _upload_chunk(client, api_key_header, upload_id=uuid.uuid4().hex,
-                               index=0, total=1, content=b"x" * (4 * 1024 * 1024))
+                               index=0, total=1, content=b"x" * (16 * 1024 * 1024))
     assert resp.status_code == 413, resp.text
     assert "切片大小" in resp.json()["detail"]
 

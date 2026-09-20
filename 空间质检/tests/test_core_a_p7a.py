@@ -31,6 +31,7 @@ from app.core.db_utils import load_standard_fields
 from app.core.security import hash_api_key
 from app.core.security_middleware import SecurityHeadersMiddleware
 from app.db.session import Base
+from logging.handlers import RotatingFileHandler
 from app.models.api_key import ApiKey
 
 
@@ -159,6 +160,42 @@ class TestLoggingSetup:
 
     def test_logger_is_bound(self):
         assert logging_setup.logger is not None
+
+    def test_file_handler_installed_and_idempotent(self):
+        """v2.20 轮转写盘：根 logger 恰好一个 RotatingFileHandler，重复装配不叠加。"""
+        root = logging.getLogger()
+        before = [h for h in root.handlers if isinstance(h, RotatingFileHandler)]
+        # 移除旧实例，测干净装配一次
+        for h in before:
+            root.removeHandler(h)
+            h.close()
+
+        first = logging_setup._ensure_file_handler()
+        assert first is not None, "默认 log_file 非空，应能装配"
+        again = logging_setup._ensure_file_handler()
+        assert again is first, "重复调用应返回同一实例（幂等）"
+        count = sum(
+            1 for h in root.handlers if isinstance(h, RotatingFileHandler)
+        )
+        assert count == 1
+
+    def test_log_record_written_to_file(self):
+        """写一条 stdlib INFO 记录，应真实落盘到 settings.log_file。
+
+        根 logger 默认级别 WARNING 会拦截 INFO，测试内临时放行后恢复。
+        """
+        fh = logging_setup._ensure_file_handler()
+        root = logging.getLogger()
+        saved_level = root.level
+        log_path = Path(fh.baseFilename)
+        msg = "vcs-rotation-write-check"
+        try:
+            root.setLevel(logging.INFO)  # 实际应用由 uvicorn 设 INFO
+            logging.getLogger("vcs.test").info(msg)
+            fh.flush()
+            assert msg in log_path.read_text(encoding="utf-8")
+        finally:
+            root.setLevel(saved_level)
 
 
 # ── file_utils ────────────────────────────────────────────────────────────────

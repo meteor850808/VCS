@@ -45,6 +45,7 @@ from app.schemas.quality import (
     ViolationSample,
 )
 from app.services.quality_checker import run_quality_check, check_quality
+from app.services.quality_checker import WEIGHTS  # 五维权重唯一权威来源
 from app.services.quality_checker import generate_html_report, generate_json_report  # noqa: F401
 from app.services.topology_checker import TopologyConfig
 from app.services.quality_exporter import export_violations_geojson, export_violations_excel
@@ -53,6 +54,25 @@ router = APIRouter()
 
 
 # ── POST /quality/check ──────────────────────────────────────────────────────
+
+# ── 权重辅助（v2.20 收敛：前端/HTML 不再硬编码权重）──────────────────────────
+
+def _overall_from_scores(
+    completeness: float, accuracy: float,
+    consistency: float, uniqueness: float, topology: float,
+) -> float:
+    """按 quality_checker.WEIGHTS（唯一权威）计算综合分。"""
+    return round(
+        completeness * WEIGHTS["completeness"]
+        + accuracy * WEIGHTS["accuracy"]
+        + consistency * WEIGHTS["consistency"]
+        + uniqueness * WEIGHTS["uniqueness"]
+        + topology * WEIGHTS["topology"],
+        4,
+    )
+
+
+# ── 质检执行 ────────────────────────────────────────────────────────────────
 
 @router.post(
     "/quality/check",
@@ -195,6 +215,7 @@ async def quality_check_stored_file(
         score_consistency=scores["consistency"],
         score_uniqueness=scores["uniqueness"],
         score_topology=scores["topology"],
+        score_overall=scores["overall"],
         html_report_path=html_path,
         json_report_path=json_path,
     )
@@ -311,6 +332,7 @@ async def quality_check_upload(
                 score_consistency=scores["consistency"],
                 score_uniqueness=scores["uniqueness"],
                 score_topology=scores["topology"],
+                score_overall=scores["overall"],
             )
             db.add(report)
             await db.commit()
@@ -334,6 +356,7 @@ async def quality_check_upload(
                 score_consistency=report.score_consistency,
                 score_uniqueness=report.score_uniqueness,
                 score_topology=report.score_topology,
+                score_overall=report.score_overall,
                 checked_layers=report.checked_layers,
                 created_at=report.created_at,
             )
@@ -415,6 +438,7 @@ async def quality_check_upload(
         json_report_path=report.json_report_path,
         checked_layers=report.checked_layers,
         created_at=report.created_at,
+        score_overall=report.score_overall or 0.0,  # 旧接口无五维分数列
     )
 
 
@@ -519,6 +543,13 @@ async def get_quality_report(
         total_violations=total_violations,
         violation_samples=[ViolationSample(**s) for s in violation_samples],
         severity_dist=severity_dist,
+        score_overall=_overall_from_scores(
+            report.score_completeness or 0.0,
+            report.score_accuracy or 0.0,
+            report.score_consistency or 0.0,
+            report.score_uniqueness or 0.0,
+            report.score_topology or 0.0,
+        ) if report.score_overall is None else round(report.score_overall, 4),
     )
 
 
@@ -539,12 +570,12 @@ async def get_quality_report_html(
         raise HTTPException(status_code=404, detail="报告不存在")
 
     # 从数据库数据即时生成 HTML 报告（不依赖磁盘文件）
-    overall = (
-        (report.score_completeness or 0) * 0.25
-        + (report.score_accuracy or 0) * 0.25
-        + (report.score_consistency or 0) * 0.20
-        + (report.score_uniqueness or 0) * 0.15
-        + (report.score_topology or 0) * 0.15
+    overall = _overall_from_scores(
+        report.score_completeness or 0,
+        report.score_accuracy or 0,
+        report.score_consistency or 0,
+        report.score_uniqueness or 0,
+        report.score_topology or 0,
     ) * 100
 
     def _sc(v):

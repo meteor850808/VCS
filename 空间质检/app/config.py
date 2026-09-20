@@ -13,6 +13,10 @@ class Settings(BaseSettings):
     # ── 日志 ──────────────────────────────
     log_level: str = "INFO"
     debug: bool = False
+    # v2.20: 日志文件轮转（应用根 logger 装配 RotatingFileHandler；空串=仅控制台不写盘）
+    log_file: str = "./data/logs/vcs.log"
+    log_max_bytes: int = 10 * 1024 * 1024   # 单文件轮转阈值（10MB）
+    log_backup_count: int = 5               # 滚动保留备份份数
 
     # ── 数据库 ────────────────────────────
     # 默认 PG 连接（通过 .env 覆盖）；SQLite 仅用于测试
@@ -34,6 +38,10 @@ class Settings(BaseSettings):
     celery_result_backend: str = "redis://localhost:6379/1"
 
     # ── 安全 ──────────────────────────────
+    # (v2.20 弃用标注) secret_key 自 v2.1 起全仓零引用——认证走 API Key SHA-256 哈希
+    # + admin_init_key 引导，无需签名密钥。保留字段仅为兼容旧 .env（pydantic-settings
+    # extra_forbidden 严格模式，删除会让带 SECRET_KEY 的存量环境启动失败）。
+    # 新部署勿再配置；欠债见 BASELINE §17 C2。
     secret_key: str = "change-me-in-production"
     # 引导密钥强制要求：无默认值（""），缺失或弱口令时启动直接失败。
     # 环境变量名是 ADMIN_INIT_KEY（注意不是 API_KEY_INIT）。

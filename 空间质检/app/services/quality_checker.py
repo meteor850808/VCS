@@ -27,7 +27,9 @@ from app.core.constants import CRITICAL_FIELDS
 logger = logging.getLogger(__name__)
 
 
-# ── 五维评分权重 ─────────────────────────────────────────────────────────────
+# ── 五维评分权重（唯一权威来源）──────────────────────────────────────────────
+# v2.20 约定：权重只在本常量定义。质量.py/前端禁硬编码（综合分由后端按此计算
+# 后返回 score_overall；HTML 报告经 api/v1/quality._overall_from_scores 引用）。
 
 WEIGHTS = {
     "completeness": 0.25,  # 必填项完整率

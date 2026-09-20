@@ -2,7 +2,6 @@
 """P7c 收官补测：data.py / quality.py 最后 4 个真实分支（其余 miss 已 pragma 置灰）。
 
 覆盖点：
-- data.py _extract_layer_name（133-139）：source_archive 双分支 + 单文件
 - data.py _populate_table_schema（274-277）：坏 .xlsx 字节 → 最外层 except 兜底
 - data.py _load_shp_group_features_async（2129）：伴生文件含 .shp → continue
 - quality.py _quality_check_stored（108-109）：feature_count=0 但分表有要素 → 放行（S4）
@@ -38,27 +37,6 @@ async def _create_key(db_session, name):
     db_session.add(key)
     await db_session.commit()
     return raw, key
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# data.py _extract_layer_name（133-139）
-# ══════════════════════════════════════════════════════════════════════════════
-
-class TestExtractLayerName:
-    @pytest.mark.asyncio
-    async def test_archive_member_slash(self):
-        """压缩包内文件：original_name="a.zip/layer.shp" + source_archive → "layer"。"""
-        assert data_module._extract_layer_name("a.zip/layer.shp", "a.zip") == "layer"
-
-    @pytest.mark.asyncio
-    async def test_archive_member_flat(self):
-        """source_archive 指定但 original_name 无斜杠 → 走单文件取 stem。"""
-        assert data_module._extract_layer_name("layer.shp", "a.zip") == "layer"
-
-    @pytest.mark.asyncio
-    async def test_plain_file(self):
-        """无 source_archive：单文件直接取扩展名前缀。"""
-        assert data_module._extract_layer_name("路网.geojson") == "路网"
 
 
 # ══════════════════════════════════════════════════════════════════════════════

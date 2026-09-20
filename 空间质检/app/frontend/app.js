@@ -1131,12 +1131,8 @@ async function rowQC(id,btn){
     const r=await fetch(S.base+'/api/v1/data/'+id+'/quality-check',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',...ah()},body});
     if(!r.ok){const e=await r.json().catch(()=>({}));throw new Error(e.detail||'HTTP '+r.status);}
     const d=await r.json();
-    let score=0;
-    if(d.score_completeness!==undefined){
-      score=d.score_completeness*0.25+d.score_accuracy*0.25+d.score_consistency*0.20+d.score_uniqueness*0.15+d.score_topology*0.15;
-    }else{
-      score=d.completeness_score||0;
-    }
+    // v2.20: 综合分由后端按 WEIGHTS 计算返回 score_overall，前端不再硬编码权重
+    let score=d.score_overall!==undefined?d.score_overall:(d.completeness_score||0);
     const sc=(score*100).toFixed(1);
     const col=score>=.85?'var(--green)':score>=.6?'var(--yellow)':'var(--red)';
     const el=document.getElementById('qs-'+id);
@@ -1394,7 +1390,7 @@ async function runDQCScoped(){
     const r=await fetch(S.base+'/api/v1/data/'+_dFileId+'/quality-check',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',...ah()},body});
     if(!r.ok){const e=await r.json().catch(()=>({}));throw new Error(e.detail||'HTTP '+r.status);}
     const d=await r.json();
-    const score=(d.score_completeness*0.25+d.score_accuracy*0.25+d.score_consistency*0.20+d.score_uniqueness*0.15+d.score_topology*0.15)*100;
+    const score=(d.score_overall||0)*100;  // v2.20: 使用后端综合分（WEIGHTS）
     st.textContent=`✓ 完成 ${score.toFixed(1)}%（${sel.length} 图层）`;st.style.color='var(--green)';
     toast(`范围质检完成（已检图层: ${sel.join('、')}）`,'success');
     loadDQC();
@@ -2268,7 +2264,7 @@ async function toggleQcDetail(id){
   panel.innerHTML='<div style="text-align:center;color:var(--t2);padding:20px;">加载中...</div>';
   try{
     const r=await GET('/api/v1/quality/'+id);
-    const overall=(r.score_completeness*0.25+r.score_accuracy*0.25+r.score_consistency*0.20+r.score_uniqueness*0.15+r.score_topology*0.15)*100;
+    const overall=(r.score_overall||0)*100;  // v2.20: 使用后端综合分（WEIGHTS）
     const overallColor=overall>=85?'var(--green)':overall>=60?'var(--yellow)':'var(--red)';
 
     // 【S5】五维评分卡片

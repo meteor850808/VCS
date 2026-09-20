@@ -1,8 +1,19 @@
 # VCS 空间质检 — 版本修订记录汇总
 
 > **维护规则**: 每次发版追加新版本段落，不修改旧段落。  
-> **最后更新**: 2026-09-11  
-> **当前版本**: v2.18.0
+> **最后更新**: 2026-09-20  
+> **当前版本**: v2.20.0
+
+---
+
+## v2.20.0 — 架构收敛批次 (2026-09-20)
+
+**类型**: 修复 + 运维 + 收敛（C7 切片大小漂移 / C2 secret_key 死配置弃用 / C3 日志轮转 / C1 评分权重单一权威 / C4 评估与死代码删除）。详见 `docs/revision_v2_20_0.md`。
+- 切片上限统一 `settings.file_chunk_size_mb`（10MB×1.5 余量，413 契约更新 16MB）；
+- 日志 `RotatingFileHandler` 轮转（`log_file`/`log_max_bytes`/`log_backup_count`）；
+- `quality_checker.WEIGHTS` 唯一权威；`score_overall` 补映射/落库/返回，前端删除 3 处硬编码权重；
+- 删除生产死代码 `_extract_layer_name`；
+- 全量 **1537 passed**；无数据库迁移、API 向后兼容。
 
 ---
 

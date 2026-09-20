@@ -336,6 +336,8 @@ class TestQualityDetail:
         assert body["id"] == rid
         assert body["total_violations"] == 3
         assert body["severity_dist"] == {"error": 1, "warning": 1}
+        # v2.20 权重契约：score_overall 由后端按 WEIGHTS 计算（0.9×.25+.85×.25+.8×.20+.75×.15+.7×.15）
+        assert body["score_overall"] == pytest.approx(0.815)
         samples = body["violation_samples"]
         # 属性样本：int → feature_index，其它 → sample
         attr_smpl = [s for s in samples if s["rule_code"] == "attr_1"]

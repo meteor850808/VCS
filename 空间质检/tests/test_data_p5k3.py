@@ -24,7 +24,6 @@ merge 端点 ZIP（archive 分支 647-768）
 upload auto_create_standard 无检测几何（416）
 
 已知跳过（留档，见 ADR P5k-3）：
-- 133-139 _extract_layer_name 死代码（无调用方）
 - 274-277 _parse_table_schema 最外层 except（fiona 表解析失败构造，低价值）
 - 331 空文件名 400（FastAPI 422 先拦截，不可达）
 - 800-804 / 1704 结构性不可达（gdb 组必有 sub_task；standard_id 空串 FK 违约）
