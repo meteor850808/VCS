@@ -50,7 +50,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.api.v1 import data as data_module
 from app.models.api_key import ApiKey
@@ -499,6 +499,93 @@ class TestBatchDeleteCleanup:
         assert resp.json()["deleted"] == 1
         assert await db_session.get(StoredFile, old.id, populate_existing=True) is None
         assert await db_session.get(StoredFile, fresh.id, populate_existing=True) is not None
+
+    @pytest.mark.asyncio
+    async def test_cleanup_archives_preserves_child_data(self, client, api_key_header, db_session):
+        """【v2.19.6 方案 A】cleanup-archives 只删压缩包壳，子文件记录与
+        PostGIS 分区数据全部保留（source_archive 解除关联 → 提升为独立记录）。
+
+        注意：此处故意不先 SELECT ApiKey 拿 key_id——该读事务会对 api_keys
+        持有 AccessShareLock，阻塞端点内 DROP TABLE（DROP 需对被引用表取排他锁）。
+        """
+        # 真实上传带子文件的 zip（inner.geojson 1 个点要素）——唯一名避免跨运行残留
+        zip_name = f"h5_{uuid.uuid4().hex[:8]}.zip"
+        with patch("app.api.v1.data.AsyncSessionLocal", _TestSession):
+            up = await _upload(client, api_key_header, zip_name, _make_zip_with_geojson(),
+                               "application/zip")
+        assert up.status_code == 201, up.text
+        parent_id = up.json()["id"]
+
+        child_rows = (await db_session.execute(
+            select(StoredFile).where(StoredFile.source_archive == zip_name)
+        )).scalars().all()
+        assert len(child_rows) == 1
+        child = child_rows[0]
+        assert child.is_archive is False
+        assert child.feature_count == 1  # 数据已入库（父记录聚合值）
+
+        # 子记录分区表有真实数据
+        pname = f"point_features_p_{child.id.replace('-', '_')}"
+        exists = (await db_session.execute(
+            text(f"SELECT to_regclass('{pname}')")
+        )).scalar()
+        assert exists is not None, "子记录分区表应存在"
+
+        # 回拨父记录 created_at 到 10 天前
+        await db_session.execute(
+            text("UPDATE stored_files SET created_at = now() - interval '10 days' WHERE id = :p"),
+            {"p": parent_id},
+        )
+        await db_session.commit()
+
+        # 调 cleanup（days=7）→ 只删壳
+        resp = await client.post("/api/v1/data/cleanup-archives", headers=api_key_header,
+                                 params={"days": 7})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["deleted"] == 1
+
+        # 壳被删
+        assert await db_session.get(StoredFile, parent_id, populate_existing=True) is None
+        # 子记录保留（source_archive 已解除）
+        child_after = await db_session.get(StoredFile, child.id, populate_existing=True)
+        assert child_after is not None
+        assert child_after.source_archive is None
+        assert child_after.feature_count == 1
+        # 分区数据仍在（物理保留）
+        pname2 = f"point_features_p_{child.id.replace('-', '_')}"
+        ok = (await db_session.execute(text(f"SELECT to_regclass('{pname2}')"))).scalar()
+        assert ok is not None, "cleanup 后子记录分区表不应被 DROP"
+        n = (await db_session.execute(text(f"SELECT count(*) FROM {pname2}"))).scalar()
+        assert n == 1
+
+    @pytest.mark.asyncio
+    async def test_delete_archive_recursive_still_recurses(self, client, api_key_header, db_session):
+        """【v2.19.6 方案 A 回归】DELETE /data/{id} 显式删除压缩包壳仍递归删子（
+        方案 A 只改变 cleanup-archives 的自动清理语义，显式删除行为不变）。
+
+        注意：不先 SELECT ApiKey 拿 key_id——见上方 preserves_child_data 注释，
+        读事务的 AccessShareLock 会阻塞 delete 端点内的 DROP TABLE（FK 排他锁）。
+        """
+        zip_name = f"h5d_{uuid.uuid4().hex[:8]}.zip"
+        with patch("app.api.v1.data.AsyncSessionLocal", _TestSession):
+            up = await _upload(client, api_key_header, zip_name, _make_zip_with_geojson(),
+                               "application/zip")
+        assert up.status_code == 201, up.text
+        parent_id = up.json()["id"]
+
+        child_rows = (await db_session.execute(
+            select(StoredFile).where(StoredFile.source_archive == zip_name)
+        )).scalars().all()
+        assert len(child_rows) == 1
+        child = child_rows[0]
+
+        del_resp = await client.delete(f"/api/v1/data/{parent_id}", headers=api_key_header)
+        assert del_resp.status_code == 204, del_resp.text
+
+        assert await db_session.get(StoredFile, parent_id, populate_existing=True) is None
+        assert await db_session.get(StoredFile, child.id, populate_existing=True) is None
+        pname = f"point_features_p_{child.id.replace('-', '_')}"
+        assert (await db_session.execute(text(f"SELECT to_regclass('{pname}')"))).scalar() is None
 
 
 # ══════════════════════════════════════════════════════════════════════════════

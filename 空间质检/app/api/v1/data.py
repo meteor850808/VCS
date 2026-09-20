@@ -1977,15 +1977,21 @@ async def batch_delete_files(
 
 # ── POST /data/cleanup-archives ──────────────────────────────────────────────
 
-@router.post("/data/cleanup-archives", status_code=status.HTTP_200_OK, summary="清理过期压缩包记录（临时数据）")
+@router.post("/data/cleanup-archives", status_code=status.HTTP_200_OK, summary="清理过期压缩包壳记录（保留解压数据）")
 async def cleanup_old_archives(
     days: int = Query(1, ge=1, le=30, description="清理 N 天前的压缩包记录"),
     db: AsyncSession = Depends(get_db),
     api_key: ApiKey = Depends(authenticated),
 ):
-    """删除当前用户有权限的、创建时间超过 N 天的压缩包（is_archive=True）记录及其子文件。
+    """删除当前用户有权限的、创建时间超过 N 天的压缩包壳记录（is_archive=True）。
 
-    上传的压缩包属于临时数据，解压入库后无需保留。
+    【v2.19.6 方案 A】只删除压缩包壳记录本身，**保留其子文件记录与
+    PostGIS 分区数据**：
+      - 压缩包只是"上传批次"外壳，真实数据属于解压出的子记录；
+      - 清理时先将子记录 source_archive 解除关联（提升为独立文件记录），
+        再删除壳记录——数据永不因自动清理丢失；
+      - 显式删除（DELETE /data/{id}、batch-delete、同名覆盖）仍走
+        _delete_file_recursive 递归删除语义，不受影响。
     """
     from datetime import datetime, timedelta, timezone
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
@@ -2000,8 +2006,22 @@ async def cleanup_old_archives(
 
     deleted = 0
     for arc in archives:
-        await _delete_file_recursive(db, api_key, arc)
+        # ① 解除子记录关联 → 提升为独立文件记录（数据保留）
+        subs = (await db.execute(
+            select(StoredFile).where(
+                StoredFile.source_archive == arc.original_name,
+                api_key.scope_clause(StoredFile),
+            )
+        )).scalars().all()
+        for sub in subs:
+            sub.source_archive = None
+        # ② 只删壳记录（不删分区、不删子记录）
+        await db.delete(arc)
         deleted += 1
+        logger.info(
+            f"[cleanup-archives] 删除过期压缩包壳 {arc.original_name} (id={arc.id}), "
+            f"保留 {len(subs)} 个子文件记录及其分区数据"
+        )
 
     await db.commit()
     return {"deleted": deleted, "cutoff_days": days}

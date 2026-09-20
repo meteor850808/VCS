@@ -1,8 +1,8 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-17 · **v2.19.5 File Geodatabase 导出（.gdb，ArcGIS Pro 原生格式）**：用户反馈 ArcGIS Pro 无法打开 .mdb（官方从 2015 起不支持个人地理数据库，仅提供 Convert Personal Geodatabase 转换）且个人地理数据库无任何开源写库（GDAL PGeo/pgdb_recovery 均只读），而 File Geodatabase 是 Pro 直接原生格式且 GDAL 3.6+ OpenFileGDB 驱动支持纯 Python 写入（fiona 1.10.1 / GDAL 3.9.1 实测）；新增 `export_gdb`：`/data/{id}/download?format=gdb` 返回 `<stem>_epsg_{srid}_gdb.zip`（解压即 *.gdb 目录，Pro「添加数据→文件夹」直接显示图形）；按 layer_name 拆 Feature Class（名 `lyr_<layer>`，同层混合几何追加 `_<Type>` 后缀；`layer_name` 为表维度列不冗余进属性）；CRS 经 crs_wkt 内嵌（自定义投影 PROJCS 完整保留）；大整数列升级 Integer64（`TARGET_ARCGIS_VERSION=ARCGIS_PRO_3_2_OR_LATER`，否则降级 Float64 丢精度——真实地籍编号 1100230546425258 回读无损）；踩坑实录：OpenFileGDB 对已存在数据集 "w" 打开即追加语义（"a" 报 NULL pointer）、Polygon/LineString 读回为 Multi、写投影多边形需 `CHECK_WITH_INVERT_PROJ=False` 关闭逆向投影域校验（EPSG 3°带坐标常被误判 "Point outside of projection domain"）、负坐标（AutoCAD 图纸坐标）需按要素 bbox 显式传 `XORIGIN/YORIGIN` 创建选项（默认原点 0 时 `(coord-origin)*scale` 为负 → "Cannot encode Y value" 写层中断；ArcGIS 建库即自动设此网格原点）；单元/端点测试 +8（TestExportGdb 7 + format=gdb 1），全量 1526→1534 passed，真实三文件 HTTP 下载全部 200（含 DWG 3757 特征 21 图层、918073 自定义投影、18 个大整数无损））
-> **当前版本**: v2.19.5 · 数据导出 v2.19.0 + 混合几何分组 v2.19.1 + 依赖补全 v2.19.2 + 真实数据导出根因修复 v2.19.3 + MDB Jet4 格式修复 v2.19.4 + File Geodatabase 导出 v2.19.5
+> **最后更新**: 2026-09-20 · **v2.19.6 压缩包自动清理语义修复（方案 A）**：用户反馈「一天清理 ZIP 后，ZIP 数据好像没有实际写到 PG」——实测复现根因是 `POST /data/cleanup-archives`（默认 days=1）调 `_delete_file_recursive` **递归删掉全部子文件记录并 DROP 其 PostGIS 分区**（数据实为"写完被删"，非"没写入"）；改为**只删压缩包壳记录、保留解压数据**：清理时先将子记录 `source_archive` 解除关联（提升为独立文件记录），再删壳记录，**永不 DROP 分区**；显式删除（DELETE /data/{id}、batch-delete、同名覆盖）仍走 `_delete_file_recursive` 递归语义（删父+子+分区）不受影响；新增 `tests/test_data_crud_quality.py` 2 例（cleanup 后子记录保留 source_archive 置空分区 count=1 / 显式 DELETE 仍递归删分区），全量 1534→**1536 passed**（49.45s）；测试踩坑：`db_session` 读事务对 `api_keys` 的 AccessShareLock 会阻塞端点内 DROP TABLE（DROP 需对被引用表取 AccessExclusiveLock）——故新测试不预查 ApiKey）
+> **当前版本**: v2.19.6 · 数据导出 v2.19.0 + 混合几何分组 v2.19.1 + 依赖补全 v2.19.2 + 真实数据导出根因修复 v2.19.3 + MDB Jet4 格式修复 v2.19.4 + File Geodatabase 导出 v2.19.5 + 压缩包自动清理修复 v2.19.6
 
 ---
 
@@ -733,8 +733,9 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 | GET | `/data/{file_id}/download` | 下载原始文件 / 导出特征数据。**v2.19.0**：新增 `format` 查询参数（geojson/shp/gpkg/csv/mdb，默认 geojson）；未显式传 format 且留原始字节 → 原样下载；否则聚合三张特征分区表实时导出（ZIP 壳 → 400 提示展开；无原始字节且无特征 → 410）。shp 打包 zip 含 .prj；gpkg 内嵌 CRS；csv utf-8-sig+WKT；mdb 为 ADOX/ACE OLEDB 建的 Access 库（按 layer_name 拆表，几何 GeoJSON 文本+WKT 双 MEMO 列）。**v2.19.2**：导出管线异常兜底（500 友好 JSON + `logger.exception` 留 traceback）。**v2.19.3**：MDB 内联字面量免参数绑定（HYC00/106）、大整数/混型列文本保整（22018）、SHP 中文列名 ASCII 映射（fiona UnicodeDecodeError）。**v2.19.4**：MDB 输出改为 Jet4 / Access 2000 格式（`app/resources/empty_jet4.mdb` 模板复制 + pyodbc 原地写入）——原 ADOX 建库在 ClickToRun 环境被重定向到 ACE 16 生成 accdb 内部结构导致 Access 无法打开。**v2.19.5**：新增 `format=gdb`——File Geodatabase（ArcGIS Pro 原生格式，Pro 不支持个人地理数据库 .mdb；GDAL 3.6+ OpenFileGDB 写，无 arcpy 依赖），返回 `<stem>_epsg_{srid}_gdb.zip`（解压 *.gdb 目录拖入 Pro 即显示图形）；按 layer_name 拆 Feature Class（`lyr_<layer>`，同层混合几何追加 `_<Type>`），CRS 内嵌（crs_wkt），大整数 Integer64 保整，负坐标按 bbox 自动设 `XORIGIN/YORIGIN`（AutoCAD 图纸坐标，默认原点下 "Cannot encode Y value"） |
 | PATCH | `/data/{file_id}` | 更新元数据 |
 | POST | `/data/batch-classify` | 批量关联标准 |
-| DELETE | `/data/{file_id}` | 删除文件+空间分区 |
-| POST | `/data/batch-delete` | 批量删除 |
+| DELETE | `/data/{file_id}` | 删除文件+空间分区（**递归**：压缩包壳→子记录+分区一并删） |
+| POST | `/data/batch-delete` | 批量删除（同递归语义） |
+| POST | `/data/cleanup-archives` | 清理 N 天前的压缩包壳（days=1..30，默认 1）。**v2.19.6 方案 A**：只删 `is_archive=True` 的壳记录，**保留子文件记录与 PostGIS 分区**——先将子记录 `source_archive` 解除关联（提升为独立文件记录）再删壳（自动清理永不 DROP 分区/不丢数据）；显式删除（DELETE/batch-delete/同名覆盖）仍递归删不受影响 |
 | POST | `/data/{file_id}/reindex` | 重建空间索引（完成后重跑图层聚合） |
 | POST | `/data/{file_id}/quality-check` | 质检(Form)；**v2.10.5 新增 `layers` 参数(JSON 数组)——圈定后所有拓扑规则仅在所选图层内计算，未知图层名 400；报告落 checked_layers** |
 
@@ -1382,7 +1383,7 @@ DEBUG: "true"
   - 全量回归：**709 passed**，总覆盖率 **79.27%**
 - **P5k data.py 82%：chunk/merge/cancel + CRUD/quality 端点**（v2.16.0 持续推进，2026-09-08）:
   - 新增 `tests/test_data_chunk_edges.py`（26 例，P5k-1）：chunk over-max(501→400)/oversize(4MB→413)/meta 追加去重/status ready（merge 默认 200 非 201）；merge 不完整(400)/缺切片(400)/超 archive 或单文件限制(413)/带 standard_id(200+名称回填)/agg 失败 SAVEPOINT 隔离(200+warning)/子任务失败 warning(200)/rmtree 异常吞掉(200)；cancel 清理 + 未知会话；upload：读循环 413/single 413/auto_create 已有标准/无几何/zip fallback 第一表/解压 errors 不中断/MDB 全链路 + 5 个 MDB 边角（extract 异常 400、子文件 standard 回填、无子任务、父 CRS 回填、子任务失败 warning）
-  - 新增 `tests/test_data_crud_quality.py`（32 例，P5k-2）：列表过滤（data_type/file_format/search/geometry_type 计数列命中 + 字符串兜底/standard none+指定/日期范围）；features 真实分区行/structure 404+多图层 fields 清空/download 404；PATCH standard_id 回查名称 + table_id + 名称直写（**1687 standard_id 清空分支删除**：FK `data_standards` 约束下空串写库必违，属不可达分支，留档）；batch-classify 带 standard/delete 404+递归删子/batch-delete 多条/cleanup 旧档案/reindex agg 失败不阻断；quality 端点 8 例（404/400×5/happy 落库+JSON 写盘/表单 standard 回退）；upload 残余：xlsx 真实 schema 解析+损坏兜底/detect 异常兜底/清理 rmtree+os.remove 异常吞/auto_create GEOM_MAP+无几何
+  - 新增 `tests/test_data_crud_quality.py`（34 例，P5k-2）：列表过滤（data_type/file_format/search/geometry_type 计数列命中 + 字符串兜底/standard none+指定/日期范围）；features 真实分区行/structure 404+多图层 fields 清空/download 404；PATCH standard_id 回查名称 + table_id + 名称直写（**1687 standard_id 清空分支删除**：FK `data_standards` 约束下空串写库必违，属不可达分支，留档）；batch-classify 带 standard/delete 404+递归删子/batch-delete 多条/cleanup 旧档案/reindex agg 失败不阻断；quality 端点 8 例（404/400×5/happy 落库+JSON 写盘/表单 standard 回退）；upload 残余：xlsx 真实 schema 解析+损坏兜底/detect 异常兜底/清理 rmtree+os.remove 异常吞/auto_create GEOM_MAP+无几何；**v2.19.6 +2：cleanup-archives 只删壳保留子数据（真实上传 zip→回拨 created_at→cleanup→壳删/子记录保留 source_archive 置空/分区 count=1）+ 显式 DELETE 仍递归删分区回归**
   - **修复生产 bug（from/to 日期过滤）**：`list_files` 原 `created_at >= "YYYY-MM-DD"` 字符串比较 → PG 报 `timestamp with time zone >= character varying`，日期过滤从上线起从未生效（恰好是 1391/1393 行未覆盖的根因）。新增 `_parse_date_bound`（`fromisoformat` + UTC aware，to 侧钳至 23:59:59）修复，TDD 红用例先行
   - 测试要点：`merge` 端点无 status_code → **200**（非 201）；CSV 检测 geometry_type="table" → 452-468 一致性校验 400，fallback 484 只能走 **zip 主记录**（is_archive=True、geometry_type=None 跳过校验）；子任务 loader 用 `AsyncSessionLocal` → patch `app.api.v1.data.AsyncSessionLocal` 到 `_TestSession`；**reindex 与 loader 真实执行存在事件循环竞争（P2c 已记录）→ 一律 mock `_load_all_features_to_spatial_async`，本文件仅测 agg 失败分支**；独立会话写入后本会话 identity-map 缓存旧对象 → 断言用 `populate_existing=True`/`refresh`；测试写 UTF-8 只用 Edit/Write 工具（PowerShell `WriteAllText` 曾致中文乱码损坏整文件）
   - 全量回归：**767 passed**，总覆盖率 **82.21%**；`data.py` 59%→72%（P5k-1）→**82%**（P5k-2，287→181 miss）
@@ -1486,10 +1487,10 @@ DEBUG: "true"
 
 ### 当前版本
 
-- **CONTEXT.md**: v2.19.4
-- **deploy_linux.sh**: v2.19.4
-- **deploy_windows.bat**: v2.19.4
-- **restart.bat**: v2.19.4
+- **CONTEXT.md**: v2.19.6
+- **deploy_linux.sh**: v2.19.6
+- **deploy_windows.bat**: v2.19.6
+- **restart.bat**: v2.19.6
 
 ### 版本追踪位置
 
