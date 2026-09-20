@@ -13,6 +13,7 @@
 """
 
 from unittest.mock import AsyncMock, patch
+from pathlib import Path
 
 import pytest
 
@@ -344,3 +345,51 @@ class TestLegacyAnalyze:
         res = QualityResult(file_name="f", detected_format="CSV",
                             total_features=0, total_fields=0, completeness_score=0)
         assert qc._calculate_score_legacy(res) == 0.0
+
+
+class TestReportLocateContract:
+    """v2.21 契约：报告违规样本 → 预览页定位联动（前端重构 + 后端回传）。
+
+    守卫三类事实：
+      1. 前端定位核心已从 locatePvFeature 抽出，可被按 feature_index 复用；
+      2. 报告样本单元格在 stored_file_id 存在时渲染定位入口；
+      3. 后端 GET /quality/{id} 必须回传 stored_file_id（联动前提）。
+    """
+
+    _ROOT = Path(__file__).resolve().parents[1]
+
+    def _js(self):
+        return (self._ROOT / "app" / "frontend" / "app.js").read_text(encoding="utf-8")
+
+    def test_locate_core_extracted_and_indexable(self):
+        """定位核心可复用：存在 _pvLocateCore + locatePvByFeatureIndex（跨页翻页）。"""
+        src = self._js()
+        assert "function _pvLocateCore(f,gi,idx)" in src
+        assert "function locatePvByFeatureIndex(featureIndex)" in src
+        assert "Math.floor(gi/PV.size)+1" in src, "跨页翻页逻辑必须存在"
+
+    def test_report_link_entry(self):
+        """报告联动入口：样本单元格仅在 stored_file_id 时渲染 qc-locate。"""
+        src = self._js()
+        assert "function locateReportSample(fileId,featureIndex)" in src or \
+            "async function locateReportSample(fileId,featureIndex)" in src
+        assert 'class="qc-locate"' in src
+        assert "r.stored_file_id" in src, "联动需依赖后端回传的 stored_file_id"
+        assert "locateReportSample('${r.stored_file_id}',${_idx})" in src
+
+    def test_pending_consume_and_recovery(self):
+        """待定位项：loadPvMap 成功末尾消费 / 失败 catch 清理，不残留。"""
+        src = self._js()
+        assert "let _pvPendingLocate=null" in src
+        # 消费点在图例渲染（成功路径最后）之后
+        assert "_pvPendingLocate=null;\n      if(pl.featureIndex!=null)" in src
+        # catch 分支必须清理待定位项（失败不残留）
+        assert "}catch(e){\n    _pvPendingLocate=null;" in src
+        assert src.index("appendChild(legend)") < src.index("locatePvByFeatureIndex(pl.featureIndex)")
+
+    def test_backend_returns_stored_file_id(self):
+        """后端契约：GET /quality/{id} 构造 QualityReportDetail 时回传 stored_file_id。"""
+        schema = (self._ROOT / "app" / "schemas" / "quality.py").read_text(encoding="utf-8")
+        assert "stored_file_id" in schema
+        api = (self._ROOT / "app" / "api" / "v1" / "quality.py").read_text(encoding="utf-8")
+        assert "stored_file_id=report.stored_file_id" in api, "GET 端点必须回传 stored_file_id"

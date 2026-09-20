@@ -2288,7 +2288,12 @@ async function toggleQcDetail(id){
     const sams=r.violation_samples||[];
     if(sams.length){
       const rows=sams.map(s=>{
-        const cell=s.feature_index!=null?`<span class="qc-idx">要素 #${esc(s.feature_index)}</span>`:`<span class="qc-val">${esc(String(s.sample==null?'':s.sample).slice(0,60))}</span>`;
+        const _idx=s.feature_index;
+        const cell=_idx!=null
+          ?(r.stored_file_id
+            ?`<span class="qc-idx"><a href="javascript:;" class="qc-locate" onclick="event.stopPropagation();locateReportSample('${r.stored_file_id}',${_idx})" title="切换到预览页定位该要素">要素 #${esc(_idx)} 📌</a></span>`
+            :`<span class="qc-idx">要素 #${esc(_idx)}</span>`)
+          :`<span class="qc-val">${esc(String(s.sample==null?'':s.sample).slice(0,60))}</span>`;
         return`<tr><td>${esc(s.rule_code||'')}</td><td>${esc(s.rule_name||'')}</td><td>${esc(s.layer||'—')}</td><td>${esc(s.field||'—')}</td><td>${cell}</td><td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(s.message||'')}</td></tr>`;
       }).join('');
       samHtml=`<div class="dp-section" style="grid-column:1/-1;"><div class="dp-section-title">🔎 违规样本 <span style="font-size:10px;color:var(--t2);font-weight:400;">${sams.length} 条</span></div>
@@ -2817,7 +2822,15 @@ async function loadPvMap(){
       '<div><span style="color:#d29922;">━</span> 线</div>'+
       '<div><span style="color:#3fb950;">▣</span> 面</div>';
     document.getElementById('pvMap').appendChild(legend);
-  }catch(e){toast('加载失败: '+e.message,'error');}
+    // 报告样本联动（v2.21）：文件加载完成后消费待定位项
+    if(_pvPendingLocate){
+      const pl=_pvPendingLocate;_pvPendingLocate=null;
+      if(pl.featureIndex!=null)setTimeout(()=>locatePvByFeatureIndex(pl.featureIndex),50);
+    }
+  }catch(e){
+    _pvPendingLocate=null;
+    toast('加载失败: '+e.message,'error');
+  }
 }
 function swPvBase(val){
   if(!_pvMap)return;
@@ -2880,11 +2893,11 @@ function pvGo(delta){
   PV.page=Math.min(pages,Math.max(1,PV.page+delta));
   renderPvAttr();
 }
-/** 点击属性行 → 地图定位到对应要素，并高亮闪烁 + 行选中 */
-function locatePvFeature(gi){
-  const f=PV.feats[gi];if(!f||!_pvGeo)return;
+/** 报告样本 → 预览定位待办（v2.21 联动）：goPage 后由 loadPvMap 成功后消费 */
+let _pvPendingLocate=null;   // {fileId, featureIndex} | null
+/** 定位核心：flyTo/flyToBounds + 高亮闪烁 + 行选中（gi=PV.feats 数组下标, idx=feature_index） */
+function _pvLocateCore(f,gi,idx){
   // 已选中的行再次点击 → 取消选中（保留地图要素闪烁高亮）
-  const idx=f.properties&&f.properties.feature_index;
   if(PV.selIdx!=null&&idx!=null&&PV.selIdx===idx){
     PV.selIdx=null;
     const rows1=document.querySelectorAll('#pvAttr tr[data-gi]');
@@ -2921,6 +2934,54 @@ function locatePvFeature(gi){
   PV.selIdx=idx;
   const rows=document.querySelectorAll('#pvAttr tr[data-gi]');
   rows.forEach(r=>r.classList.toggle('pv-sel-row',r.dataset.gi===String(gi)));
+}
+/** 点击属性行 → 地图定位到对应要素，并高亮闪烁 + 行选中 */
+function locatePvFeature(gi){
+  const f=PV.feats[gi];if(!f||!_pvGeo)return;
+  _pvLocateCore(f,gi,f.properties&&f.properties.feature_index);
+}
+/** 按 feature_index 定位（跨页自动翻页；供报告样本联动复用） */
+function locatePvByFeatureIndex(featureIndex){
+  if(featureIndex==null)return;
+  const gi=PV.feats.findIndex(f=>(f.properties||{}).feature_index===featureIndex);
+  if(gi<0){toast('要素 #'+featureIndex+' 不在已加载范围（可能超过预览上限或被图层过滤）','error');return;}
+  const f=PV.feats[gi];
+  // 跨页：先翻到所在页再定位（重渲染后行内 onclick 已是新 gi）
+  const page=Math.floor(gi/PV.size)+1;
+  if(PV.page!==page){
+    PV.page=page;
+    renderPvAttr();
+    setTimeout(()=>_pvLocateCore(f,gi,featureIndex),30);
+  }else{
+    _pvLocateCore(f,gi,featureIndex);
+  }
+}
+/** 报告违规样本 → 预览页定位（v2.21 联动） */
+async function locateReportSample(fileId,featureIndex){
+  if(!fileId||featureIndex==null){toast('该样本缺少文件关联，无法定位','error');return;}
+  const sel=document.getElementById('pvFile');
+  const cur=sel.value;
+  goPage('preview');
+  if(cur!==fileId){
+    _pvPendingLocate={fileId,featureIndex};
+    if([...sel.options].find(o=>o.value===fileId)){
+      sel.value=fileId;
+      loadPvMap();
+    }else{
+      toast('正在加载文件列表...','info');
+      await loadPvFiles();
+      if([...sel.options].find(o=>o.value===fileId)){
+        sel.value=fileId;
+        loadPvMap();
+      }else{
+        toast('找不到关联文件（可能已删除）','error');
+        _pvPendingLocate=null;
+      }
+    }
+  }else{
+    if(!PV.feats.length)toast('请先点击「加载地图」','error');
+    else locatePvByFeatureIndex(featureIndex);
+  }
 }
 function populateLayers(feats){
   const sel=document.getElementById('pvLayer');
