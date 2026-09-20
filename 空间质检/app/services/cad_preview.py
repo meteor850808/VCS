@@ -33,10 +33,59 @@ class CADPreviewGenerator:
                 doc.modelspace(), finalize=True)
             page = layout.Page(width, height)
             s = backend.get_string(page)
-            return s.encode("utf-8") if isinstance(s, str) else s
+            raw = s.encode("utf-8") if isinstance(s, str) else s
+            # 按模型包围盒做 viewBox fit：避免真实图形(~几百单位)被塞进
+            # ezdxf 默认 1000000x750000 超大页面的左下角，导致"预览只见
+            # 无意义线/点"。算出 bbox 后重写 <svg viewBox> 为居中+等比缩放。
+            fitted = self._fit_svg_viewbox(raw, doc, width, height)
+            return fitted if fitted is not None else raw
         except Exception as e:
             logger.warning("SVG 预览失败 %s: %s", file_path, e)
             return self._fallback_svg(width, height)
+
+    def _fit_svg_viewbox(self, raw: bytes, doc, width: int,
+                         height: int) -> bytes | None:
+        """按模型包围盒重写 SVG 根 viewBox（居中 + 等比 fit）。
+
+        返回重写后的 SVG；无法计算 bbox / viewBox 已合理 / 转换失败时
+        返回 None（调用方沿用原始字符串）。
+        """
+        try:
+            import re
+            import ezdxf.bbox as ez_bbox
+
+            ext = ez_bbox.extents(doc.modelspace())
+            if not ext.has_data:
+                return None
+            minx, maxx = ext.extmin[0], ext.extmax[0]
+            miny, maxy = ext.extmin[1], ext.extmax[1]
+            data_w = maxx - minx or 1.0
+            data_h = maxy - miny or 1.0
+            margin = 0.04  # 4% 边距
+            avail_w = width * (1 - 2 * margin)
+            avail_h = height * (1 - 2 * margin)
+            scale = min(avail_w / data_w, avail_h / data_h)
+            vw = data_w * scale
+            vh = data_h * scale
+
+            def _fix(m: "re.Match") -> str:
+                attrs = m.group(1)
+                attrs = re.sub(
+                    r'viewBox="[^"]*"',
+                    'viewBox="%.6g %.6g %.6g %.6g"' % (
+                        minx - margin * data_w, miny - margin * data_h,
+                        vw, vh),
+                    attrs,
+                )
+                if "preserveAspectRatio" not in attrs:
+                    attrs += ' preserveAspectRatio="xMidYMid meet"'
+                return "<svg " + attrs + ">"
+
+            text = raw.decode("utf-8", errors="replace")
+            text = re.sub(r"<svg\b([^>]*)>", _fix, text, count=1)
+            return text.encode("utf-8")
+        except Exception:
+            return None
 
     def generate_png(self, file_path: str, width: int = 400,
                      height: int = 300) -> bytes | None:
