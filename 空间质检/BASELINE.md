@@ -1,7 +1,7 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-21 · **v2.21.0 报告→预览定位联动批次（方案A 评估）**：> ① 报告违规样本 → 预览页定位联动（方案A）：`app/frontend/app.js` 新增 `locateReportSample(reportId, sampleIndex)` 与 `locatePvByFeatureIndex(pvId, featureIdx)` 两条定位链路（StoredPreview 坐标/要素索引契约）；`TestReportLocateContract`/`TestReportDocLocateContract` 契约守卫入库（报告 HTML 段 ↔ 预览定位契约）。
+> **最后更新**: 2026-09-21 · **v2.21.0 报告→预览定位联动批次（方案A 评估）**：> ① 报告违规样本 → 预览页定位联动（方案A）：`app/frontend/app.js` 新增 `locateReportSample(reportId, sampleIndex)` 与 `locatePvByFeatureIndex(pvId, featureIdx)` 两条定位链路（StoredPreview 坐标/要素索引契约）；`TestReportLocateContract` 契约守卫入库（报告 HTML 段 ↔ 预览定位契约）。
 > **最后更新**（历史）：2026-09-20 · **v2.20.0 架构收敛批次（C7/C2/C3/C1/C4 评估）**：> ① C7 切片大小漂移修复：`data.py` 内联 `CHUNK_SIZE_MB=2` vs `settings.file_chunk_size_mb=10`（v2.1 起技术方案权威值）→ 统一到 settings，`expected_max`/413 消息/`MAX_CHUNKS` 注释同步（10MB×500=5GB）；oversize 契约测试更新为 16MB payload。
 > ② C2 secret_key 死配置：全仓零引用（认证走 API Key SHA-256 + admin_init_key 引导，无签名密钥），**非安全漏洞**；保留字段以兼容存量 .env（pydantic-settings extra_forbidden 严格模式），标注 v2.20 弃用，`.env.example` 移除该行；欠债见 §17。
 > ③ C3 日志轮转：`logging_setup._ensure_file_handler()` 幂等装配 RotatingFileHandler（`log_file=./data/logs/vcs.log`、`log_max_bytes=10MB`、`log_backup_count=5` 可配置），写盘失败优雅降级仅控制台，根治 server_out.log 无限增长。

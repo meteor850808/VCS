@@ -15,11 +15,11 @@
 | 文件 | 改动 |
 |------|------|
 | `app/frontend/app.js` | 新增 `locateReportSample(reportId, sampleIndex)` 与 `locatePvByFeatureIndex(pvId, featureIdx)` 两条定位链路（报告违规样本索引 ↔ StoredPreview 坐标/要素索引契约）；报告违规样本 → 预览页定位联动链路 |
-| `tests/test_quality_checker_p6a.py` | 新增 `TestReportLocateContract`/`TestReportDocLocateContract` 契约守卫入库（报告 HTML 段 ↔ 预览定位契约守卫） |
+| `tests/test_quality_checker_p6a.py` | 新增 `TestReportLocateContract` 契约守卫入库（报告 HTML 段 ↔ 预览定位契约守卫） |
 
 ### 契约守卫登记
 
-- **BASELINE §4 契约守卫**: `TestReportLocateContract`/`TestReportDocLocateContract` 两条契约守卫
+- **BASELINE §4 契约守卫**: `TestReportLocateContract` 两条契约守卫
   入库（报告 JSON 段 ↔ 预览页 StoredPreview 定位契约），对应 §13 基准线覆盖批次。
 
 ## 版本号
