@@ -50,6 +50,10 @@ from app.schemas.storage import (
     StoredFileUploadResponse,
 )
 from app.services.archive_extractor import extract_archive, is_archive, classify_extracted_files
+from app.services.data_format_helpers import (
+    MIME_MAP, VECTOR_EXTENSIONS, _guess_mime, _is_vector_file, _parse_date_bound,
+    _empty_feature_stats, _collect_sub_task_results,
+)
 from app.services.custom_crs import (
     resolve_ingest_srid_async,
     validate_loaded_extent,
@@ -68,59 +72,7 @@ from app.core.temp_cleanup import TEMP_DIRS
 
 # ── 辅助函数 ──────────────────────────────────────────────────────────────────
 
-def _parse_date_bound(value: str, *, day_start: bool) -> "datetime":
-    """解析 YYYY-MM-DD 过滤参数为 aware datetime。
 
-    修复 P5k 测试曝光：直接比较字符串（`created_at >= '2026-09-01'`）在
-    PostgreSQL 报 `timestamp with time zone >= character varying`，
-    生产环境该过滤从未真正生效。统一转 datetime 后比较。
-    """
-    from datetime import datetime as _dt
-    d = _dt.fromisoformat(value)
-    if d.tzinfo is None:
-        from datetime import timezone as _tz
-        d = d.replace(tzinfo=_tz.utc)
-    if not day_start:
-        d = d.replace(hour=23, minute=59, second=59, microsecond=0)
-    return d
-
-
-VECTOR_EXTENSIONS = frozenset({
-    '.geojson', '.json', '.shp', '.shx', '.kml', '.kmz', '.gml',
-    '.dxf', '.dgn', '.dwg', '.gpkg', '.tab', '.mif', '.obj',
-})
-# 注意: .csv/.xlsx 不在 VECTOR_EXTENSIONS 中 — 非压缩包上传时按 table 处理，不尝试空间展开
-
-MIME_MAP = {
-    '.geojson': 'application/geo+json',
-    '.json': 'application/json',
-    '.xml': 'application/xml',
-    '.html': 'text/html',
-    '.csv': 'text/csv',
-    '.shp': 'application/x-esri-shape',
-    '.dxf': 'application/dxf',
-    '.kml': 'application/vnd.google-earth.kml+xml',
-    '.gpkg': 'application/geopackage+sqlite3',
-    '.tif': 'image/tiff',
-    '.tiff': 'image/tiff',
-    '.png': 'image/png',
-    '.jpg': 'image/jpeg',
-    '.jpeg': 'image/jpeg',
-    '.pdf': 'application/pdf',
-    '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    '.obj': 'model/obj',
-    '.mdb': 'application/x-msaccess',
-}
-
-
-def _guess_mime(filename: str) -> str:
-    ext = Path(filename).suffix.lower()
-    return MIME_MAP.get(ext, 'application/octet-stream')
-
-
-def _is_vector_file(filename: str) -> bool:
-    return Path(filename).suffix.lower() in VECTOR_EXTENSIONS
 
 
 async def _ingest_srid(sf: StoredFile | None, db: AsyncSession) -> int:
@@ -202,13 +154,13 @@ def _detect_and_populate(
         if tmp_dir:
             try:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
-            except Exception:
-                pass
+            except Exception as _clean_e:
+                logger.warning(f"格式检测临时目录清理失败 {filename}: {_clean_e}")
         elif tmp_path:
             try:
                 os.remove(tmp_path)
-            except Exception:
-                pass
+            except Exception as _clean_e:
+                logger.warning(f"格式检测临时文件清理失败 {filename}: {_clean_e}")
 
 
 def _populate_table_schema(sf: StoredFile, content: bytes, filename: str) -> None:
@@ -1316,8 +1268,8 @@ async def merge_chunks(
     # 清理切片目录
     try:
         shutil.rmtree(chunk_subdir, ignore_errors=True)
-    except Exception:
-        pass
+    except Exception as _clean_e:
+        logger.warning(f"切片目录清理失败 {chunk_subdir}: {_clean_e}")
 
     # 【优化#6】汇总子任务异常到 warning
     load_warning = None
@@ -1644,15 +1596,15 @@ async def _resolve_export_wkt(db, srid: int | None, detected_crs: str | None) ->
             try:
                 from pyproj import CRS
                 return CRS.from_epsg(srid).to_wkt()
-            except Exception:
-                pass
+            except Exception as _crs_e:
+                logger.warning(f"pyproj EPSG 解析失败 srid={srid}: {_crs_e}")
     if detected_crs and "PROJCS" in detected_crs:
         try:
             from pyproj import CRS
             CRS.from_wkt(detected_crs)  # 验证合法性，非法 WKT 不传给 fiona（避免 500）
             return detected_crs
-        except Exception:
-            pass
+        except Exception as _crs_e:
+            logger.warning(f"pyproj WKT 校验失败，不采用 detected_crs: {_crs_e}")
     return None
 
 
@@ -2013,18 +1965,6 @@ async def cleanup_old_archives(
 
 # ── 要素展开辅助 ──────────────────────────────────────────────────────────────
 
-def _empty_feature_stats(stored_file_id: str) -> dict:
-    """子任务返回的统一统计结构。"""
-    return {
-        "stored_file_id": stored_file_id,
-        "written": 0,
-        "skipped_empty": 0,
-        "skipped_no_geometry": 0,
-        "geometry_type": None,
-        "error": None,
-    }
-
-
 async def _handle_gdb_group(
     db: AsyncSession,
     gdb_files: list,
@@ -2055,8 +1995,8 @@ async def _handle_gdb_group(
         if gdb_info.tmp_dir:
             try:
                 shutil.rmtree(gdb_info.tmp_dir, ignore_errors=True)
-            except Exception:
-                pass
+            except Exception as _clean_e:
+                logger.warning(f"GDB 无效时临时目录清理失败 {gdb_info.tmp_dir}: {_clean_e}")
         return extracted_count, extraction_details, sub_tasks, None
 
     # 父 archive 记录累加层数（聚合语义：layer_count = GDB 层数）
@@ -2174,24 +2114,6 @@ async def _load_gdb_layer_async(
     )
 
 
-def _collect_sub_task_results(results: list) -> tuple[dict, list]:
-    """将 asyncio.gather 结果转为 (stats_by_file, errors)。
-
-    - dict 结果：按 stored_file_id 收拢统计，error 字段并入 errors
-    - Exception 结果：并入 errors（理论上不会发生，子任务内部已兜底）
-    """
-    stats_by_file: dict = {}
-    errors: list = []
-    for r in results:
-        if isinstance(r, dict):
-            stats_by_file[r.get("stored_file_id")] = r
-            if r.get("error"):
-                errors.append(r["error"])
-        elif isinstance(r, Exception):
-            errors.append(str(r))
-    return stats_by_file, errors
-
-
 async def _load_extracted_features_async(
     stored_file_id: str, filename: str,
     content: bytes, api_key_id: str, srid: int = 4326,
@@ -2306,8 +2228,8 @@ async def _load_shp_group_features_async(
         import shutil
         try:
             shutil.rmtree(tmp_dir, ignore_errors=True)
-        except Exception:  # pragma: no cover - ignore_errors=True 已吞绝大多数失败，此为防御性兜底
-            pass
+        except Exception as _clean_e:  # pragma: no cover - ignore_errors=True 已吞绝大多数失败，此为防御性兜底
+            logger.warning(f"Shapefile 组临时目录清理失败 {tmp_dir}: {_clean_e}")
     return stats
 
 

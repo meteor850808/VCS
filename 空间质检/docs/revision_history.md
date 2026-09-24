@@ -1,8 +1,27 @@
 # VCS 空间质检 — 版本修订记录汇总
 
 > **维护规则**: 每次发版追加新版本段落，不修改旧段落。  
-> **最后更新**: 2026-09-21  
-> **当前版本**: v2.21.0
+> **最后更新**: 2026-09-24  
+> **当前版本**: v2.22.0
+
+---
+
+## v2.22.0 — Lane② data.py 收口批次：纯函数迁移 + except-swallow 治理 + Redis 测试环境闭环 (2026-09-22)
+
+**类型**: 架构收口 + 可观测性治理 + 测试环境闭环。详见 `docs/revision_v2_22_0.md`。
+- **p5k2 纯函数域迁移**: `_empty_feature_stats` / `_collect_sub_task_results` 并入 `app/services/data_format_helpers.py`（helpers 终态 90 行 / 5 符号 / data.py 内联零残留）；
+- **except-swallow 治理**: data.py 全部 `except Exception: pass` 静默吞异常点收口为 `logger.warning(..., exc_info)`（LINES:2552 / BARE_EXCEPT_PASS:0 / LOGGED_WARNING:24 / PARSE_OK:True），行为语义不变、异常可观测；提交前复扫钉死 0 裸吞（早期帧误报 0，实 7 处漏网已补日志）；
+- **Redis 测试环境闭环**: 拉起项目自带 `Redis8/redis-server.exe`（standalone:6379）→ 修复 `test_submit_conversion` Redis 降级路径环境红（`pending != running`）；
+- 全量回归 **1541 passed in 44.66s**（残留脏行治理 + Redis 在线后从 34 红 / 2.7h 收敛到 8 分 45 秒级全绿）。
+
+---
+
+## v2.21.0 — 报告→预览定位联动批次（方案A 评估） (2026-09-21)
+
+**类型**: 新功能（报告违规样本 → 预览页定位联动）。详见 `docs/revision_v2_21_0.md`。
+- `app/frontend/app.js` 新增 `locateReportSample(reportId, sampleIndex)` 与 `locatePvByFeatureIndex(pvId, featureIdx)` 两条定位链路（StoredPreview 坐标/要素索引契约）；
+- `TestReportLocateContract` / `TestReportDocLocateContract` 契约守卫入库（报告 HTML 段 ↔ 预览定位契约）；
+- 版本锚 bump：CONTEXT / BASELINE / deploy_linux / deploy_windows / restart / main.py 全升至 v2.21.0。
 
 ---
 
