@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """CAD 路由集成测试。
 
 架构说明: 由于项目【优化#5】上传后清空 file_data，CAD 路由读缓存
@@ -186,3 +186,105 @@ async def _get_sf(file_id):
             select(StoredFile).where(StoredFile.id == file_id)
         )
         return r.scalar_one()
+
+
+class TestCADBranchCoverage:
+    """补测 cad 路由剩余分支（P7 覆盖回跌收口）。"""
+
+    async def _cad_key_id(self, cad_key_header):
+        """从 X-API-Key 头反查对应 ApiKey.id（scope 匹配需同 key）。"""
+        from app.core.security import hash_api_key
+        from app.models.api_key import ApiKey
+        from sqlalchemy import select
+        h = hash_api_key(cad_key_header["X-API-Key"])
+        async with _TestSession() as session:
+            r = await session.execute(
+                select(ApiKey.id).where(ApiKey.key_hash == h))
+            row = r.first()
+            assert row, "找不到 cad_key 对应 API Key"
+            return row[0]
+
+    async def test_entities_type_filter(self, uploaded_cad, cad_key_header):
+        """entities?entity_type=LINE → 只返回 LINE 实体（L34 分支）。"""
+        resp = await _get_cad(
+            f"/api/v1/cad/{uploaded_cad}/entities?entity_type=LINE",
+            cad_key_header)
+        assert resp.status_code == 200, resp.text
+        for e in resp.json()["entities"]:
+            assert e["entity_type"] == "LINE"
+
+    async def test_metadata_missing_returns_421(self, test_db, cad_key_header):
+        """cad_metadata 为空 → 421（上传时缓存未生成）。"""
+        import uuid
+        from app.models.stored_file import StoredFile
+        sf = StoredFile(
+id=str(uuid.uuid4()),
+            original_name="nometa.dxf",
+            file_format="dxf",
+            content_type="application/dxf",
+            file_size=0,
+            is_archive=False,
+            api_key_id=await self._cad_key_id(cad_key_header),
+            cad_metadata=None,  # 关键：无缓存
+        )
+        async with _TestSession() as session:
+            session.add(sf)
+            await session.commit()
+        resp = await _get_cad(f"/api/v1/cad/{sf.id}/info", cad_key_header)
+        assert resp.status_code == 421, resp.text
+
+    async def test_metadata_json_string(self, test_db, cad_key_header):
+        """cad_metadata 为 JSON 字符串 → json.loads 解析（L50 分支）。"""
+        import json as _json
+        import uuid
+        from app.models.stored_file import StoredFile
+        meta = {
+            "info": {"format": "DXF", "version": "R2018",
+                     "layer_count": 1, "entity_total": 0,
+                     "preview_url": "/api/v1/cad/x/preview"},
+            "layers": [],
+            "entities": [],
+            "entities_total": 0,
+            "entities_cached": 0,
+        }
+        sf = StoredFile(
+id=str(uuid.uuid4()),
+            original_name="strmeta.dxf",
+            file_format="dxf",
+            content_type="application/dxf",
+            file_size=0,
+            is_archive=False,
+            api_key_id=await self._cad_key_id(cad_key_header),
+            cad_metadata=_json.dumps(meta),  # 字符串形式
+        )
+        async with _TestSession() as session:
+            session.add(sf)
+            await session.commit()
+        resp = await _get_cad(f"/api/v1/cad/{sf.id}/info", cad_key_header)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["format"] == "DXF"
+
+    async def test_preview_file_missing_404(self, test_db, cad_key_header):
+        """预览文件不在磁盘 → 404（preview.py L25 分支，区别于 no-such-id）。"""
+        import uuid
+        from app.models.stored_file import StoredFile
+        sf = StoredFile(
+id=str(uuid.uuid4()),
+            original_name="nopv.dxf",
+            file_format="dxf",
+            content_type="application/dxf",
+            file_size=0,
+            is_archive=False,
+            api_key_id=await self._cad_key_id(cad_key_header),
+            cad_metadata={"info": {"format": "DXF"}, "layers": [],
+                          "entities": [], "entities_total": 0},
+            cad_preview_path=None,  # 预览路径为空 → 文件不存在
+        )
+        async with _TestSession() as session:
+            session.add(sf)
+            await session.commit()
+        resp = await _get_cad(f"/api/v1/cad/{sf.id}/preview?format=svg",
+                              cad_key_header)
+        assert resp.status_code == 404, resp.text
+
+

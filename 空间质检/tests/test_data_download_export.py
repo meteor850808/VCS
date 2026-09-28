@@ -901,3 +901,44 @@ class TestDownloadExportEndpoint:
         )
         assert resp.status_code == 200, resp.text
         assert resp.content[:4] == b"SQLi"  # sqlite magic
+
+
+class TestResolveExportWkt:
+    """_resolve_export_wkt 分支（P7 覆盖回跌收口）。"""
+
+    async def test_projcs_invalid_wkt_returns_none(self, monkeypatch):
+        """detected_crs 含 PROJCS 但 pyproj 校验失败 → 回落 None（L1589-1590）。"""
+        import pyproj
+        from app.api.v1.data import _resolve_export_wkt
+
+        class _BoomCRS:
+            @staticmethod
+            def from_wkt(_wkt):
+                raise pyproj.CRSException("invalid WKT")
+
+        monkeypatch.setattr(pyproj, "CRS", _BoomCRS)
+        # srid=0 → 跳过第一条 if（falsy）；检测 CRS 含 PROJCS 进入校验分支
+        result = await _resolve_export_wkt(object(), 0, 'PROJCS["X"]')
+        assert result is None
+
+
+class TestDownloadExport500:
+    pytestmark = pytest.mark.asyncio
+
+    async def test_export_internal_error_500(
+        self, client, _file_with_point_feature, monkeypatch
+    ):
+        """导出管线抛异常 → 500（L1709-1711）。"""
+        import app.api.v1.data as data_mod
+
+        async def _boom(*_a, **_k):
+            raise RuntimeError("simulated export failure")
+
+        monkeypatch.setattr(data_mod, "_run_export_sync", _boom)
+        fid, raw = _file_with_point_feature["id"], _file_with_point_feature["key"]
+        resp = await client.get(
+            f"/api/v1/data/{fid}/download?format=geojson",
+            headers={"X-API-Key": raw},
+        )
+        assert resp.status_code == 500, resp.text
+        assert "导出失败" in resp.json()["detail"]

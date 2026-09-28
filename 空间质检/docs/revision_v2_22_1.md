@@ -180,3 +180,43 @@ BASELINE §17「覆盖回跌」项：P7c（v2.17.0）全库 100% 后，v2.18 CAD
 | 全量覆盖 | **98.94% → 99.58%**（11094 stmts / 47 miss，118→47 清零 71 行）|
 | 全量回归（Redis 在线）| **1557 passed in 77.39s**（+32 例）|
 | 剩余技术债 | `export_service.py`(34)/cad 路由(4)/`data.py`(7) 低频异常分支 → 下一批 |
+
+## 八、覆盖回跌收官 — 全库 100% 里程碑（2026-09-28）
+
+批七遗留的 47 miss 在本批全部清零（47 → 0），**全库覆盖第二次达 100.00%**（11094 stmts / 0 miss）。四个文件名下分述：
+
+### 8.1 `export_service.py` 34 → 100%（新建 `tests/test_export_service_branches.py`）
+20 例覆盖 export_service 全部残留低频分支：
+- `_build_gdb_schema`：跨行 int64 升级（int→int64→DOUBLE）/bool→str/bool→TEXT/无几何 raise/`layer_name` 计入 count（props_schema 非空时 count==2）/空 props → `fid` int。
+- `_gdb_origin`：空坐标跳过/全空 → `(0,0)`/负坐标 floor 后 −1（`(-3.2,-5.7)→(-5,-7)`）。
+- `_scalar_sql_type`：bool→TEXT、str→MEMO。
+- Jet4 模板链：模板缺失 → None/`_is_jet4_mdb` OSError/坏文件头/bad header/ADOX 回退/导入失败 raise（pywin32 缺失）/模板复制 + drop。
+- `_drop_all_user_tables`：容错 DROP。
+- `TestExportMdbMergeType`：跨行混型 `_merge_access_type` int→float 升 DOUBLE（L653，此前测不到的深层分支）。
+- **技巧沉淀**：`os`/`shutil`/`pyodbc`/`win32com.client`/`shapely.geometry.shape` 均为**函数内 import**——须 patch 真实模块路径（`os.path.isfile`/`shutil.copy`/`pyodbc.connect`/`builtins.__import__` 拦 `win32com` 前缀/`shapely.geometry.shape`），patch `export_service.pyodbc` 会 AttributeError；fake `_create_empty_mdb` 必须真实写文件（`b"DUMMY-MDB"`），否则后续 `open(mdb_path,"rb")` FileNotFoundError。
+
+### 8.2 cad 路由 4 → 100%(`tests/test_cad_routes.py` TestCADBranchCoverage +4)
+- `entities?entity_type=LINE` → 只返回 LINE（`entities.py` L34 内存过滤分支）。
+- `cad_metadata=None` → **421**（`_common.py` L45 缓存缺失分支；绕过上传，DB 直造记录）。
+- `cad_metadata` 为 JSON 字符串 → `json.loads` 解析成功（`_common.py` L50 字符串缓存分支）。
+- 预览文件不在磁盘 → **404**（`preview.py` L25；区别于 no-such-id 的 404——后者走 `_load_cad_file`）。
+- **技巧沉淀**：路由有 `auth.scope_clause` 过滤——DB 直造 `StoredFile` 必须用 `X-API-Key` 对应 key 的 `api_key_id`（反查 `hash_api_key`）；`StoredFile` 无 `file_name`/`file_path` 字段（字节存 BYTEA），构造用 `original_name`/`content_type`/`cad_metadata`/`cad_preview_path`。
+
+### 8.3 `data.py` 7 → 100%
+- **L344-345**（上传流 CAD 缓存异常吞掉）：新建 `tests/test_data_cad_cache_fail.py`，patch `app.services.cad_cache.cache_cad_snapshot` 抛 `RuntimeError` → 上传仍 201（不阻断）。注意 patch 目标为真实模块路径（data.py 函数内 import）。
+- **L1589-1590**（`_resolve_export_wkt` PROJCS 非法回落）：`srid=0`（falsy 跳过第一条 if）+ `detected_crs` 含 `PROJCS` + patch `pyproj.CRS` 为抛 `CRSException` 的桩 → 返回 None。
+- **L1709-1711**（导出端点 500）：patch `app.api.v1.data._run_export_sync` 抛异常 → `format=geojson` 导出返回 500 + "导出失败"。
+
+### 8.4 `feature_store.py` 最后 2 → 100%（新建 `tests/test_feature_store_guards.py`）
+- L512-513：`ST_AsText()` 返回 None → feature 跳过。
+- L515-516：`POLYGON EMPTY` 空几何 → feature 跳过。
+- 附正常路径断言（GeoJSON 组装 + layer_name 补全）。fake db 区分 `ST_AsText` 查询与特征表查询返回不同对象。
+
+### 8.5 验收
+| 项 | 结果 |
+|----|------|
+| export_service / cad 路由 / data.py 目标行 | 全部清零（feature_store 最后 2 miss 同时闭环） |
+| 新增测试 | 30 例（`test_export_service_branches.py` 20 + `test_cad_routes.py` TestCADBranchCoverage 4 + `test_data_cad_cache_fail.py` 1 + `test_data_download_export.py` 2 + `test_feature_store_guards.py` 3）|
+| 全量覆盖 | **99.88% → 100.00%**（11094 stmts / 13 miss → 0 miss）|
+| 全量回归（Redis 在线）| **1587 passed in 150.56s**（+30 例）|
+| P7 技术债 | **闭环** — 覆盖回跌项关闭，全库第二次 100% 里程碑 |
