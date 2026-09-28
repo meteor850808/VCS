@@ -195,6 +195,54 @@ class TestLoggingSetup:
         finally:
             root.setLevel(saved_level)
 
+    def test_no_file_handler_when_log_file_empty(self):
+        """log_file 为空串（禁用写盘）应短路返回 None，不落任何处理器。"""
+        root = logging.getLogger()
+        saved_log_file = logging_setup.settings.log_file
+        handlers = [h for h in root.handlers if isinstance(h, RotatingFileHandler)]
+        try:
+            for h in handlers:  # 清场：幂等短路会优先返回已装 handler，需干净环境
+                root.removeHandler(h)
+                h.close()
+            logging_setup.settings.log_file = ""
+            result = logging_setup._ensure_file_handler()
+            assert result is None
+            count = sum(
+                1 for h in root.handlers if isinstance(h, RotatingFileHandler)
+            )
+            assert count == 0
+        finally:
+            logging_setup.settings.log_file = saved_log_file
+            for h in root.handlers:
+                if isinstance(h, RotatingFileHandler):
+                    root.removeHandler(h)
+                    h.close()
+            logging_setup._ensure_file_handler()  # 恢复默认装配
+
+    def test_handler_graceful_degrade_on_oserror(self):
+        """写盘失败（OSError，如权限拒绝）优雅降级为仅控制台，返回 None 不抛。"""
+        from unittest.mock import patch
+        root = logging.getLogger()
+        saved_log_file = logging_setup.settings.log_file
+        handlers = [h for h in root.handlers if isinstance(h, RotatingFileHandler)]
+        try:
+            for h in handlers:  # 清场同上
+                root.removeHandler(h)
+                h.close()
+            # Path.parent.mkdir 抛 OSError（磁盘写满/权限拒绝场景），落入 _ensure_file_handler 的 except OSError
+            with patch.object(
+                logging_setup.Path, "mkdir", side_effect=OSError("disk full")
+            ):
+                result = logging_setup._ensure_file_handler()
+            assert result is None
+        finally:
+            logging_setup.settings.log_file = saved_log_file
+            for h in root.handlers:
+                if isinstance(h, RotatingFileHandler):
+                    root.removeHandler(h)
+                    h.close()
+            logging_setup._ensure_file_handler()  # 恢复默认装配
+
 
 # ── file_utils ────────────────────────────────────────────────────────────────
 

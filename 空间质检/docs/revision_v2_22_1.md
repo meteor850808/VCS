@@ -136,3 +136,47 @@
 | rule_engine + format_detection 目标测试 | 133 passed ✅ |
 | 全量回归（Redis 在线）| **1525 passed in 89.03s** |
 | ADR 目录 | ADR-0001 + 新增 **ADR-0002** |
+
+---
+
+## 七、覆盖回跌技术债收口（2026-09-28）
+
+BASELINE §17「覆盖回跌」项：P7c（v2.17.0）全库 100% 后，v2.18 CAD + v2.19 导出新增代码未配套全覆盖，v2.20.0 实测 98.94%（118 miss）。本批按文件补齐分支/异常契约测试，**优先收回 CAD 链 + 日志轮转四个文件**。
+
+### 7.1 `logging_setup.py` 90% → 100%
+- `tests/test_core_a_p7a.py::TestLoggingSetup` 追加 2 例：
+  - `test_no_file_handler_when_log_file_empty`：`log_file=""` 短路（哨兵值验证不触碰 sf 属性）。
+  - `test_handler_graceful_degrade_on_oserror`：`patch.object(logging_setup.Path, "mkdir", side_effect=OSError)` 命中 `except OSError` 降级。
+- **技巧沉淀**：`patch.object(模块, "RotatingFileHandler")` 会破坏 L30 `isinstance` 检查（TypeError）——改 patch `Path.mkdir` 抛异常更贴近真实场景。
+
+### 7.2 `cad_parser.py` 94% → 100%
+- `tests/test_cad_parser.py` 新增 `TestCADParserBranchCoverage` 5 例：
+  - `aci_to_rgb` 中段公式分支（10–249）+ 越界 None（250/1000）。
+  - `extract_metadata` 检测 DIMENSION/INSERT/HATCH → `has_dimensions/has_blocks/has_hatches` 置位（mock modelspace）。
+  - metadata extent header 读取抛异常 → 回退 `(0,0)/(100,100)`。
+  - `_entity_to_info`：DIMENSION `get_text` 抛异常吞掉、实体属性访问异常 → None。
+- fixture 实证：`simple/complex.dxf` 均**不含** DIMENSION/INSERT/HATCH（复杂 fixture 仅 LINE/CIRCLE/LWPOLYLINE/MTEXT/TEXT），故 has_* 分支必须 mock。
+
+### 7.3 `cad_cache.py` 70% → 100%（新建 `tests/test_cad_cache.py`）
+- 全模块此前**零直接测试**（70% 为 cad 路由间接带出），新建 13 例覆盖 5 组分支：
+  - `cache_cad_snapshot` 异步入口：空 content 短路（哨兵保留）/构建异常记告警/none 结果不赋值/成功赋值。
+  - `_build_snapshot`：.dxf 真实 DXF 字节全链路、未知后缀按 .dxf、.dwg 转换成功/失败短路、解析异常兜底、finally 清理临时文件。
+  - `_generate_previews`：目录创建失败/SVG+PNG 成功返回 svg 路径/生成异常吞掉返回 None。
+- **patch 目标注意**：`dwg_to_dxf`/`CADParser`/`CADPreviewGenerator` 均为函数内 import——须 patch 真实模块路径（`app.services.dwg_converter.dwg_to_dxf` 等），`app.services.dwg_converter` 包属性访问会 AttributeError。
+
+### 7.4 `cad_preview.py` 81% → 100%
+- `tests/test_cad_preview.py` 新增 `TestCADPreviewFallback` 12 例：
+  - SVG/PNG 渲染失败 → 占位 SVG（`Preview unavailable`）/占位 PNG（`\x89PNG`）。
+  - `_fit_svg_viewbox`：无 bbox 数据 → None、bbox 计算异常 → None、有数据重写 viewBox + preserveAspectRatio。
+  - `_render_pillow`：无坐标点直接返回 img、TEXT/ELLIPSE 绘制异常吞掉、图层色板越界 `(0,0,0)`。
+  - `_fallback_png` 无 Pillow → `_MINIMAL_PNG` 1×1 透明 PNG。
+- **技巧沉淀**：MagicMock 的 `hasattr` 恒 True + 属性自动创建会导致 `tuple(ent.dxf.start)[:2]` 变空元组（IndexError）——实体用 `SimpleNamespace` + 手工 `dyftype=lambda`，坐标用 `MockVec3`（`.x/.y/.z` + 可迭代）。
+
+### 7.5 验收
+| 项 | 结果 |
+|----|------|
+| 四个文件独立覆盖（term-missing） | `logging_setup`/`cad_parser`/`cad_cache`/`cad_preview` 均 **100%（0 miss）** |
+| 目标测试 | 97 passed（4 文件）|
+| 全量覆盖 | **98.94% → 99.58%**（11094 stmts / 47 miss，118→47 清零 71 行）|
+| 全量回归（Redis 在线）| **1557 passed in 77.39s**（+32 例）|
+| 剩余技术债 | `export_service.py`(34)/cad 路由(4)/`data.py`(7) 低频异常分支 → 下一批 |

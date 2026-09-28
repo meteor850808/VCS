@@ -29,7 +29,7 @@
 │   └── workers/         # Celery任务
 ├── alembic/             # 数据库迁移
 ├── scripts/             # 初始化/迁移/修复工具脚本 (16 files: 13 py + ps1/bat 等)
-├── tests/               # pytest 测试套件 (77 文件, 1525 例)
+├── tests/               # pytest 测试套件 (72 个 test_*.py, 1557 例)
 └── docs/                # 设计文档（revision_history + archive/ 31 个归档文件）
 ```
 

@@ -140,3 +140,100 @@ class TestCADParserParse:
         mep = [l for l in layers if l.name == "MEP"][0]
         assert mep.entity_count == 50
         assert mep.geometry_type == "line"
+
+
+class TestCADParserBranchCoverage:
+    """覆盖 cad_parser 剩余分支（P7 覆盖回跌收口）。"""
+
+    def test_aci_to_rgb_midrange_formula(self):
+        from app.services.cad_parser import aci_to_rgb
+        # 10..249 走公式分支：min(r,255) 兜底
+        c10 = aci_to_rgb(10)
+        assert c10 == (0, 0, 0)
+        c249 = aci_to_rgb(249)
+        assert c249[0] <= 255 and c249[1] <= 255 and c249[2] <= 255
+        c_big = aci_to_rgb(59)
+        assert c_big[0] == 80 and c_big[2] == 225
+        # 越界返回 None
+        assert aci_to_rgb(250) is None
+        assert aci_to_rgb(1000) is None
+
+    def _make_entity(self, dtype, layer="W", start=None, end=None,
+                     insert=None, text=None, raise_text=False):
+        from unittest.mock import MagicMock
+        ent = MagicMock()
+        ent.dxftype.return_value = dtype
+        ent.dxf.layer = layer
+        ent.dxf.get.side_effect = lambda k, d=None: d
+        if start is not None:
+            ent.dxf.start = start
+        else:
+            del ent.dxf.start
+        if end is not None:
+            ent.dxf.end = end
+        else:
+            del ent.dxf.end
+        if insert is not None:
+            ent.dxf.insert = insert
+        if raise_text:
+            ent.get_text.side_effect = RuntimeError("bad text")
+        return ent
+
+    def test_extract_metadata_detects_dim_insert_hatch(self):
+        """DIMENSION/INSERT/HATCH 实体应分别置位 has_dimensions/has_blocks/has_hatches。"""
+        from unittest.mock import MagicMock
+        from app.services.cad_parser import CADParser
+        parser = CADParser()
+        doc = MagicMock()
+        doc.modelspace.return_value = [
+            self._make_entity("DIMENSION", insert=(1.0, 2.0)),
+            self._make_entity("INSERT", insert=(3.0, 4.0)),
+            self._make_entity("HATCH"),
+            self._make_entity("LINE", start=(0, 0), end=(10, 10)),
+        ]
+        doc.dxfversion = "AC1032"
+        doc.units.return_value = {"insunits": "mm"}
+        doc.header.get.return_value = (0, 0, 0)
+        doc.layers = []
+        meta = parser.extract_metadata(doc)
+        assert meta.has_dimensions is True
+        assert meta.has_blocks is True
+        assert meta.has_hatches is True
+        assert meta.total_entities == 4
+
+    def test_extract_metadata_extent_fallback(self):
+        """header 读取抛异常时 extent 回退 (0,0)/(100,100)。"""
+        from unittest.mock import MagicMock
+        from app.services.cad_parser import CADParser
+        parser = CADParser()
+        doc = MagicMock()
+        doc.modelspace.return_value = [
+            self._make_entity("LINE", start=(0, 0), end=(10, 10)),
+        ]
+        doc.dxfversion = "AC1032"
+        doc.units.return_value = {"insunits": "mm"}
+        doc.header.get.side_effect = RuntimeError("bad header")
+        doc.layers = []
+        meta = parser.extract_metadata(doc)
+        assert meta.extent_min == (0.0, 0.0)
+        assert meta.extent_max == (100.0, 100.0)
+
+    def test_entity_to_info_dimension_text_exception(self):
+        """DIMENSION 实体 get_text 抛异常应吞掉，text_content=None，不抛。"""
+        from unittest.mock import MagicMock
+        from app.services.cad_parser import CADParser
+        parser = CADParser()
+        ent = self._make_entity("DIMENSION", insert=(1.0, 2.0),
+                                raise_text=True)
+        info = parser._entity_to_info(ent)
+        assert info is not None
+        assert info.text_content is None
+
+    def test_entity_to_info_exception_returns_none(self):
+        """实体属性访问异常应返回 None（_entity_to_info 整段兜底）。"""
+        from unittest.mock import MagicMock
+        from app.services.cad_parser import CADParser
+        parser = CADParser()
+        ent = MagicMock()
+        ent.dxftype.side_effect = RuntimeError("corrupt entity")
+        assert parser._entity_to_info(ent) is None
