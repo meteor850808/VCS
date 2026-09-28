@@ -75,7 +75,8 @@ echo       Done
 netstat -ano 2>nul | findstr LISTENING | findstr ":%PORT%" >nul 2>&1
 if %errorlevel% equ 0 (
     echo       WARN: Port %PORT% still in use, trying alternate...
-    set PORT=45680
+    :: 45680 为历史错误端口（v2.5 已回退 45679），备用一律用 45681
+    set PORT=45681
 )
 
 :: Step 4: Create data dirs

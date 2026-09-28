@@ -363,7 +363,8 @@ async def download_transform_result(
             try:
                 from pyproj import CRS
                 target_wkt = CRS.from_epsg(tr.target_srid).to_wkt()
-            except Exception:
+            except Exception as _crs_e:
+                logger.warning(f"pyproj EPSG 解析失败 srid={tr.target_srid}: {_crs_e}")
                 target_wkt = None
 
     from app.services.export_service import (

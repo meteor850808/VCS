@@ -55,6 +55,7 @@ from app.services.data_format_helpers import (
     _empty_feature_stats, _collect_sub_task_results,
 )
 from app.services.custom_crs import (
+    CUSTOM_SRID_BASE,
     resolve_ingest_srid_async,
     validate_loaded_extent,
     validate_loaded_extent_sync,
@@ -1361,25 +1362,7 @@ async def list_files(
     rows_q = rows_q.offset((page - 1) * page_size).limit(page_size)
     rows = (await db.execute(rows_q)).scalars().all()
 
-    items = []
-    for sf in rows:
-        items.append(StoredFileBrief(
-            id=sf.id, original_name=sf.original_name,
-            content_type=sf.content_type, file_size=sf.file_size,
-            description=sf.description, source_archive=sf.source_archive,
-            is_archive=sf.is_archive, created_at=sf.created_at,
-            data_type=sf.data_type, file_format=sf.file_format,
-            geometry_type=sf.geometry_type,
-            detected_crs=sf.detected_crs,
-            detected_crs_srid=sf.detected_crs_srid,
-            crs_is_custom=sf.crs_is_custom,
-            layer_count=sf.layer_count,
-            feature_count=sf.feature_count,
-            point_count=sf.point_count, line_count=sf.line_count,
-            polygon_count=sf.polygon_count,
-            standard_id=sf.standard_id, standard_table_id=sf.standard_table_id,
-            data_standard_name=sf.data_standard_name,
-        ))
+    items = [StoredFileBrief.model_validate(sf) for sf in rows]
 
     return PaginatedFiles(items=items, total=total, page=page, page_size=page_size)
 
@@ -1592,7 +1575,7 @@ async def _resolve_export_wkt(db, srid: int | None, detected_crs: str | None) ->
         ).mappings().first()
         if row and row["srtext"]:
             return row["srtext"]
-        if srid < 910000:  # 标准 EPSG，pyproj 兜底
+        if srid < CUSTOM_SRID_BASE:  # 标准 EPSG，pyproj 兜底
             try:
                 from pyproj import CRS
                 return CRS.from_epsg(srid).to_wkt()

@@ -59,6 +59,22 @@ async def get_redis() -> aioredis.Redis | None:
         return None
 
 
+def redis_available() -> bool:
+    """同步探测 Redis 是否可用（2s 超时）。
+
+    供提交转换/批量任务的端点使用：Celery apply_async 前先探活，
+    避免 Redis 不可用时 kombu 对 broker/result backend 的重试连接
+    挂起请求数分钟。不可用则降级为当前进程内同步执行。
+    """
+    try:
+        import redis
+        # protocol=2: 兼容老版本 Redis（<6 不支持 RESP3/HELLO，如 Windows 移植版 3.x）
+        r = redis.from_url(settings.redis_url, socket_connect_timeout=2, socket_timeout=2, protocol=2)
+        return bool(r.ping())
+    except Exception:
+        return False
+
+
 def cached(ttl: int = 300, prefix: str = "cache"):
     """异步函数 Redis 缓存装饰器。
 

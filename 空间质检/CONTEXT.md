@@ -20,17 +20,17 @@
 ```
 空间质检/
 ├── app/
-│   ├── api/v1/          # 11个路由模块 (~111 REST端点 + 1 WebSocket)
-│   ├── services/        # 23个服务模块 + quality/子包(6 files, 2026-09-01 清理7个死代码模块)
-│   ├── models/          # 20个ORM模型 (26物理表)
+│   ├── api/v1/          # 26个路由模块 (含 cad/ data_standard_v2/ 子目录, 147端点含1 WebSocket)
+│   ├── services/        # 27个顶层服务模块 + quality/子包(5 files) = 32
+│   ├── models/          # 28个ORM模型 (Base 子类)
 │   ├── schemas/         # Pydantic 请求/响应模型
 │   ├── core/            # 12个核心模块(2026-09-01 清理 services.py)
 │   ├── frontend/        # SPA前端
 │   └── workers/         # Celery任务
 ├── alembic/             # 数据库迁移
-├── scripts/             # 初始化/迁移/修复工具脚本 (15 files: 13 py + ps1/bat)
-├── tests/               # pytest 测试套件
-└── docs/                # 设计文档（revision_history + archive/ 38 个归档文件）
+├── scripts/             # 初始化/迁移/修复工具脚本 (16 files: 13 py + ps1/bat 等)
+├── tests/               # pytest 测试套件 (77 文件, 1525 例)
+└── docs/                # 设计文档（revision_history + archive/ 31 个归档文件）
 ```
 
 ### 🔑 核心功能模块

@@ -73,3 +73,45 @@
 | 装饰器账目 | HEAD 629 = 删除 629 + 残 0，新增 0 ✅ |
 | scoring 残留 | app/tests 双 grep 0 ✅ |
 | README/BASELINE 目录树 | quality 子包 6 → 5 files ✅ |
+
+---
+
+## 五、二次修复批（架构报告剩余发现，2026-09-28）
+
+### 5.1 `_redis_available` 双实现收敛
+- **问题**: `app/api/v1/batch.py` 与 `app/api/v1/convert.py` 各自维护同构的 `_redis_available()`（`redis.from_url` + 2s 超时 + `protocol=2`），仅 docstring 不同，存在未来演进漂移。
+- **修复**: 收敛到 `app/core/cache.py` 新增 `redis_available()`（同步探活，语义逐字节与旧实现一致），batch/convert 改 import 引用，**双份实现删除**。
+- **测试适配**: 原测试盯 `app.api.v1.batch._redis_available` / `cv._redis_available` patch 目标，收敛后失效（`AttributeError: does not have the attribute`）→ patch 目标改 `app.api.v1.batch.redis_available` / `cv.redis_available` 模块符号（测试归属正确地转移到共享函数）。
+
+### 5.2 CRS→WKT 兜底对齐
+- **问题**: data.py `_resolve_export_wkt` 与 spatial.py 内联目标 WKT 解析两处行为不一致：data.py 有 `logger.warning`、spatial.py 无；data.py 硬编码 `910000` 绕过 `CUSTOM_SRID_BASE` 常量。
+- **修复**: data.py `if srid < 910000` → `if srid < CUSTOM_SRID_BASE`（常量引用）；spatial.py pyproj 兜底 `except Exception:` → `except Exception as _crs_e: logger.warning(...)`（可观测性对齐）。**零行为变更**，两处注释互相指向权威实现。
+
+### 5.3 StoredFileBrief `layer_name` 漂移缺陷（真实 bug）
+- **问题**: `StoredFile` ORM 与 `StoredFileBrief` schema 均有 `layer_name` 字段，但 data.py 分页列表手工 18 字段构造块**漏掉 layer_name**，导致列表接口丢弃该字段；且手工逐字段复写是 schema 演进拖尾漂移温床。
+- **修复**: `items = [StoredFileBrief.model_validate(sf) for sf in rows]`（from_attributes=True 自动映射），消灭手工块。仅此一处 `StoredFileBrief(` 构造点，影响面收敛。
+
+### 5.4 restart.bat 回退端口 45680→45681
+- **问题**: restart.bat L78 端口占用 fallback 跳到 45680，但 v2.5 已记录"恢复端口 45679（曾被改为 45680）"——45680 是**历史错误端口**，fallback 残留与错误历史语义纠缠；BASELINE 端口表也把它标为"备用"。
+- **修复**: fallback 改 `set PORT=45681`（干净独立备用，含注释说明），BASELINE 端口表 45680 行改 45681 并标注废弃。
+
+### 5.5 CONTEXT.md 目录计数实测更新
+| 项 | 文档旧值 | 实测值 |
+|----|----------|--------|
+| API 端点 | ~111 | **147**（含 1 WebSocket） |
+| ORM 模型 | 20 | **28** |
+| 路由模块 | 11 | **26**（含 cad/ data_standard_v2/ 子目录） |
+| services | 23+6 | **32**（27 top + 5 quality） |
+| 测试文件 | — | **77**（1525 例） |
+| scripts | 15 | **16** |
+| docs/archive | 38 | **31** |
+
+### 5.6 pytest.ini 覆盖率注释
+- 注释 "当前 41%" 严重过时，实测 **98.40%**（远超 `--cov-fail-under=25` 基线），已更新。
+
+### 5.7 验收
+| 项 | 结果 |
+|----|------|
+| `_redis_available` 残留 | 0（实现符号）；test_progress_tracker 的 `test_redis_available` 为测试命名，非实现引用 ✅ |
+| 全量回归（Redis 在线）| **1525 passed in 49.93s** |
+| 失败诊断 | 收敛后 10 例因 patch 旧符号失败 → 改 patch 新符号后 33 passed → 全量绿 |

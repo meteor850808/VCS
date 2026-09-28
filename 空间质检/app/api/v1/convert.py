@@ -20,6 +20,7 @@ from sqlalchemy import select, func, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.core.cache import redis_available
 from app.core.constants import OUTPUT_SUFFIX_MAP
 from app.core.deps import authenticated
 from app.core.file_utils import validate_filename
@@ -39,17 +40,6 @@ from app.workers.tasks import run_conversion
 router = APIRouter()
 
 logger = logging.getLogger(__name__)
-
-
-def _redis_available() -> bool:
-    """探测 Redis 是否可用（2s 超时）。Celery apply_async 前先探活，避免 kombu 重试挂起请求。"""
-    try:
-        import redis
-        # protocol=2: 兼容老版本 Redis（<6 不支持 RESP3/HELLO，如 Windows 移植版 3.x）
-        r = redis.from_url(settings.redis_url, socket_connect_timeout=2, socket_timeout=2, protocol=2)
-        return bool(r.ping())
-    except Exception:
-        return False
 
 # 上传文件类型白名单
 ALLOWED_EXTENSIONS = frozenset({
@@ -136,7 +126,7 @@ async def submit_conversion(
     # 提交 Celery 任务。Redis 不可用（裸机本地部署未启动 Redis / Worker 未运行）时，
     # kombu 对 broker/result backend 的重试连接会使 apply_async 挂起数分钟占住请求，
     # 故先主动探测 Redis：不可用则降级为当前进程内同步执行，任务仍能完成。
-    if not _redis_available():
+    if not redis_available():
         logger.warning(f"[{job_id}] Redis 不可用，降级为进程内同步执行")
         job.status = JobStatus.RUNNING
         await db.commit()

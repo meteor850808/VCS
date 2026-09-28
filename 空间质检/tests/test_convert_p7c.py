@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """P7c-1: convert.py 全覆盖（64%→100%）。
 
-get_job happy/404、list 状态过滤、cancel 全分支、_redis_available、
+get_job happy/404、list 状态过滤、cancel 全分支、redis_available、
 Redis 降级执行、submit 文件名空/413、_rm_tree 各形态、硬删除带报告/
 兼容关联、batch 全失败 400、detect 413/文件名空。
 """
@@ -141,12 +141,12 @@ class TestRedisFallback:
 
     def test_redis_unavailable_bad_url(self, monkeypatch):
         monkeypatch.setattr(settings, "redis_url", "redis://127.0.0.1:1/0")
-        assert cv._redis_available() is False
+        assert cv.redis_available() is False
 
     async def test_submit_redis_fallback(self, client, db_session, monkeypatch):
         def no_redis():
             return False
-        monkeypatch.setattr(cv, "_redis_available", no_redis)
+        monkeypatch.setattr(cv, "redis_available", no_redis)
         raw, _ = await _key(db_session, "p7c_fb")
         content = json.dumps(SAMPLE_GEOJSON).encode()
         resp = await client.post(
@@ -165,7 +165,7 @@ class TestRedisFallback:
             return False
         def boom(*a, **k):
             raise RuntimeError("inner conversion crash")
-        monkeypatch.setattr(cv, "_redis_available", no_redis)
+        monkeypatch.setattr(cv, "redis_available", no_redis)
         monkeypatch.setattr(run_conversion, "apply", boom)
         raw, _ = await _key(db_session, "p7c_fbi")
         content = json.dumps(SAMPLE_GEOJSON).encode()

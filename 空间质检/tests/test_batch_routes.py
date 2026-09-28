@@ -2,9 +2,9 @@
 """app/api/v1/batch.py 路由级回归测试（补路由级覆盖：30% → 90%+ 目标）。
 
 覆盖策略：以 tests/conftest.py 的异步 client + db_session 夹具，在 vcs_test 库
-直接造 BatchJob / ConversionJob 记录，并对 `_redis_available` 与
+直接造 BatchJob / ConversionJob 记录，并对 `redis_available` 与
 `run_conversion.apply` / `apply_async` / celery `revoke` 打桩：
-- 避免真实连 Redis（本机若有 Redis，`_redis_available` 可能为 True 走非确定分支）
+- 避免真实连 Redis（本机若有 Redis，`redis_available` 可能为 True 走非确定分支）
 - 验证提交编排的两大分支：Redis 可用（apply_async 并行提交）与
   Redis 不可用（降级进程内 `apply` + max_retries 保存/恢复）
 - 验证取消路径对 RUNNING 且带 celery_task_id 子任务的 revoke 语义与状态翻转
@@ -73,28 +73,28 @@ def _make_child(db, key, batch_id, filename="a.shp", status=JobStatus.PENDING,
     return job
 
 
-# ── _redis_available（Redis 可用性探测，打桩 redis 客户端）───────────────────
+# ── redis_available（Redis 可用性探测，打桩 redis 客户端）───────────────────
 
 class TestRedisAvailable:
-    async def test_redis_available_true(self):
-        from app.api.v1.batch import _redis_available
+    async def testredis_available_true(self):
+        from app.api.v1.batch import redis_available
         fake = MagicMock()
         fake.ping.return_value = True
         with patch("redis.from_url", return_value=fake) as m_from_url:
-            assert _redis_available() is True
+            assert redis_available() is True
         m_from_url.assert_called_once()
 
-    async def test_redis_available_false_on_ping_error(self):
-        from app.api.v1.batch import _redis_available
+    async def testredis_available_false_on_ping_error(self):
+        from app.api.v1.batch import redis_available
         fake = MagicMock()
         fake.ping.side_effect = Exception("no redis")
         with patch("redis.from_url", return_value=fake):
-            assert _redis_available() is False
+            assert redis_available() is False
 
-    async def test_redis_available_false_on_import_error(self):
-        from app.api.v1.batch import _redis_available
+    async def testredis_available_false_on_import_error(self):
+        from app.api.v1.batch import redis_available
         with patch("builtins.__import__", side_effect=ImportError("no module")):
-            assert _redis_available() is False
+            assert redis_available() is False
 
 
 # ── POST /batch/convert ─────────────────────────────────────────────────────
@@ -104,7 +104,7 @@ class TestSubmitBatchConversion:
         """Redis 可用 → apply_async 并行提交 → 202 + RUNNING + 子任务落库。"""
         raw, key = await _create_key(db_session, "batch_submit_ok")
         with patch.object(settings, "upload_dir", str(tmp_path / "up1")), \
-                patch("app.api.v1.batch._redis_available", return_value=True), \
+                patch("app.api.v1.batch.redis_available", return_value=True), \
                 patch("app.api.v1.batch.run_conversion.apply_async") as m_apply:
             resp = await client.post(
                 "/api/v1/batch/convert",
@@ -142,7 +142,7 @@ class TestSubmitBatchConversion:
         from app.workers.tasks import run_conversion
         raw, key = await _create_key(db_session, "batch_submit_fb")
         with patch.object(settings, "upload_dir", str(tmp_path / "up2")), \
-                patch("app.api.v1.batch._redis_available", return_value=False), \
+                patch("app.api.v1.batch.redis_available", return_value=False), \
                 patch.object(run_conversion, "max_retries", 3), \
                 patch("app.api.v1.batch.run_conversion.apply") as m_apply:
             resp = await client.post(
@@ -172,7 +172,7 @@ class TestSubmitBatchConversion:
         """降级执行中 apply 抛异常 → 内部 except 捕获，不中断 202。"""
         raw, key = await _create_key(db_session, "batch_submit_exc")
         with patch.object(settings, "upload_dir", str(tmp_path / "up3")), \
-                patch("app.api.v1.batch._redis_available", return_value=False), \
+                patch("app.api.v1.batch.redis_available", return_value=False), \
                 patch("app.api.v1.batch.run_conversion.apply",
                       side_effect=RuntimeError("boom")):
             resp = await client.post(
@@ -187,7 +187,7 @@ class TestSubmitBatchConversion:
         """超过 max_batch_size → 413。"""
         raw, key = await _create_key(db_session, "batch_submit_413")
         with patch.object(settings, "max_batch_size", 2), \
-                patch("app.api.v1.batch._redis_available", return_value=True):
+                patch("app.api.v1.batch.redis_available", return_value=True):
             resp = await client.post(
                 "/api/v1/batch/convert",
                 files=[

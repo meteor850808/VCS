@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.core.cache import redis_available
 from app.core.constants import OUTPUT_SUFFIX_MAP
 from app.core.deps import authenticated
 from app.db.session import get_db
@@ -24,16 +25,6 @@ from app.workers.tasks import run_conversion
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
-
-
-def _redis_available() -> bool:
-    """探测 Redis 是否可用（2s 超时）。"""
-    try:
-        import redis
-        r = redis.from_url(settings.redis_url, socket_connect_timeout=2, socket_timeout=2, protocol=2)
-        return bool(r.ping())
-    except Exception:
-        return False
 
 
 @router.post(
@@ -103,7 +94,7 @@ async def submit_batch_conversion(
     await db.commit()
 
     # 提交 Celery 任务。Redis 不可用时降级为进程内同步执行（与 convert.py 一致）。
-    if not _redis_available():
+    if not redis_available():
         logger.warning("[batch/%s] Redis 不可用，降级为进程内同步执行 (%d 个任务)", batch_id, len(job_ids))
         batch.status = BatchJobStatus.RUNNING
         await db.commit()
