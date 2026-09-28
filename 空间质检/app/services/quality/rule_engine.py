@@ -177,7 +177,12 @@ def execute_rules(
 
 
 def _infer_type(value: Any) -> str:
-    """推断值的类型（与 quality_checker._infer_field_type 一致）。"""
+    """推断采样值的 Python 类型（bool→string/int/float/string，字符串尝试 numeric 解析）。
+
+    供 TYPE_MATCH 规则使用。与 `format_detection._infer_type` 为独立实现的相似副本，
+    差异：本版支持字符串 numeric 解析（"42"→integer），二者无相互依赖，保持各自语义；
+    无 quality_checker 同名函数（历史 docstring 曾假引用，已更正）。
+    """
     if isinstance(value, bool):
         return "string"
     if isinstance(value, int):

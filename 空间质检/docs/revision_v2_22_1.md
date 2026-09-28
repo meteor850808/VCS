@@ -115,3 +115,24 @@
 | `_redis_available` 残留 | 0（实现符号）；test_progress_tracker 的 `test_redis_available` 为测试命名，非实现引用 ✅ |
 | 全量回归（Redis 在线）| **1525 passed in 49.93s** |
 | 失败诊断 | 收敛后 10 例因 patch 旧符号失败 → 改 patch 新符号后 33 passed → 全量绿 |
+
+---
+
+## 六、第三批（假引用修正 + 事务边界 ADR，2026-09-28）
+
+### 6.1 `_infer_type` 假引用与双副本标注
+- **核实**：`format_detection._infer_type`（L646，GeoJSON 采样推断，宽松版：bool→string/int/float/string，不解析字符串）**非死代码**——L472 内部调用 + `test_format_detection_p6d.py` 5 断言，双引用。其与 `quality/rule_engine._infer_type`（L179，TYPE_MATCH 规则用，字符串 numeric 解析增强版：`"42"→integer`）是**语义不同的两份独立实现**，`test_rule_engine.py` 7 断言覆盖增强版。
+- **修正**：rule_engine.py:180 docstring 原声称"与 `quality_checker._infer_field_type 一致"——**该函数实不存在（grep 0 匹配），属假引用**。改为准确描述 + 差异说明。format_detection._infer_type 上方补注释，标注 rule_engine 增强副本存在，双向可见。
+- **不强行合并**：两者分属独立模块内聚（规则引擎 vs 格式检测），共享会引入跨域耦合；string 解析语义差异被各自测试锁定。
+
+### 6.2 服务层事务边界 → ADR-0002
+- **测量**：services 28 文件 0 commit / 5 db.add / 47 查询；api/v1 13 文件 58 commit / 39 add / 98 查询；quality/ 6 文件 0 commit。
+- **风险扫描**：按端点切块的 `db.add` 无 `db.commit` 端点数 = **0**，无静默丢弃分支。
+- **决策**：保持 Unit-of-Work 在 API 层（ADR-0002 已立档），服务层按注入 session 契约不自行 commit；新增端点级扫描作为回归守卫；触发重评估条件已记录。
+
+### 6.3 验收
+| 项 | 结果 |
+|----|------|
+| rule_engine + format_detection 目标测试 | 133 passed ✅ |
+| 全量回归（Redis 在线）| **1525 passed in 89.03s** |
+| ADR 目录 | ADR-0001 + 新增 **ADR-0002** |

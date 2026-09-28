@@ -644,6 +644,11 @@ def _parse_xlsx_schema(file_path: str) -> tuple[list[FieldSchema], Optional[int]
 
 
 def _infer_type(val) -> str:
+    """从 GeoJSON 采样值推断字段类型（不解析字符串 numeric）。
+
+    注意：`quality/rule_engine._infer_type` 有一份支持字符串 numeric 解析的
+    增强副本，二者独立内聚、无相互依赖；改动本函数须一并核对规则引擎副本。
+    """
     if isinstance(val, bool):
         return "string"
     if isinstance(val, int):

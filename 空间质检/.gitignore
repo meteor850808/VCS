@@ -25,6 +25,7 @@ data/
 dump.rdb
 static/
 Redis8/*.pid
+*.pid
 
 # Binaries & documents
 *.zip
