@@ -63,7 +63,6 @@ def file_row():
 class TestDataListFiles:
     """GET /api/v1/data 分页查询 + 过滤。"""
 
-    @pytest.mark.asyncio
     async def test_list_files_empty(self, client, api_key_header):
         resp = await client.get("/api/v1/data", headers=api_key_header)
         assert resp.status_code == 200
@@ -71,7 +70,6 @@ class TestDataListFiles:
         assert data["total"] == 0
         assert data["items"] == []
 
-    @pytest.mark.asyncio
     async def test_list_files_with_rows_and_filter(
         self, client, db_session, file_row
     ):
@@ -119,7 +117,6 @@ class TestDataListFiles:
 class TestDataStats:
     """GET /api/v1/data/stats 文件统计。"""
 
-    @pytest.mark.asyncio
     async def test_stats_counts(self, client, db_session, file_row):
         raw, key = await _create_key(db_session, "data_stats_a")
         db_session.add(StoredFile(
@@ -146,7 +143,6 @@ class TestDataStats:
 class TestDataDetail:
     """GET /api/v1/data/{file_id} + features + structure + download。"""
 
-    @pytest.mark.asyncio
     async def test_detail_found_and_404(self, client, db_session, file_row):
         raw, key = await _create_key(db_session, "data_detail_a")
         sf = StoredFile(
@@ -171,7 +167,6 @@ class TestDataDetail:
         )
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_features_empty(self, client, db_session, file_row):
         raw, key = await _create_key(db_session, "data_feat_a")
         sf = StoredFile(
@@ -190,7 +185,6 @@ class TestDataDetail:
         assert body["type"] == "FeatureCollection"
         assert body["features"] == []
 
-    @pytest.mark.asyncio
     async def test_structure_history_fallback(self, client, db_session, file_row):
         raw, key = await _create_key(db_session, "data_struct_a")
         sf = StoredFile(
@@ -213,7 +207,6 @@ class TestDataDetail:
             {"name": "area", "field_type": "float", "nullable": True, "sample": None}
         ]
 
-    @pytest.mark.asyncio
     async def test_download_with_data_and_410(self, client, db_session, file_row):
         raw, key = await _create_key(db_session, "data_dl_a")
         sf = StoredFile(
@@ -250,7 +243,6 @@ class TestDataDetail:
 class TestDataUpdatePatch:
     """PATCH /api/v1/data/{file_id} 元数据更新。"""
 
-    @pytest.mark.asyncio
     async def test_patch_description(self, client, db_session, file_row):
         raw, key = await _create_key(db_session, "data_patch_a")
         sf = StoredFile(
@@ -267,7 +259,6 @@ class TestDataUpdatePatch:
         assert resp.status_code == 200
         assert resp.json()["description"] == "新描述"
 
-    @pytest.mark.asyncio
     async def test_patch_404(self, client, db_session, api_key_header):
         resp = await client.patch(
             "/api/v1/data/nonexistent-id",
@@ -280,7 +271,6 @@ class TestDataUpdatePatch:
 class TestDataClassifyAndDelete:
     """batch-classify + delete + batch-delete + cleanup。"""
 
-    @pytest.mark.asyncio
     async def test_batch_classify_empty(self, client, api_key_header):
         resp = await client.post(
             "/api/v1/data/batch-classify",
@@ -289,7 +279,6 @@ class TestDataClassifyAndDelete:
         )
         assert resp.status_code == 400
 
-    @pytest.mark.asyncio
     async def test_batch_classify(self, client, db_session, file_row):
         raw, key = await _create_key(db_session, "data_cls_a")
         ids = []
@@ -309,7 +298,6 @@ class TestDataClassifyAndDelete:
         assert resp.status_code == 200
         assert resp.json()["updated"] == 2
 
-    @pytest.mark.asyncio
     async def test_delete_filefound(self, client, db_session, file_row):
         raw, key = await _create_key(db_session, "data_del_a")
         sf = StoredFile(
@@ -323,7 +311,6 @@ class TestDataClassifyAndDelete:
         )
         assert resp.status_code == 204
 
-    @pytest.mark.asyncio
     async def test_batch_delete_empty(self, client, api_key_header):
         resp = await client.post(
             "/api/v1/data/batch-delete",
@@ -332,7 +319,6 @@ class TestDataClassifyAndDelete:
         )
         assert resp.status_code == 400
 
-    @pytest.mark.asyncio
     async def test_cleanup_archives(self, client, db_session):
         raw, key = await _create_key(db_session, "data_clean_a")
         await db_session.commit()
@@ -347,7 +333,6 @@ class TestDataClassifyAndDelete:
 class TestDataScopeIsolation:
     """不同 Key 之间文件互不可见。"""
 
-    @pytest.mark.asyncio
     async def test_other_key_cannot_see(self, client, db_session, file_row):
         raw_a, key_a = await _create_key(db_session, "data_scope_aw")
         raw_b, key_b = await _create_key(db_session, "data_scope_bw")

@@ -68,7 +68,6 @@ async def _get_cad(url: str, key_header: dict, principal: str = ""):
 
 
 class TestCADInfo:
-    @pytest.mark.asyncio
     async def test_info_ok(self, uploaded_cad, cad_key_header):
         resp = await _get_cad(f"/api/v1/cad/{uploaded_cad}/info", cad_key_header)
         assert resp.status_code == 200, resp.text
@@ -78,12 +77,10 @@ class TestCADInfo:
         assert d["entity_total"] >= 3
         assert d["preview_url"] == f"/api/v1/cad/{uploaded_cad}/preview"
 
-    @pytest.mark.asyncio
     async def test_info_404(self, cad_key_header):
         resp = await _get_cad("/api/v1/cad/no-such-id/info", cad_key_header)
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_info_non_cad_format(self, cad_key_header):
         """非 CAD 文件（CSV）访问 CAD 端点返回 400。"""
         async with AsyncClient(transport=ASGITransport(app=app),
@@ -101,7 +98,6 @@ class TestCADInfo:
 
 
 class TestCADLayers:
-    @pytest.mark.asyncio
     async def test_layers_ok(self, uploaded_cad, cad_key_header):
         resp = await _get_cad(f"/api/v1/cad/{uploaded_cad}/layers", cad_key_header)
         assert resp.status_code == 200
@@ -109,21 +105,18 @@ class TestCADLayers:
         assert "Wall" in names
         assert "Text" in names
 
-    @pytest.mark.asyncio
     async def test_layers_404(self, cad_key_header):
         resp = await _get_cad("/api/v1/cad/no-such-id/layers", cad_key_header)
         assert resp.status_code == 404
 
 
 class TestCADEntities:
-    @pytest.mark.asyncio
     async def test_entities_ok(self, uploaded_cad, cad_key_header):
         resp = await _get_cad(f"/api/v1/cad/{uploaded_cad}/entities",
                               cad_key_header)
         assert resp.status_code == 200
         assert resp.json()["total"] >= 3
 
-    @pytest.mark.asyncio
     async def test_entities_filter(self, uploaded_cad, cad_key_header):
         resp = await _get_cad(
             f"/api/v1/cad/{uploaded_cad}/entities?layer=Wall", cad_key_header)
@@ -131,7 +124,6 @@ class TestCADEntities:
         for e in resp.json()["entities"]:
             assert e["layer"] == "Wall"
 
-    @pytest.mark.asyncio
     async def test_entities_pagination(self, uploaded_cad, cad_key_header):
         resp = await _get_cad(
             f"/api/v1/cad/{uploaded_cad}/entities?limit=1", cad_key_header)
@@ -141,26 +133,22 @@ class TestCADEntities:
 
 
 class TestCADPreview:
-    @pytest.mark.asyncio
     async def test_preview_svg(self, uploaded_cad, cad_key_header):
         resp = await _get_cad(
             f"/api/v1/cad/{uploaded_cad}/preview?format=svg", cad_key_header)
         assert resp.status_code == 200, resp.text
         assert "image/svg" in resp.headers["content-type"]
 
-    @pytest.mark.asyncio
     async def test_preview_png(self, uploaded_cad, cad_key_header):
         resp = await _get_cad(
             f"/api/v1/cad/{uploaded_cad}/preview?format=png", cad_key_header)
         assert resp.status_code == 200, resp.text
         assert "image/png" in resp.headers["content-type"]
 
-    @pytest.mark.asyncio
     async def test_preview_404(self, cad_key_header):
         resp = await _get_cad("/api/v1/cad/no-such-id/preview", cad_key_header)
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_preview_bad_format(self, uploaded_cad, cad_key_header):
         resp = await _get_cad(
             f"/api/v1/cad/{uploaded_cad}/preview?format=bmp", cad_key_header)
@@ -170,7 +158,6 @@ class TestCADPreview:
 class TestCADMetadataCache:
     """验证上传时缓存真实写入 cad_metadata / cad_preview_path。"""
 
-    @pytest.mark.asyncio
     async def test_cache_populated(self, uploaded_cad):
         async with _TestSession() as session:
             from app.models.stored_file import StoredFile
@@ -184,7 +171,6 @@ class TestCADMetadataCache:
             assert sf.cad_metadata["entities_total"] >= 3
             assert sf.cad_preview_path
 
-    @pytest.mark.asyncio
     async def test_preview_files_on_disk(self, uploaded_cad):
         from app.api.v1.cad import _common as C
         sf = await _get_sf(uploaded_cad)

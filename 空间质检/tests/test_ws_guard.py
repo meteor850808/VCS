@@ -27,7 +27,6 @@ class _FakeWebSocket:
 
 # ── 连接数上限守卫 ────────────────────────────────────────────
 
-@pytest.mark.asyncio
 class TestConnectionCap:
     async def test_at_limit_closes_1013(self, monkeypatch):
         ws = _FakeWebSocket()
@@ -64,7 +63,6 @@ class TestConnectionCap:
 
 # ── _get_redis_pubsub 不可用路径 ──────────────────────────────
 
-@pytest.mark.asyncio
 class TestRedisUnavailable:
     async def test_returns_none_on_error(self, monkeypatch):
         # 让 from_url 抛异常 → 被 except 捕获返回 None

@@ -119,7 +119,6 @@ def _patch_auth(monkeypatch, result_obj):
 
 # ── 握手阶段各分支 ─────────────────────────────────────────
 
-@pytest.mark.asyncio
 class TestHandshake:
     async def test_timeout_closes_1008(self, monkeypatch):
         # 让 asyncio.wait_for 立即超时 → 走握手超时分支
@@ -156,7 +155,6 @@ class TestHandshake:
 
 # ── 鉴权路径 ───────────────────────────────────────────────
 
-@pytest.mark.asyncio
 class TestAuth:
     async def test_invalid_key_streams_error_and_1008(self, monkeypatch):
         # 假 session 返回 None → 无有效 key
@@ -185,7 +183,6 @@ class TestAuth:
 
 # ── 完整订阅流程（Redis 可用） ─────────────────────────────
 
-@pytest.mark.asyncio
 class TestFullFlow:
     async def test_connected_subscribe_forward(self, monkeypatch):
         class _FakePubsub:
@@ -239,7 +236,6 @@ class TestFullFlow:
 
 # ── P2a: 补充覆盖 ws.py 剩余分支 ─────────────────────────────
 
-@pytest.mark.asyncio
 class TestP2aCoverage:
     """覆盖 ws.py lines 97-100, 118-119, 126, 129-134, 148-153, 162-163, 167-170。"""
 

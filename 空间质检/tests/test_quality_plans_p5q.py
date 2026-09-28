@@ -35,14 +35,12 @@ def _plan_payload(**over):
 
 
 class TestListPlans:
-    @pytest.mark.asyncio
     async def test_empty(self, client, api_key_header):
         resp = await client.get("/api/v1/quality-plans", headers=api_key_header)
         assert resp.status_code == 200
         data = resp.json()
         assert data == {"items": [], "total": 0}
 
-    @pytest.mark.asyncio
     async def test_with_items(self, client, api_key_header, db_session):
         from app.models.quality_plan import QualityPlan
         p = QualityPlan(name="Algo", description="a")
@@ -56,7 +54,6 @@ class TestListPlans:
 
 
 class TestGetPlan:
-    @pytest.mark.asyncio
     async def test_ok(self, client, api_key_header, db_session):
         from app.models.quality_plan import QualityPlan
         p = QualityPlan(name="Getme")
@@ -66,14 +63,12 @@ class TestGetPlan:
         assert resp.status_code == 200
         assert resp.json()["name"] == "Getme"
 
-    @pytest.mark.asyncio
     async def test_404(self, client, api_key_header):
         resp = await client.get("/api/v1/quality-plans/nope", headers=api_key_header)
         assert resp.status_code == 404
 
 
 class TestCreatePlan:
-    @pytest.mark.asyncio
     async def test_ok_defaults(self, client, api_key_header, db_session):
         resp = await client.post(
             "/api/v1/quality-plans", json=_plan_payload(), headers=api_key_header
@@ -85,7 +80,6 @@ class TestCreatePlan:
         assert data["standard_id"] == "std-1"
         assert data["extra"] == {"k": "v"}
 
-    @pytest.mark.asyncio
     async def test_409_duplicate(self, client, api_key_header, db_session):
         resp = await client.post(
             "/api/v1/quality-plans", json=_plan_payload(name="重置"), headers=api_key_header
@@ -97,7 +91,6 @@ class TestCreatePlan:
         assert resp2.status_code == 409
         assert "存在" in resp2.json()["detail"]
 
-    @pytest.mark.asyncio
     async def test_minimal_create(self, client, api_key_header):
         resp = await client.post(
             "/api/v1/quality-plans", json={"name": "极简"}, headers=api_key_header
@@ -108,14 +101,12 @@ class TestCreatePlan:
 
 
 class TestUpdatePlan:
-    @pytest.mark.asyncio
     async def test_404(self, client, api_key_header):
         resp = await client.put(
             "/api/v1/quality-plans/nope", json={"name": "x"}, headers=api_key_header
         )
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_400_empty(self, client, api_key_header, db_session):
         from app.models.quality_plan import QualityPlan
         p = QualityPlan(name="Empty")
@@ -127,7 +118,6 @@ class TestUpdatePlan:
         assert resp.status_code == 400
         assert "无更新" in resp.json()["detail"]
 
-    @pytest.mark.asyncio
     async def test_409_dup_name(self, client, api_key_header, db_session):
         from app.models.quality_plan import QualityPlan
         a = QualityPlan(name="UP-A")
@@ -141,7 +131,6 @@ class TestUpdatePlan:
         )
         assert resp.status_code == 409
 
-    @pytest.mark.asyncio
     async def test_ok_partial(self, client, api_key_header, db_session):
         from app.models.quality_plan import QualityPlan
         p = QualityPlan(name="OldName", description="old")
@@ -159,12 +148,10 @@ class TestUpdatePlan:
 
 
 class TestDeletePlan:
-    @pytest.mark.asyncio
     async def test_404(self, client, api_key_header):
         resp = await client.delete("/api/v1/quality-plans/nope", headers=api_key_header)
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_ok(self, client, api_key_header, db_session):
         from app.models.quality_plan import QualityPlan
         p = QualityPlan(name="DelMe")
@@ -184,7 +171,6 @@ class TestDeletePlan:
 
 
 class TestInitDefaultPlan:
-    @pytest.mark.asyncio
     async def test_creates_once(self, client, api_key_header, db_session):
         from sqlalchemy import select
         from app.models.quality_plan import QualityPlan

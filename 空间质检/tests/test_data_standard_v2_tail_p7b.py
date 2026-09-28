@@ -95,7 +95,6 @@ async def _dict(db_session, std=None, key=None, name="收尾字典"):
 
 class TestFieldsTail:
 
-    @pytest.mark.asyncio
     async def test_404s_and_reorder(self, client, db_session):
         raw, key = await _key(db_session, "p7b_fn_a")
         s = await _std(db_session, key)
@@ -134,7 +133,6 @@ class TestFieldsTail:
 
 class TestFieldLinksTail:
 
-    @pytest.mark.asyncio
     async def test_create_update_delete_links(self, client, db_session):
         raw, key = await _key(db_session, "p7b_fn_b")
         s = await _std(db_session, key)
@@ -183,7 +181,6 @@ class TestFieldLinksTail:
 
 class TestStandardsTail:
 
-    @pytest.mark.asyncio
     async def test_stats_full(self, client, db_session):
         raw, key = await _key(db_session, "p7b_fn_c")
         s1 = await _std(db_session, key, name="统计甲", category="规划",
@@ -224,7 +221,6 @@ class TestStandardsTail:
             "versions_total",
         }
 
-    @pytest.mark.asyncio
     async def test_filters_pagination(self, client, db_session):
         raw, key = await _key(db_session, "p7b_fn_d")
         await _std(db_session, key, name="筛选草稿", status="draft")
@@ -244,7 +240,6 @@ class TestStandardsTail:
         assert resp.json()["total"] == 2
         assert len(resp.json()["items"]) == 1
 
-    @pytest.mark.asyncio
     async def test_update_404_409_delete_404(self, client, db_session):
         raw_a, key_a = await _key(db_session, "p7b_fn_e")
         raw_b, key_b = await _key(db_session, "p7b_fn_f")

@@ -188,7 +188,6 @@ class TestSummarize:
 
 
 class TestResolveMetricStrategy:
-    @pytest.mark.asyncio
     async def test_no_srid_planar(self, monkeypatch):
         db = FakeTopologyDB([
             ("ST_SRID", lambda: _Rows([])),   # 三个几何类型均无 SRID
@@ -197,7 +196,6 @@ class TestResolveMetricStrategy:
         assert s.mode == "planar"
         assert s.target_srid is None
 
-    @pytest.mark.asyncio
     async def test_meter_projection_native(self, monkeypatch):
         async def fake_is_geo(db, srid):
             return False
@@ -210,7 +208,6 @@ class TestResolveMetricStrategy:
         assert s.mode == "native"
         assert s.target_srid == 4528
 
-    @pytest.mark.asyncio
     async def test_geographic_utm(self, monkeypatch):
         async def fake_is_geo(db, srid):
             return True
@@ -224,7 +221,6 @@ class TestResolveMetricStrategy:
         assert s.mode == "utm"
         assert s.target_srid == 32649  # 中心 (108.5, 36) → zone 49, 北半球
 
-    @pytest.mark.asyncio
     async def test_projected_non_meter_utm(self, monkeypatch):
         async def fake_is_geo(db, srid):
             return False
@@ -239,7 +235,6 @@ class TestResolveMetricStrategy:
         assert s.mode == "utm"
         assert s.target_srid == 32721  # 中心 (-55, -25) → zone 21, 南半球
 
-    @pytest.mark.asyncio
     async def test_unregistered_srid_planar(self, monkeypatch, caplog):
         import logging
 
@@ -254,13 +249,11 @@ class TestResolveMetricStrategy:
 
 
 class TestUtmStrategy:
-    @pytest.mark.asyncio
     async def test_no_rows_planar(self):
         db = FakeTopologyDB([("ST_Extent", lambda: _Rows([]))])
         s = await tc._utm_strategy_for_data(db, ["point", "line", "polygon"], "file-abc123", 4326)
         assert s.mode == "planar"
 
-    @pytest.mark.asyncio
     async def test_out_of_bounds_bbox_planar(self, caplog):
         import logging
 
@@ -273,7 +266,6 @@ class TestUtmStrategy:
         assert s.mode == "planar"
         assert "超出地理度域" in caplog.text
 
-    @pytest.mark.asyncio
     async def test_north_zone(self):
         db = FakeTopologyDB([
             ("ST_Extent", lambda: _Rows(
@@ -283,7 +275,6 @@ class TestUtmStrategy:
         assert s.mode == "utm"
         assert s.target_srid == 32651  # 中心 121.2 → zone 51
 
-    @pytest.mark.asyncio
     async def test_zone_clamped_at_60(self):
         db = FakeTopologyDB([
             ("ST_Extent", lambda: _Rows(
@@ -292,7 +283,6 @@ class TestUtmStrategy:
         s = await tc._utm_strategy_for_data(db, ["point"], "file-abc123", 4326)
         assert s.target_srid == 32660  # min(60, 60)
 
-    @pytest.mark.asyncio
     async def test_zone_clamped_at_1(self):
         db = FakeTopologyDB([
             ("ST_Extent", lambda: _Rows(
@@ -301,7 +291,6 @@ class TestUtmStrategy:
         s = await tc._utm_strategy_for_data(db, ["point"], "file-abc123", 4326)
         assert s.target_srid == 32601  # max(1, 1)
 
-    @pytest.mark.asyncio
     async def test_south_hemisphere(self):
         db = FakeTopologyDB([
             ("ST_Extent", lambda: _Rows(
@@ -314,7 +303,6 @@ class TestUtmStrategy:
 class TestRunTopologyChecks:
     """run_topology_checks 主函数 — 全规则 + 单规则 + 异常路径。"""
 
-    @pytest.mark.asyncio
     async def test_full_default_run(self, monkeypatch):
         monkeypatch.setattr(tc, "resolve_metric_strategy", _fake_resolve)
         db = FakeTopologyDB([
@@ -364,7 +352,6 @@ class TestRunTopologyChecks:
         assert summary["passed"] == 8
         assert len(db.executed) >= 13
 
-    @pytest.mark.asyncio
     async def test_t1_empty_geometry_fail(self, monkeypatch):
         monkeypatch.setattr(tc, "resolve_metric_strategy", _fake_resolve)
         db = FakeTopologyDB([
@@ -379,7 +366,6 @@ class TestRunTopologyChecks:
         assert r.failed_count == 3  # point+line+polygon 各 1
         assert "3 条空几何" in r.message
 
-    @pytest.mark.asyncio
     async def test_t2_self_intersection_both_types(self, monkeypatch):
         """红用例：T2 循环条件 bug（gtype 永不匹配 active_rules）→ 修复前结果为 0"""
         monkeypatch.setattr(tc, "resolve_metric_strategy", _fake_resolve)
@@ -394,7 +380,6 @@ class TestRunTopologyChecks:
         assert all(r.status == "fail" for r in results)
         assert {r.rule_name for r in results} == {"自相交"}
 
-    @pytest.mark.asyncio
     async def test_t2_pass(self, monkeypatch):
         monkeypatch.setattr(tc, "resolve_metric_strategy", _fake_resolve)
         db = FakeTopologyDB([
@@ -406,7 +391,6 @@ class TestRunTopologyChecks:
         assert len(results) == 2
         assert all(r.status == "pass" for r in results)
 
-    @pytest.mark.asyncio
     @pytest.mark.parametrize("rule_name,matcher,row_kwargs", [
         ("max_area", "ORDER BY area DESC", {"feature_index": 1, "area": 1e11}),
         ("min_area", "ORDER BY area ASC", {"feature_index": 2, "area": 0.0005}),
@@ -426,7 +410,6 @@ class TestRunTopologyChecks:
         assert r.failed_count == 1
         assert r.feature_indices[0] == row_kwargs["feature_index"]
 
-    @pytest.mark.asyncio
     @pytest.mark.parametrize("rule_name,matcher", [
         ("max_area", "ORDER BY area DESC"),
         ("min_area", "ORDER BY area ASC"),
@@ -444,7 +427,6 @@ class TestRunTopologyChecks:
         assert r.status == "pass"
         assert r.failed_count == 0
 
-    @pytest.mark.asyncio
     async def test_t10_line_connectivity_pass(self, monkeypatch):
         monkeypatch.setattr(tc, "resolve_metric_strategy", _fake_resolve)
         db = FakeTopologyDB([
@@ -462,7 +444,6 @@ class TestRunTopologyChecks:
         assert r.rule_code == "T10"
         assert r.total_checked == 2
 
-    @pytest.mark.asyncio
     async def test_t10_dangling_detected(self, monkeypatch):
         monkeypatch.setattr(tc, "resolve_metric_strategy", _fake_resolve)
         db = FakeTopologyDB([
@@ -480,7 +461,6 @@ class TestRunTopologyChecks:
         assert r.status == "fail"
         assert r.failed_count == 4  # 0-0/2-2/5-5/6-6 悬挂
 
-    @pytest.mark.asyncio
     async def test_t10_insufficient_features(self, monkeypatch):
         monkeypatch.setattr(tc, "resolve_metric_strategy", _fake_resolve)
         db = FakeTopologyDB([
@@ -496,7 +476,6 @@ class TestRunTopologyChecks:
         assert r.status == "pass"
         assert "要素不足" in r.message
 
-    @pytest.mark.asyncio
     async def test_t11_irregular_polygon(self, monkeypatch):
         monkeypatch.setattr(tc, "resolve_metric_strategy", _fake_resolve)
         db = FakeTopologyDB([
@@ -518,7 +497,6 @@ class TestRunTopologyChecks:
         assert r.feature_indices == [2, 3]
         assert r.total_checked == 5
 
-    @pytest.mark.asyncio
     async def test_t12_ring_direction_fail(self, monkeypatch):
         monkeypatch.setattr(tc, "resolve_metric_strategy", _fake_resolve)
         db = FakeTopologyDB([
@@ -536,7 +514,6 @@ class TestRunTopologyChecks:
         assert r.failed_count == 2
         assert r.rule_code == "T12"
 
-    @pytest.mark.asyncio
     async def test_t12_ring_direction_pass(self, monkeypatch):
         monkeypatch.setattr(tc, "resolve_metric_strategy", _fake_resolve)
         db = FakeTopologyDB([
@@ -551,7 +528,6 @@ class TestRunTopologyChecks:
         assert r.status == "pass"
         assert "所有环方向正确" in r.message
 
-    @pytest.mark.asyncio
     async def test_t13_multipart_fail(self, monkeypatch):
         monkeypatch.setattr(tc, "resolve_metric_strategy", _fake_resolve)
         db = FakeTopologyDB([
@@ -567,7 +543,6 @@ class TestRunTopologyChecks:
         assert r.total_checked == 9
         assert "点多部件几何" in r.message
 
-    @pytest.mark.asyncio
     @pytest.mark.parametrize("rule_name,enabled_rules,gtype,matcher", [
         ("max_area", ["max_area"], "polygon", "ORDER BY area DESC"),
         ("polygon_overlap", ["polygon_overlap"], "polygon", "ST_Intersection"),
@@ -597,7 +572,6 @@ class TestRunTopologyChecks:
         assert db.rolled_back is True
         assert summary["failed"] == 0
 
-    @pytest.mark.asyncio
     async def test_layer_filter_applied(self, monkeypatch):
         monkeypatch.setattr(tc, "resolve_metric_strategy", _fake_resolve)
         db = FakeTopologyDB([
@@ -618,7 +592,6 @@ class TestRunTopologyChecks:
         assert "layer_name" in combined
         assert "IN ('layer1', 'layer2')" in combined
 
-    @pytest.mark.asyncio
     async def test_config_none_creates_default(self, monkeypatch):
         """config=None → 内部创建 TopologyConfig()，默认规则集合生效"""
         monkeypatch.setattr(tc, "resolve_metric_strategy", _fake_resolve)
@@ -632,7 +605,6 @@ class TestRunTopologyChecks:
         assert len(results) == 3  # T1 + T7 + T13(point)
         assert all(r.status == "pass" for r in results)
 
-    @pytest.mark.asyncio
     async def test_t2_polygon_only_skips_line_model(self, monkeypatch):
         """geometry_type=polygon → T2 循环对 line 走 continue 分支"""
         monkeypatch.setattr(tc, "resolve_metric_strategy", _fake_resolve)
@@ -647,7 +619,6 @@ class TestRunTopologyChecks:
         assert results[0].status == "pass"
         assert results[0].total_checked == 6
 
-    @pytest.mark.asyncio
     async def test_layer_filter_all_rules(self, monkeypatch):
         """全 13 规则 + 图层圈定 → T2/T3/T4/T5/T10/T11/T13 的 ORM 圈定条件全覆盖"""
         monkeypatch.setattr(tc, "resolve_metric_strategy", _fake_resolve)
@@ -682,7 +653,6 @@ class TestRunTopologyChecks:
         # ORM 圈定条件 (T1/T2/T3/T4/T5/T10/T11/T13 均含 IN)
         assert "layer_name IN" in combined
 
-    @pytest.mark.asyncio
     async def test_geometry_type_none_all_models(self, monkeypatch):
         monkeypatch.setattr(tc, "resolve_metric_strategy", _fake_resolve)
         db = FakeTopologyDB([
@@ -695,7 +665,6 @@ class TestRunTopologyChecks:
         # counts 查询应覆盖 3 个模型
         assert len(db.executed) == 3
 
-    @pytest.mark.asyncio
     async def test_invalid_geometry_type_no_rules(self, monkeypatch):
         async def fake_resolve_none(db, models, fid):
             assert models == []  # 无效类型 → 无模型

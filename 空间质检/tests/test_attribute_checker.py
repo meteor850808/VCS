@@ -80,12 +80,10 @@ def _async_of(value):
 
 class TestLoadStandardTables:
 
-    @pytest.mark.asyncio
     async def test_standard_not_found(self, db_session):
         tables = await ac.load_standard_tables(db_session, str(uuid.uuid4()))
         assert tables == []
 
-    @pytest.mark.asyncio
     async def test_recursive_collect_and_dict_aggregation(self, db_session):
         raw, hashed = generate_api_key()
         key = ApiKey(key_hash=hashed, name="ac_ld_a", is_active=True)
@@ -144,7 +142,6 @@ class TestLoadStandardTables:
         assert by_name["b"].dict_item_codes == []
         assert by_name["a"].is_required is True
 
-    @pytest.mark.asyncio
     async def test_standard_table_id_filter(self, db_session):
         raw, hashed = generate_api_key()
         key = ApiKey(key_hash=hashed, name="ac_ld_b", is_active=True)
@@ -175,7 +172,6 @@ class TestLoadStandardTables:
 
 class TestLoadFeaturesByFile:
 
-    @pytest.mark.asyncio
     async def test_reads_three_tables_with_props_fallback(self):
         db = AsyncMock()
         calls = iter([
@@ -205,7 +201,6 @@ class TestLoadFeaturesByFile:
 
 class TestRunAttributeChecks:
 
-    @pytest.mark.asyncio
     async def test_std_has_no_tables(self, db_session, monkeypatch):
         async def _load(db, sid, s_tid=None):
             return []
@@ -218,7 +213,6 @@ class TestRunAttributeChecks:
         assert summary == {"total": 1, "passed": 0, "failed": 1,
                            "by_severity": {"error": 1}}
 
-    @pytest.mark.asyncio
     async def test_std_ok_but_no_features(self, db_session, monkeypatch):
         async def _load(db, sid, s_tid=None):
             return [_tdef("T1")]
@@ -233,7 +227,6 @@ class TestRunAttributeChecks:
         assert results[0].rule_code == "31010007"
         assert "无任何要素" in results[0].message
 
-    @pytest.mark.asyncio
     async def test_multi_table_all_pass(self, db_session, monkeypatch):
         std_tables = [_tdef(
             "路网层",
@@ -268,7 +261,6 @@ class TestRunAttributeChecks:
         assert summary["failed"] == 0
         assert summary["total"] == 8
 
-    @pytest.mark.asyncio
     async def test_multi_table_all_fail(self, db_session, monkeypatch):
         std_tables = [
             _tdef("路网层",
@@ -320,7 +312,6 @@ class TestRunAttributeChecks:
         assert summary["failed"] == 9
         assert summary["by_severity"] == {"error": 5, "warning": 4, "info": 0}
 
-    @pytest.mark.asyncio
     async def test_single_table_mode(self, db_session, monkeypatch):
         t = _tdef("目标表", _fdef("name", required=True), table_id="T-1")
         std_tables = [t]
@@ -351,7 +342,6 @@ class TestRunAttributeChecks:
         assert by_code["31010004"].status == "pass"
         assert summary["failed"] == 0
 
-    @pytest.mark.asyncio
     async def test_a3_missing_and_extra_with_ghost_field(self, db_session, monkeypatch):
         """缺失+多余字段同现；标准字段不在数据列 → 跳过逐字段检查。"""
         std_tables = [_tdef("L",
@@ -373,7 +363,6 @@ class TestRunAttributeChecks:
         assert by_code["31010004"].status == "pass"
         assert "31010007" not in by_code
 
-    @pytest.mark.asyncio
     async def test_a7_empty_layer(self, db_session, monkeypatch):
         """目标表有要素、另一表无要素 → A7 fail + 跳过其余检查。"""
         std_tables = [

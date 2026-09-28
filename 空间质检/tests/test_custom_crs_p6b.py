@@ -358,19 +358,16 @@ class TestResolveIngestSridSync:
 @pytest.mark.usefixtures("reset_cache")
 class TestResolveIngestSridAsync:
 
-    @pytest.mark.asyncio
     async def test_epsg_direct(self, db_session):
         r = await qc.resolve_ingest_srid_async(db_session, "EPSG:4326")
         assert r.srid == 4326 and not r.is_custom and r.source == "epsg"
 
-    @pytest.mark.asyncio
     async def test_cache_hit(self, db_session):
         """307-310：async 缓存命中。"""
         r1 = await qc.resolve_ingest_srid_async(db_session, "EPSG:4326")
         r2 = await qc.resolve_ingest_srid_async(db_session, "EPSG:4326")
         assert r1 is r2
 
-    @pytest.mark.asyncio
     async def test_existing_match(self, db_session, track_srids):
         """361：async 已存在正确注册 → 直接匹配（无新增行）。"""
         r1 = await qc.resolve_ingest_srid_async(db_session, CUSTOM_PROJ4)
@@ -387,7 +384,6 @@ class TestResolveIngestSridAsync:
         await db_session.commit()  # 释放读事务
         track_srids([r1.srid])
 
-    @pytest.mark.asyncio
     async def test_register_new(self, db_session, track_srids):
         """345-355：async INSERT。"""
         r = await qc.resolve_ingest_srid_async(db_session, CUSTOM_PROJ4)
@@ -399,7 +395,6 @@ class TestResolveIngestSridAsync:
         assert row[0] == qc.AUTH_NAME
         track_srids([r.srid])
 
-    @pytest.mark.asyncio
     async def test_self_heal(self, db_session, track_srids):
         """363-369：async 自愈 UPDATE。"""
         r1 = await qc.resolve_ingest_srid_async(db_session, CUSTOM_PROJ4)
@@ -419,7 +414,6 @@ class TestResolveIngestSridAsync:
         await db_session.commit()  # 释放行锁，否则 track_srids 的 sync DELETE 无限等待
         track_srids([r1.srid])
 
-    @pytest.mark.asyncio
     async def test_fallback_unparseable(self, db_session, monkeypatch):
         """319-324：async fallback 告警（同 sync，patch 元素据）。"""
         monkeypatch.setattr(
@@ -429,7 +423,6 @@ class TestResolveIngestSridAsync:
         r = await qc.resolve_ingest_srid_async(db_session, GARBAGE)
         assert r.source == "fallback-unparseable"
 
-    @pytest.mark.asyncio
     async def test_collision_retry(self, db_session, track_srids):
         """370：async 换盐。"""
         norm = _expected_proj4()
@@ -445,7 +438,6 @@ class TestResolveIngestSridAsync:
         await db_session.commit()  # 提交 resolve 的 INSERT，释放行锁
         track_srids([r.srid], [s0])
 
-    @pytest.mark.asyncio
     async def test_collision_exhaust(self, db_session, track_srids):
         """371：async RuntimeError。"""
         norm = _expected_proj4()
@@ -463,7 +455,6 @@ class TestResolveIngestSridAsync:
         finally:
             track_srids([], ids)
 
-    @pytest.mark.asyncio
     async def test_swap_quirk(self, db_session, track_srids):
         """338/346-355：async SH 纠正注册。"""
         r = await qc.resolve_ingest_srid_async(db_session, SH_PROJ4)
@@ -507,7 +498,6 @@ class TestValidateLoadedExtentSyncReal(TestGeographicSync):
 
     FID = "p6b-ext-fid"
 
-    @pytest.mark.asyncio
     async def test_validate_loaded_extent_sync_out_of_domain(self, db_session, sync_session):
         # 建 LIST 子分区并插入 4326 域外点（200, 5）
         await db_session.execute(text(
@@ -531,7 +521,6 @@ class TestValidateLoadedExtentSyncReal(TestGeographicSync):
             await db_session.execute(text("DROP TABLE IF EXISTS point_features_p6b"))
             await db_session.commit()
 
-    @pytest.mark.asyncio
     async def test_validate_loaded_extent_async_out_of_domain(self, db_session):
         """450-466：async validate_loaded_extent 真实分区超域 → 告警。"""
         await db_session.execute(text(

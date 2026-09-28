@@ -1,8 +1,19 @@
 # VCS 空间质检 — 版本修订记录汇总
 
 > **维护规则**: 每次发版追加新版本段落，不修改旧段落。  
-> **最后更新**: 2026-09-24  
-> **当前版本**: v2.22.0
+> **最后更新**: 2026-09-28  
+> **当前版本**: v2.22.1
+
+---
+
+## v2.22.1 — 架构优化批次：孤儿模块清除 + pytest 基建现代化 (2026-09-28)
+
+**类型**: 死代码清除 + 测试基建。详见 `docs/revision_v2_22_1.md`。
+- **孤儿模块删除**: `app/services/quality/scoring.py`（五维评分模型）生产零引用——真实评分路径为 `quality_checker._calculate_score_legacy`（单维通用）+ `reporter._score_color`；`tests/test_scoring.py`（16 例）一并移除；
+- **pytest 基建现代化**: `pytest.ini` 开启 `asyncio_mode=auto`，全仓删除 **629 处** `@pytest.mark.asyncio` 装饰器（git diff 复核删除 629 / 新增 0，无其他装饰器误删）；
+- **漏跑复核**: 早期帧 "45 例漏跑 async 测试" 为 AST 统计脚本误报——装饰器挂在类级而非函数级，`git grep` 复核 HEAD 基线实为 **0 缺漏**；全量收集数账目自洽（1541 − 16 = 1525）；
+- **conftest 审慎放弃**: "client 不依赖 test_db" 经审计为**有意的分层设计**（非巧合兜底），14 处 autouse 包装去重收益 <1 行/文件，不做无谓回归风险；
+- 全量回归 **1525 passed in 44.66s**（Redis 在线）。
 
 ---
 

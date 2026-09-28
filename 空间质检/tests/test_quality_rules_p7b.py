@@ -110,7 +110,6 @@ async def _rule(db_session, key, std_field_id=None, rule_type="LENGTH_LIMIT",
 
 class TestListRules:
 
-    @pytest.mark.asyncio
     async def test_filters_and_scope(self, client, db_session):
         raw_a, key_a = await _key(db_session, "p7b_qr_a")
         raw_b, key_b = await _key(db_session, "p7b_qr_b")
@@ -143,7 +142,6 @@ class TestListRules:
 
 class TestCreateUpdateDelete:
 
-    @pytest.mark.asyncio
     async def test_create_and_update(self, client, db_session):
         raw, key = await _key(db_session, "p7b_qr_c")
         s = await _std(db_session, key)
@@ -177,7 +175,6 @@ class TestCreateUpdateDelete:
         assert resp.json()["rule_name"] == "半更"
         assert resp.json()["enabled"] is False  # 未传保持
 
-    @pytest.mark.asyncio
     async def test_404_and_delete(self, client, db_session):
         raw_a, key_a = await _key(db_session, "p7b_qr_d")
         raw_b, key_b = await _key(db_session, "p7b_qr_e")
@@ -201,7 +198,6 @@ class TestCreateUpdateDelete:
 
 class TestGenerateRules:
 
-    @pytest.mark.asyncio
     async def test_generate_idempotent(self, client, db_session):
         raw, key = await _key(db_session, "p7b_qr_f")
         s = await _std(db_session, key)
@@ -223,7 +219,6 @@ class TestGenerateRules:
         assert resp.status_code == 201
         assert len(resp.json()) == 5
 
-    @pytest.mark.asyncio
     async def test_generate_empty_standard(self, client, db_session):
         raw, key = await _key(db_session, "p7b_qr_g")
         s = await _std(db_session, key)
@@ -234,7 +229,6 @@ class TestGenerateRules:
         assert resp.status_code == 201
         assert resp.json() == []
 
-    @pytest.mark.asyncio
     async def test_generate_cross_key_contract(self, client, db_session):
         """行为契约：generate 端点不校验标准归属，任何 key 都可为任一标准生成（生成物归属调用者）。"""
         raw_a, key_a = await _key(db_session, "p7b_qr_h")

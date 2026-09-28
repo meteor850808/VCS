@@ -183,7 +183,6 @@ class TestSubscribeJobProgress:
         yield
         _reset_redis()
 
-    @pytest.mark.asyncio
     async def test_no_redis_yields_error(self, monkeypatch):
         monkeypatch.setattr(pt, "_get_redis", lambda: None)
         gen = pt.subscribe_job_progress("j1")
@@ -195,7 +194,6 @@ class TestSubscribeJobProgress:
         with pytest.raises(StopAsyncIteration):
             await gen.__anext__()
 
-    @pytest.mark.asyncio
     async def test_forward_and_cleanup(self, monkeypatch):
         fake = _FakeRedis()
         monkeypatch.setattr(pt, "_get_redis", lambda: fake)
@@ -210,7 +208,6 @@ class TestSubscribeJobProgress:
         assert pubsub.unsubscribed is True
         assert pubsub.closed is True
 
-    @pytest.mark.asyncio
     async def test_consumer_closed_early_cleans_up(self, monkeypatch):
         """生成器被提前关闭（GeneratorExit）时仍执行清理"""
         fake = _FakeRedis()
@@ -222,7 +219,6 @@ class TestSubscribeJobProgress:
         assert pubsub.unsubscribed is True
         assert pubsub.closed is True
 
-    @pytest.mark.asyncio
     async def test_listen_exception_cleans_up(self, monkeypatch):
         """listen() 异常向上传播，但 finally 仍完成清理"""
 

@@ -119,7 +119,6 @@ async def _merge(client, headers, upload_id: str, filename: str, total_chunks: i
     return await client.post("/api/v1/data/upload/merge", headers=headers, json=body)
 
 
-@pytest.mark.asyncio
 async def test_chunk_over_max_chunks(client, api_key_header):
     """总切片数 501 超过 MAX_CHUNKS(500) → 400。"""
     resp = await _upload_chunk(client, api_key_header, upload_id=uuid.uuid4().hex,
@@ -128,7 +127,6 @@ async def test_chunk_over_max_chunks(client, api_key_header):
     assert "超过上限 500" in resp.json()["detail"]
 
 
-@pytest.mark.asyncio
 async def test_chunk_oversize_payload(client, api_key_header):
     """单片超过 15MB（settings.file_chunk_size_mb=10 ×1.5 余量）→ 413。"""
     resp = await _upload_chunk(client, api_key_header, upload_id=uuid.uuid4().hex,
@@ -137,7 +135,6 @@ async def test_chunk_oversize_payload(client, api_key_header):
     assert "切片大小" in resp.json()["detail"]
 
 
-@pytest.mark.asyncio
 async def test_chunk_meta_append_and_dedupe(client, api_key_header):
     """meta.json 已存在时追加新切片；重复切片不重复计数。"""
     upload_id = uuid.uuid4().hex
@@ -155,7 +152,6 @@ async def test_chunk_meta_append_and_dedupe(client, api_key_header):
     assert r_dup.json()["received"] == 2
 
 
-@pytest.mark.asyncio
 async def test_chunk_status_ready_to_merge(client, api_key_header):
     """切片收齐后 chunk-status 报告 ready_to_merge。"""
     upload_id = uuid.uuid4().hex
@@ -171,7 +167,6 @@ async def test_chunk_status_ready_to_merge(client, api_key_header):
     assert data["progress"] == "2/2"
 
 
-@pytest.mark.asyncio
 async def test_merge_incomplete_chunks(client, api_key_header):
     """已接收切片 < 总切片数 → 400 切片不完整。"""
     upload_id = uuid.uuid4().hex
@@ -181,7 +176,6 @@ async def test_merge_incomplete_chunks(client, api_key_header):
     assert "切片不完整" in resp.json()["detail"]
 
 
-@pytest.mark.asyncio
 async def test_merge_missing_chunk_file(client, api_key_header):
     """meta 声称完整但切片文件被删 → 400 切片 N 文件缺失。"""
     upload_id = uuid.uuid4().hex
@@ -194,7 +188,6 @@ async def test_merge_missing_chunk_file(client, api_key_header):
     assert "切片 0 文件缺失" in resp.json()["detail"]
 
 
-@pytest.mark.asyncio
 async def test_merge_over_archive_limit(client, api_key_header, monkeypatch):
     """合并后内容超过压缩包大小上限 → 413。"""
     monkeypatch.setattr(data_module.settings, "max_archive_size_mb", 0.001)  # 1KB
@@ -205,7 +198,6 @@ async def test_merge_over_archive_limit(client, api_key_header, monkeypatch):
     assert "合并后文件大小" in resp.json()["detail"]
 
 
-@pytest.mark.asyncio
 async def test_merge_over_single_file_limit(client, api_key_header, monkeypatch):
     """非压缩包合并结果超过单文件限制 → 413。"""
     monkeypatch.setattr(data_module.settings, "max_data_store_size_mb", 0.01)    # 10KB
@@ -217,7 +209,6 @@ async def test_merge_over_single_file_limit(client, api_key_header, monkeypatch)
     assert "单文件大小" in resp.json()["detail"]
 
 
-@pytest.mark.asyncio
 async def test_merge_with_standard_id(client, api_key_header, db_session):
     """merge 带 standard_id → 标准名冗余回填（1061-1065）。"""
     key_id = await _key_id(db_session, api_key_header)
@@ -237,7 +228,6 @@ async def test_merge_with_standard_id(client, api_key_header, db_session):
     assert data["data_standard_name"] == "P5k1合并标准"
 
 
-@pytest.mark.asyncio
 async def test_merge_agg_failure_non_blocking(client, api_key_header, db_session, monkeypatch):
     """aggregate_layer_stats 抛错 → SAVEPOINT 隔离，上传不受影响（1101-1105）。"""
     async def _boom(*a, **k):
@@ -257,7 +247,6 @@ async def test_merge_agg_failure_non_blocking(client, api_key_header, db_session
     assert sf is not None
 
 
-@pytest.mark.asyncio
 async def test_merge_subtask_error_warning(client, api_key_header, db_session):
     """zip 内子任务要素展开抛错 → gather 汇总，warning 回填（1313-1315）。"""
     async def _explode(*a, **k):
@@ -275,7 +264,6 @@ async def test_merge_subtask_error_warning(client, api_key_header, db_session):
     assert data["extraction_details"]  # 子文件记录仍入库
 
 
-@pytest.mark.asyncio
 async def test_merge_rmtree_exception_swallowed(client, api_key_header, monkeypatch):
     """合并后切片目录清理失败 → except pass 吞掉不中断（1307-1310）。"""
     def _rmtree_boom(*a, **k):
@@ -291,7 +279,6 @@ async def test_merge_rmtree_exception_swallowed(client, api_key_header, monkeypa
 
 # ── cancel upload ────────────────────────────────────────────────────────────
 
-@pytest.mark.asyncio
 async def test_cancel_upload_removes_directory(client, api_key_header):
     """取消上传：切片目录被清理。"""
     upload_id = uuid.uuid4().hex
@@ -305,7 +292,6 @@ async def test_cancel_upload_removes_directory(client, api_key_header):
     assert not chunk_subdir.exists()
 
 
-@pytest.mark.asyncio
 async def test_cancel_upload_unknown_session(client, api_key_header):
     """取消不存在的会话 → 200 ok。"""
     resp = await client.delete("/api/v1/data/upload/chunk", headers=api_key_header,
@@ -316,7 +302,6 @@ async def test_cancel_upload_unknown_session(client, api_key_header):
 
 # ── upload 边角 ──────────────────────────────────────────────────────────────
 
-@pytest.mark.asyncio
 async def test_upload_over_max_store_size(client, api_key_header, monkeypatch):
     """读取循环内超过 max_data_store_size_mb → 413（302）。"""
     monkeypatch.setattr(data_module.settings, "max_data_store_size_mb", 0.001)  # 1KB
@@ -329,7 +314,6 @@ async def test_upload_over_max_store_size(client, api_key_header, monkeypatch):
     assert "文件超过限制" in resp.json()["detail"]
 
 
-@pytest.mark.asyncio
 async def test_upload_over_single_file_limit(client, api_key_header, monkeypatch):
     """非压缩包内容超过单文件限制 → 413（319）。"""
     monkeypatch.setattr(data_module.settings, "max_data_store_size_mb", 0.01)    # 10KB
@@ -343,7 +327,6 @@ async def test_upload_over_single_file_limit(client, api_key_header, monkeypatch
     assert "单文件大小" in resp.json()["detail"]
 
 
-@pytest.mark.asyncio
 async def test_upload_auto_create_with_existing_standard(client, api_key_header, db_session):
     """auto_create_standard + 已有 standard_id → 旧标准下新增层组（404-411）。"""
     key_id = await _key_id(db_session, api_key_header)
@@ -373,7 +356,6 @@ async def test_upload_auto_create_with_existing_standard(client, api_key_header,
     assert tbl_rows
 
 
-@pytest.mark.asyncio
 async def test_upload_auto_create_no_geometry(client, api_key_header, db_session):
     """auto_create_standard 空几何 → db_geom_type=None，新建标准成功（399）。"""
     key_id = await _key_id(db_session, api_key_header)
@@ -393,7 +375,6 @@ async def test_upload_auto_create_no_geometry(client, api_key_header, db_session
     assert std.api_key_id == key_id
 
 
-@pytest.mark.asyncio
 async def test_upload_link_group_fallback_first_table(client, api_key_header, db_session):
     """layer_group 多表、压缩包主记录无几何 → 兜底回填第一张表（483-486）。
 
@@ -422,7 +403,6 @@ async def test_upload_link_group_fallback_first_table(client, api_key_header, db
     assert data["standard_table_id"] == tbl_a.id  # order_by(table_name) 第一张
 
 
-@pytest.mark.asyncio
 async def test_upload_archive_extract_errors(client, api_key_header, monkeypatch):
     """解压返回 errors → logger.warning 后继续入库（614-615）。"""
     fake_ex = SimpleNamespace(files=[], errors=["boom: broken member"])
@@ -436,7 +416,6 @@ async def test_upload_archive_extract_errors(client, api_key_header, monkeypatch
     assert resp.json()["extracted_count"] == 0
 
 
-@pytest.mark.asyncio
 async def test_upload_mdb_flow(client, api_key_header, db_session):
     """MDB 上传链路：mock 提取器，走真实子任务写入 + 父记录聚合（492-598）。"""
     key_id = await _key_id(db_session, api_key_header)
@@ -514,7 +493,6 @@ def _mdb_result(sub_id: str, key_id: str, filename: str, features: list | None =
     return [{"stored_file": stored, "features": features}]
 
 
-@pytest.mark.asyncio
 async def test_upload_mdb_extract_failure(client, api_key_header):
     """extract_mdb_to_stored_files 抛异常 → 400（499-501）。"""
     def _boom(*a, **k):
@@ -530,7 +508,6 @@ async def test_upload_mdb_extract_failure(client, api_key_header):
     assert "Failed to process MDB file" in resp.json()["detail"]
 
 
-@pytest.mark.asyncio
 async def test_upload_mdb_with_standard_id(client, api_key_header, db_session):
     """MDB 子文件回填 standard_id / standard_table_id（518-520）。"""
     key_id = await _key_id(db_session, api_key_header)
@@ -558,7 +535,6 @@ async def test_upload_mdb_with_standard_id(client, api_key_header, db_session):
     assert sub_sf.standard_table_id == tbl.id
 
 
-@pytest.mark.asyncio
 async def test_upload_mdb_no_sub_tasks(client, api_key_header, db_session):
     """MDB 结果无要素 → sub_tasks 空，load_errors=[]（544-548）。"""
     key_id = await _key_id(db_session, api_key_header)
@@ -577,7 +553,6 @@ async def test_upload_mdb_no_sub_tasks(client, api_key_header, db_session):
     assert data["warning"] is None
 
 
-@pytest.mark.asyncio
 async def test_upload_mdb_parent_crs_fallback(client, api_key_header, db_session):
     """子记录 detected_crs 非空 → 回填父 archive 记录（567-568）。"""
     key_id = await _key_id(db_session, api_key_header)
@@ -596,7 +571,6 @@ async def test_upload_mdb_parent_crs_fallback(client, api_key_header, db_session
     assert data["detected_crs"] == "EPSG:4490"
 
 
-@pytest.mark.asyncio
 async def test_upload_mdb_subtask_failure_warning(client, api_key_header, db_session):
     """MDB 子任务失败 → load_errors 汇总 warning（577-579）。"""
     key_id = await _key_id(db_session, api_key_header)

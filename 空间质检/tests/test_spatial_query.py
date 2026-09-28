@@ -63,7 +63,6 @@ def _svc(session=None):
 
 # ── bbox_query ───────────────────────────────────────────────
 
-@pytest.mark.asyncio
 class TestBBox:
     async def test_returns_mapped_results(self):
         sess = _FakeSession([
@@ -111,7 +110,6 @@ class TestBBox:
 
 # ── knn_query ────────────────────────────────────────────────
 
-@pytest.mark.asyncio
 class TestKnn:
     async def test_distance_parsed_to_float(self):
         sess = _FakeSession([
@@ -146,7 +144,6 @@ class TestKnn:
 
 # ── spatial_relation ─────────────────────────────────────────
 
-@pytest.mark.asyncio
 class TestSpatialRelation:
     async def test_invalid_relation_raises(self):
         svc = _svc()
@@ -182,7 +179,6 @@ class TestSpatialRelation:
 
 # ── spatial_stats ────────────────────────────────────────────
 
-@pytest.mark.asyncio
 class TestSpatialStats:
     async def test_aggregates_all_tables(self):
         # 3 次 count/vertices + 1 次 polygon area = 4 次 execute

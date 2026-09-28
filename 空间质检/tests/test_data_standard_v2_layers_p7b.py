@@ -104,7 +104,6 @@ async def _field(db_session, std, table, field_name, data_type="string"):
 
 class TestListStandardTables:
 
-    @pytest.mark.asyncio
     async def test_flat_list_across_groups(self, client, db_session):
         raw, key = await _key(db_session, "p7b_lst_a")
         s = await _seed_std(db_session, key)
@@ -123,7 +122,6 @@ class TestListStandardTables:
         names = {t["table_name"] for t in resp.json()}
         assert names == {"表A", "表B", "表C"}
 
-    @pytest.mark.asyncio
     async def test_404_for_missing_or_foreign(self, client, db_session):
         raw, key = await _key(db_session, "p7b_lst_b")
         s = await _seed_std(db_session, key)
@@ -136,7 +134,6 @@ class TestListStandardTables:
 
 class TestListLayersGuard:
 
-    @pytest.mark.asyncio
     async def test_404_foreign_standard(self, client, db_session):
         raw_a, key_a = await _key(db_session, "p7b_ll_a")
         raw_b, key_b = await _key(db_session, "p7b_ll_b")
@@ -150,7 +147,6 @@ class TestListLayersGuard:
 
 class TestCreateLayerDepthGuard:
 
-    @pytest.mark.asyncio
     async def test_depth_exceeds_max(self, client, db_session):
         raw, key = await _key(db_session, "p7b_cr_a")
         s = await _seed_std(db_session, key)
@@ -169,7 +165,6 @@ class TestCreateLayerDepthGuard:
         assert resp.status_code == 400
         assert "嵌套深度" in resp.json()["detail"]
 
-    @pytest.mark.asyncio
     async def test_create_missing_standard_404(self, client, db_session):
         raw, key = await _key(db_session, "p7b_cr_b")
         resp = await client.post(
@@ -182,7 +177,6 @@ class TestCreateLayerDepthGuard:
 
 class TestUpdateLayerGuard:
 
-    @pytest.mark.asyncio
     async def test_404_missing_layer(self, client, db_session):
         raw, key = await _key(db_session, "p7b_up_a")
         resp = await client.put(
@@ -192,7 +186,6 @@ class TestUpdateLayerGuard:
         )
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_403_foreign_key(self, client, db_session):
         raw_a, key_a = await _key(db_session, "p7b_up_b")
         raw_b, key_b = await _key(db_session, "p7b_up_c")
@@ -209,14 +202,12 @@ class TestUpdateLayerGuard:
 
 class TestDeleteLayerGuard:
 
-    @pytest.mark.asyncio
     async def test_404_missing(self, client, db_session):
         raw, key = await _key(db_session, "p7b_dl_a")
         resp = await client.delete(
             "/api/v1/layers/no-such", headers={"X-API-Key": raw})
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_403_foreign(self, client, db_session):
         raw_a, key_a = await _key(db_session, "p7b_dl_b")
         raw_b, key_b = await _key(db_session, "p7b_dl_c")
@@ -227,7 +218,6 @@ class TestDeleteLayerGuard:
             f"/api/v1/layers/{lg.id}", headers={"X-API-Key": raw_b})
         assert resp.status_code == 403
 
-    @pytest.mark.asyncio
     async def test_400_shared_primary_table_guard(self, client, db_session):
         raw, key = await _key(db_session, "p7b_dl_d")
         s = await _seed_std(db_session, key)
@@ -246,7 +236,6 @@ class TestDeleteLayerGuard:
 
 class TestMoveLayerGuard:
 
-    @pytest.mark.asyncio
     async def test_404_missing(self, client, db_session):
         raw, key = await _key(db_session, "p7b_mv_a")
         resp = await client.post(
@@ -256,7 +245,6 @@ class TestMoveLayerGuard:
         )
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_403_foreign(self, client, db_session):
         raw_a, key_a = await _key(db_session, "p7b_mv_b")
         raw_b, key_b = await _key(db_session, "p7b_mv_c")
@@ -270,7 +258,6 @@ class TestMoveLayerGuard:
         )
         assert resp.status_code == 403
 
-    @pytest.mark.asyncio
     async def test_404_new_parent_missing(self, client, db_session):
         raw, key = await _key(db_session, "p7b_mv_d")
         s = await _seed_std(db_session, key)
@@ -283,7 +270,6 @@ class TestMoveLayerGuard:
         )
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_400_cross_standard(self, client, db_session):
         raw, key = await _key(db_session, "p7b_mv_e")
         s1 = await _seed_std(db_session, key, name="标准1")
@@ -299,7 +285,6 @@ class TestMoveLayerGuard:
         assert resp.status_code == 400
         assert "跨标准" in resp.json()["detail"]
 
-    @pytest.mark.asyncio
     async def test_400_move_into_own_child_cycle(self, client, db_session):
         raw, key = await _key(db_session, "p7b_mv_f")
         s = await _seed_std(db_session, key)
@@ -314,7 +299,6 @@ class TestMoveLayerGuard:
         assert resp.status_code == 400
         assert "子孙" in resp.json()["detail"]
 
-    @pytest.mark.asyncio
     async def test_400_target_depth_exceeds(self, client, db_session):
         raw, key = await _key(db_session, "p7b_mv_g")
         s = await _seed_std(db_session, key)
@@ -333,7 +317,6 @@ class TestMoveLayerGuard:
         )
         assert resp.status_code == 400
 
-    @pytest.mark.asyncio
     async def test_400_root_move_subtree_too_deep(self, client, db_session):
         raw, key = await _key(db_session, "p7b_mv_h")
         s = await _seed_std(db_session, key)
@@ -354,7 +337,6 @@ class TestMoveLayerGuard:
 class TestLayersHappyPath:
     """补 layers.py 成功路径：GET 树 / POST / PUT / move happy / delete 无共享。"""
 
-    @pytest.mark.asyncio
     async def test_full_flow(self, client, db_session):
         raw, key = await _key(db_session, "p7b_hp_a")
         s = await _seed_std(db_session, key)
@@ -416,7 +398,6 @@ class TestLayersHappyPath:
 
 class TestCopyLayer:
 
-    @pytest.mark.asyncio
     async def test_copy_same_standard_with_subtree(self, client, db_session):
         """同标准复制：子层组/表/字段/次归属递归复制。"""
         raw, key = await _key(db_session, "p7b_cp_a")
@@ -465,7 +446,6 @@ class TestCopyLayer:
         )).scalars().all()
         assert len(links) == 2
 
-    @pytest.mark.asyncio
     async def test_copy_cross_standard_into_parent(self, client, db_session):
         """跨标准复制到目标父层组；带 default 名与跨标准次归属丢弃。"""
         raw, key = await _key(db_session, "p7b_cp_b")
@@ -507,7 +487,6 @@ class TestCopyLayer:
         # 跨标准：仅子树内次归属（inner→新内部子）保留，ext 丢弃 → 1 条
         assert len(links) == 1
 
-    @pytest.mark.asyncio
     async def test_copy_404_layer_missing(self, client, db_session):
         raw, key = await _key(db_session, "p7b_cp_c")
         resp = await client.post(
@@ -517,7 +496,6 @@ class TestCopyLayer:
         )
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_copy_403_foreign(self, client, db_session):
         raw_a, key_a = await _key(db_session, "p7b_cp_d")
         raw_b, key_b = await _key(db_session, "p7b_cp_e")
@@ -531,7 +509,6 @@ class TestCopyLayer:
         )
         assert resp.status_code == 403
 
-    @pytest.mark.asyncio
     async def test_copy_404_target_standard(self, client, db_session):
         raw, key = await _key(db_session, "p7b_cp_f")
         s = await _seed_std(db_session, key)
@@ -544,7 +521,6 @@ class TestCopyLayer:
         )
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_copy_404_target_parent(self, client, db_session):
         raw, key = await _key(db_session, "p7b_cp_g")
         s = await _seed_std(db_session, key)
@@ -557,7 +533,6 @@ class TestCopyLayer:
         )
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_copy_400_parent_wrong_standard(self, client, db_session):
         raw, key = await _key(db_session, "p7b_cp_h")
         s1 = await _seed_std(db_session, key, name="源")
@@ -573,7 +548,6 @@ class TestCopyLayer:
         assert resp.status_code == 400
         assert "不属于目标标准" in resp.json()["detail"]
 
-    @pytest.mark.asyncio
     async def test_copy_400_depth_exceeds(self, client, db_session):
         raw, key = await _key(db_session, "p7b_cp_i")
         s = await _seed_std(db_session, key)

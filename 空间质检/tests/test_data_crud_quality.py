@@ -152,7 +152,6 @@ async def _upload(client, headers, filename: str, content: bytes, mime: str = "a
 
 class TestListFilters:
 
-    @pytest.mark.asyncio
     async def test_list_data_type_and_format_filter(self, client, db_session):
         raw, key_id = await _create_key(db_session, "p5k2-list")
         headers = {"X-API-Key": raw}
@@ -182,7 +181,6 @@ class TestListFilters:
         assert resp.json()["total"] == 1
         assert resp.json()["items"][0]["id"] == sf_geo.id
 
-    @pytest.mark.asyncio
     async def test_list_geometry_type_count_column(self, client, db_session):
         """LineString 走计数列命中（line_count>0），不依赖 geometry_type 标签。"""
         raw, key_id = await _create_key(db_session, "p5k2-geomcnt")
@@ -199,7 +197,6 @@ class TestListFilters:
         for i in items:
             assert i["line_count"] > 0
 
-    @pytest.mark.asyncio
     async def test_list_geometry_type_string_fallback(self, client, db_session):
         """table 不在计数列映射 → 字符串比较（1382）。"""
         raw, key_id = await _create_key(db_session, "p5k2-geomstr")
@@ -215,7 +212,6 @@ class TestListFilters:
         assert one["total"] == 1
         assert one["items"][0]["id"] == sf.id
 
-    @pytest.mark.asyncio
     async def test_list_standard_id_none_and_specific(self, client, db_session):
         raw, key_id = await _create_key(db_session, "p5k2-stdf")
         headers = {"X-API-Key": raw}
@@ -236,7 +232,6 @@ class TestListFilters:
         assert resp.json()["total"] == 1
         assert resp.json()["items"][0]["id"] == sf_linked.id
 
-    @pytest.mark.asyncio
     async def test_list_date_range_filter(self, client, db_session):
         """from(1391) / to(1393) 日期过滤。"""
         raw, key_id = await _create_key(db_session, "p5k2-date")
@@ -279,7 +274,6 @@ class TestListFilters:
 
 class TestDetailSubEndpoints:
 
-    @pytest.mark.asyncio
     async def test_features_with_rows(self, client, api_key_header):
         """上传真实 GeoJSON（写分区要素）→ features 端点返回 FeatureCollection。"""
         with patch("app.api.v1.data.AsyncSessionLocal", _TestSession):
@@ -296,12 +290,10 @@ class TestDetailSubEndpoints:
         assert body["metadata"]["total"] == 1
         assert body["features"][0]["geometry"]["type"] == "Point"
 
-    @pytest.mark.asyncio
     async def test_structure_404(self, client, api_key_header):
         resp = await client.get("/api/v1/data/no-such-file/structure", headers=api_key_header)
         assert resp.status_code == 404, resp.text
 
-    @pytest.mark.asyncio
     async def test_structure_multi_layer_rows(self, client, api_key_header, db_session):
         """多图层聚合行 → layers 多条且 fields 清空（1585-1594）。"""
         key_id = None
@@ -333,7 +325,6 @@ class TestDetailSubEndpoints:
         assert any(l["name"] == "L1" for l in body["layers"])
         assert all(l["fields"] == [] for l in body["layers"])  # 多图层不挂字段
 
-    @pytest.mark.asyncio
     async def test_download_404(self, client, api_key_header):
         resp = await client.get("/api/v1/data/no-such-file/download", headers=api_key_header)
         assert resp.status_code == 404, resp.text
@@ -345,7 +336,6 @@ class TestDetailSubEndpoints:
 
 class TestPatchMetadata:
 
-    @pytest.mark.asyncio
     async def test_patch_standard_id_resolves_name(self, client, api_key_header, db_session):
         """PATCH standard_id → 冗余名称回查（1678-1685）。"""
         from app.core.security import hash_api_key
@@ -364,7 +354,6 @@ class TestPatchMetadata:
         assert resp.json()["standard_id"] == std.id
         assert resp.json()["data_standard_name"] == "P5k2补丁标准"
 
-    @pytest.mark.asyncio
     async def test_patch_standard_table_id(self, client, api_key_header, db_session):
         """PATCH standard_table_id（1688-1689）。"""
         from app.core.security import hash_api_key
@@ -385,7 +374,6 @@ class TestPatchMetadata:
         assert resp.status_code == 200, resp.text
         assert resp.json()["standard_table_id"] == tbl.id
 
-    @pytest.mark.asyncio
     async def test_patch_data_standard_name_direct(self, client, api_key_header, db_session):
         """PATCH data_standard_name 直接写入（1690-1691）。"""
         from app.core.security import hash_api_key
@@ -410,7 +398,6 @@ class TestPatchMetadata:
 
 class TestBatchDeleteCleanup:
 
-    @pytest.mark.asyncio
     async def test_batch_classify_with_standard(self, client, api_key_header, db_session):
         """batch-classify 带 standard_id → 名称冗余回填（1719-1723）。"""
         from app.core.security import hash_api_key
@@ -434,12 +421,10 @@ class TestBatchDeleteCleanup:
         assert sf1.data_standard_name == "P5k2批量标准"
         assert sf2.standard_id == std.id
 
-    @pytest.mark.asyncio
     async def test_delete_404(self, client, api_key_header):
         resp = await client.delete("/api/v1/data/no-such-file", headers=api_key_header)
         assert resp.status_code == 404, resp.text
 
-    @pytest.mark.asyncio
     async def test_delete_archive_recursive(self, client, api_key_header, db_session):
         """删除压缩包父记录 → 子记录一并递归删除（1769-1777）。"""
         with patch("app.api.v1.data.AsyncSessionLocal", _TestSession):
@@ -459,7 +444,6 @@ class TestBatchDeleteCleanup:
         assert await db_session.get(StoredFile, parent_id, populate_existing=True) is None
         assert await db_session.get(StoredFile, child_rows[0].id, populate_existing=True) is None
 
-    @pytest.mark.asyncio
     async def test_batch_delete_multiple(self, client, api_key_header, db_session):
         from app.core.security import hash_api_key
         key_id = (await db_session.execute(
@@ -477,7 +461,6 @@ class TestBatchDeleteCleanup:
         assert await db_session.get(StoredFile, sf1.id, populate_existing=True) is None
         assert await db_session.get(StoredFile, sf2.id, populate_existing=True) is None
 
-    @pytest.mark.asyncio
     async def test_cleanup_archives_deletes_old_only(self, client, api_key_header, db_session):
         """cleanup-archives 只删超过 cutoff 的压缩包（1851-1852）。"""
         from app.core.security import hash_api_key
@@ -500,7 +483,6 @@ class TestBatchDeleteCleanup:
         assert await db_session.get(StoredFile, old.id, populate_existing=True) is None
         assert await db_session.get(StoredFile, fresh.id, populate_existing=True) is not None
 
-    @pytest.mark.asyncio
     async def test_cleanup_archives_preserves_child_data(self, client, api_key_header, db_session):
         """【v2.19.6 方案 A】cleanup-archives 只删压缩包壳，子文件记录与
         PostGIS 分区数据全部保留（source_archive 解除关联 → 提升为独立记录）。
@@ -558,7 +540,6 @@ class TestBatchDeleteCleanup:
         n = (await db_session.execute(text(f"SELECT count(*) FROM {pname2}"))).scalar()
         assert n == 1
 
-    @pytest.mark.asyncio
     async def test_delete_archive_recursive_still_recurses(self, client, api_key_header, db_session):
         """【v2.19.6 方案 A 回归】DELETE /data/{id} 显式删除压缩包壳仍递归删子（
         方案 A 只改变 cleanup-archives 的自动清理语义，显式删除行为不变）。
@@ -594,7 +575,6 @@ class TestBatchDeleteCleanup:
 
 class TestReindexAggFailure:
 
-    @pytest.mark.asyncio
     async def test_reindex_agg_failure_non_blocking(self, client, api_key_header, db_session, monkeypatch):
         """reindex 时 aggregate_layer_stats 抛错 → 不影响索引结果（2291-2295）。
 
@@ -664,19 +644,16 @@ class TestQualityCheck:
         await db_session.commit()
         return sf
 
-    @pytest.mark.asyncio
     async def test_quality_file_not_found(self, client, api_key_header):
         resp = await client.post("/api/v1/data/no-such-file/quality-check", headers=api_key_header)
         assert resp.status_code == 404, resp.text
 
-    @pytest.mark.asyncio
     async def test_quality_no_standard(self, client, api_key_header, db_session):
         sf = await self._make_qc_file(db_session, api_key_header, with_standard=False)
         resp = await client.post(f"/api/v1/data/{sf.id}/quality-check", headers=api_key_header)
         assert resp.status_code == 400, resp.text
         assert "请提供 data_standard_id" in resp.json()["detail"]
 
-    @pytest.mark.asyncio
     async def test_quality_bad_topology_config(self, client, api_key_header, db_session):
         sf = await self._make_qc_file(db_session, api_key_header)
         resp = await client.post(
@@ -686,7 +663,6 @@ class TestQualityCheck:
         assert resp.status_code == 400, resp.text
         assert "topology_config" in resp.json()["detail"]
 
-    @pytest.mark.asyncio
     async def test_quality_bad_layers_json(self, client, api_key_header, db_session):
         sf = await self._make_qc_file(db_session, api_key_header)
         resp = await client.post(
@@ -696,7 +672,6 @@ class TestQualityCheck:
         assert resp.status_code == 400, resp.text
         assert "layers 不是有效的 JSON 数组" in resp.json()["detail"]
 
-    @pytest.mark.asyncio
     async def test_quality_layers_not_strings(self, client, api_key_header, db_session):
         sf = await self._make_qc_file(db_session, api_key_header)
         resp = await client.post(
@@ -706,7 +681,6 @@ class TestQualityCheck:
         assert resp.status_code == 400, resp.text
         assert "layers 必须是字符串数组" in resp.json()["detail"]
 
-    @pytest.mark.asyncio
     async def test_quality_unknown_layer(self, client, api_key_header, db_session):
         sf = await self._make_qc_file(db_session, api_key_header)
         resp = await client.post(
@@ -716,7 +690,6 @@ class TestQualityCheck:
         assert resp.status_code == 400, resp.text
         assert "未知图层" in resp.json()["detail"]
 
-    @pytest.mark.asyncio
     async def test_quality_happy(self, client, api_key_header, db_session, monkeypatch, tmp_path):
         """合法调用 → 报告落库 + JSON 写盘 + checked_layers 回填。"""
         from app.models.quality_report import QualityReport
@@ -750,7 +723,6 @@ class TestQualityCheck:
         assert report.json_report_path
         assert Path(report.json_report_path).exists()
 
-    @pytest.mark.asyncio
     async def test_quality_happy_form_standard_fallback(self, client, api_key_header, db_session):
         """文件未关联标准，但 form 传 data_standard_id → 生效（2353）。"""
         from app.core.security import hash_api_key
@@ -784,7 +756,6 @@ class TestQualityCheck:
 
 class TestUploadResidual:
 
-    @pytest.mark.asyncio
     async def test_upload_xlsx_real_schema(self, client, api_key_header, db_session):
         """xlsx 上传 → _populate_table_schema 真实解析（238-256）。"""
         resp = await _upload(client, api_key_header, "book.xlsx", _make_minimal_xlsx(),
@@ -800,7 +771,6 @@ class TestUploadResidual:
         assert sf is not None
         assert sf.field_schema and len(sf.field_schema) == 2
 
-    @pytest.mark.asyncio
     async def test_upload_corrupt_xlsx_schema_except(self, client, api_key_header, db_session):
         """损坏 xlsx → _parse_xlsx_schema 抛错 → except 兜底（257-260）。"""
         resp = await _upload(client, api_key_header, "broken.xlsx",
@@ -812,7 +782,6 @@ class TestUploadResidual:
         assert sf is not None
         assert sf.field_schema is None
 
-    @pytest.mark.asyncio
     async def test_detect_failure_fallback(self, db_session, api_key_header, monkeypatch):
         """空间格式检测抛错 → except 兜底 data_type/file_format（195-198）。"""
         from app.core.security import hash_api_key
@@ -827,7 +796,6 @@ class TestUploadResidual:
         # except 分支：data_type 由 detect_data_type(扩展名) 归因 → "GPKG"→geometry
         assert sf.data_type == "geometry"
 
-    @pytest.mark.asyncio
     async def test_detect_cleanup_exception_swallowed(self, db_session, api_key_header, monkeypatch):
         """检测后清理 rmtree / os.remove 异常 → except pass（204-205 / 209-210）。"""
         from app.core.security import hash_api_key
@@ -852,7 +820,6 @@ class TestUploadResidual:
         )
         assert sf2.file_format == "shp"
 
-    @pytest.mark.asyncio
     async def test_upload_auto_create_geometry_map(self, client, api_key_header, db_session, monkeypatch):
         """auto_create + geometry_type 表单 → GEOM_MAP 命中（391-392）。"""
         resp = await _upload(client, api_key_header, "geom_map.csv", _make_csv_bytes(),
@@ -868,7 +835,6 @@ class TestUploadResidual:
         assert tbl_rows
         assert tbl_rows[0].geometry_type == "Point"
 
-    @pytest.mark.asyncio
     async def test_upload_auto_create_detected_undefined(self, client, api_key_header, db_session, monkeypatch):
         """_detect_and_populate 检测不出几何 → 399 行 db_geom_type=None。"""
         resp = await _upload(client, api_key_header, "no_geom.csv", _make_csv_bytes(),

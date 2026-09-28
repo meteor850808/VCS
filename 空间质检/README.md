@@ -596,7 +596,7 @@ curl -X POST -H "X-API-Key: vcs_xxx" http://127.0.0.1:45679/api/v1/quality-rules
 │   │   ├── spatial.py              坐标转换/几何修复
 │   │   └── ws.py                   WebSocket 实时进度
 │   ├── services/                   18+ 业务服务
-│   │   └── quality/                质检子包（models.py / reporter.py / rule_generator.py / rule_engine.py / scoring.py）
+│   │   └── quality/                质检子包（models.py / reporter.py / rule_generator.py / rule_engine.py）
 │   ├── frontend/
 │   │   ├── index.html              SPA 主页（6 页一体化工作台）
 │   │   └── test.html               API 全功能测试台

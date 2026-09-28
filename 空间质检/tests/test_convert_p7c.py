@@ -61,7 +61,6 @@ async def _job(db_session, key, status=JobStatus.SUCCESS,
 
 class TestJobQuery:
 
-    @pytest.mark.asyncio
     async def test_get_job_happy_and_404(self, client, db_session):
         raw, key = await _key(db_session, "p7c_get")
         j = await _job(db_session, key)
@@ -73,7 +72,6 @@ class TestJobQuery:
         assert (await client.get(
             "/api/v1/jobs/no-such", headers=h)).status_code == 404
 
-    @pytest.mark.asyncio
     async def test_get_job_other_key_404(self, client, db_session):
         raw_a, key_a = await _key(db_session, "p7c_get_oa")
         raw_b, _ = await _key(db_session, "p7c_get_ob")
@@ -83,7 +81,6 @@ class TestJobQuery:
             f"/api/v1/jobs/{j.id}",
             headers={"X-API-Key": raw_b})).status_code == 404
 
-    @pytest.mark.asyncio
     async def test_list_status_filter(self, client, db_session):
         raw, key = await _key(db_session, "p7c_list")
         await _job(db_session, key, status=JobStatus.SUCCESS, name="s.geojson")
@@ -98,14 +95,12 @@ class TestJobQuery:
 
 class TestCancelJob:
 
-    @pytest.mark.asyncio
     async def test_cancel_not_found(self, client, db_session):
         raw, _ = await _key(db_session, "p7c_cx404")
         assert (await client.delete(
             "/api/v1/jobs/no-such",
             headers={"X-API-Key": raw})).status_code == 404
 
-    @pytest.mark.asyncio
     async def test_cancel_pending(self, client, db_session):
         raw, key = await _key(db_session, "p7c_cxp")
         j = await _job(db_session, key, status=JobStatus.PENDING)
@@ -117,7 +112,6 @@ class TestCancelJob:
         await db_session.refresh(jr)
         assert jr.status == JobStatus.CANCELLED
 
-    @pytest.mark.asyncio
     async def test_cancel_running_revoke_ok(self, client, db_session, monkeypatch):
         called = {}
         def fake_revoke(task_id, terminate=True):
@@ -131,7 +125,6 @@ class TestCancelJob:
         assert resp.status_code == 204
         assert called.get("tid") == j.celery_task_id
 
-    @pytest.mark.asyncio
     async def test_cancel_running_revoke_fail(self, client, db_session, monkeypatch):
         def boom(*a, **k):
             raise RuntimeError("broker down")
@@ -150,7 +143,6 @@ class TestRedisFallback:
         monkeypatch.setattr(settings, "redis_url", "redis://127.0.0.1:1/0")
         assert cv._redis_available() is False
 
-    @pytest.mark.asyncio
     async def test_submit_redis_fallback(self, client, db_session, monkeypatch):
         def no_redis():
             return False
@@ -167,7 +159,6 @@ class TestRedisFallback:
         body = resp.json()
         assert body["message"].startswith("Redis 不可用")
 
-    @pytest.mark.asyncio
     async def test_submit_redis_fallback_inner_error(self, client, db_session,
                                                     monkeypatch):
         def no_redis():
@@ -213,7 +204,6 @@ class TestRmTree:
 
 class TestHardDelete:
 
-    @pytest.mark.asyncio
     async def test_delete_with_report_and_legacy(self, client, db_session, tmp_path):
         raw, key = await _key(db_session, "p7c_hd")
 
@@ -272,7 +262,6 @@ class TestHardDelete:
         assert (await db_session.get(ConversionJob, j1_id)) is None
         assert (await db_session.get(ConversionJob, j2_id)) is None
 
-    @pytest.mark.asyncio
     async def test_batch_all_missing_400(self, client, db_session):
         raw, _ = await _key(db_session, "p7c_b400")
         resp = await client.post(

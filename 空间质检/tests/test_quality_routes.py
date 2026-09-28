@@ -65,7 +65,6 @@ _SAMPLE_RESULT = {
 # ── POST /quality/check（对已存储文件质检） ─────────────────────────────────
 
 class TestQualityCheckStored:
-    @pytest.mark.asyncio
     async def test_check_stored_success(self, client, db_session):
         """正常路径：有要素文件 + run_quality_check 打桩 → 200 与响应字段。"""
         raw, key = await _create_key(db_session, "qc_stored_ok")
@@ -108,7 +107,6 @@ class TestQualityCheckStored:
         assert row.stored_file_id == sf.id
         assert row.html_report_path is not None
 
-    @pytest.mark.asyncio
     async def test_check_stored_not_found(self, client, db_session):
         """文件不存在或无权限 → 404。"""
         raw, key = await _create_key(db_session, "qc_404")
@@ -120,7 +118,6 @@ class TestQualityCheckStored:
         assert resp.status_code == 404
         assert "不存在" in resp.json()["detail"]
 
-    @pytest.mark.asyncio
     async def test_check_stored_no_features_reject(self, client, db_session):
         """feature_count=0 且分表无实际要素 → 400 拒检（不生成空报告满分）。"""
         raw, key = await _create_key(db_session, "qc_nofeat")
@@ -140,7 +137,6 @@ class TestQualityCheckStored:
         assert resp.status_code == 400
         assert "无图形要素" in resp.json()["detail"]
 
-    @pytest.mark.asyncio
     async def test_check_stored_orphan_file_404(self, client, db_session):
         """文件存在但 api_key 不同 → 404 无权限。"""
         raw, key = await _create_key(db_session, "qc_owner")
@@ -164,7 +160,6 @@ class TestQualityCheckStored:
 # ── POST /quality/check/upload（上传 + 质检，兼容旧接口） ───────────────────
 
 class TestQualityCheckUpload:
-    @pytest.mark.asyncio
     async def test_upload_new_orchestrator(self, client, db_session, tmp_path):
         """指定 data_standard_id → 走 run_quality_check 新 orchestrator → 200。"""
         from app.models.data_standard import DataStandard
@@ -194,7 +189,6 @@ class TestQualityCheckUpload:
         assert body["total_features"] == 0
         assert body["score_completeness"] == 1.0
 
-    @pytest.mark.asyncio
     async def test_upload_fallback_legacy(self, client, db_session):
         """未指定标准 → 回退旧 check_quality 同步接口 → 200。
 
@@ -217,7 +211,6 @@ class TestQualityCheckUpload:
         body = resp.json()
         assert body["detected_format"] is not None
 
-    @pytest.mark.asyncio
     async def test_upload_invalid_topology_json(self, client, db_session):
         """回退链路里 topology_config 非 JSON → 400。"""
         raw, key = await _create_key(db_session, "qc_upload_badjson")
@@ -236,7 +229,6 @@ class TestQualityCheckUpload:
         assert resp.status_code == 400
         assert "topology_config" in resp.json()["detail"]
 
-    @pytest.mark.asyncio
     async def test_upload_orchestrator_failure_fallback_404(self, client, db_session, tmp_path):
         """新 orchestrator 抛异常 → 回退旧接口；但标准不可达 → 404。
 
@@ -323,7 +315,6 @@ async def _seed_report(db_session, key, file_name="路网.geojson", with_violati
 
 
 class TestQualityDetail:
-    @pytest.mark.asyncio
     async def test_get_report_detail(self, client, db_session):
         """详情端点派生违规样本 / 严重度分布 / 违规总数。"""
         raw, key = await _create_key(db_session, "qc_detail")
@@ -346,13 +337,11 @@ class TestQualityDetail:
         topo_smpl = [s for s in samples if s["rule_code"].startswith("32")]
         assert any(s["feature_index"] == 3 for s in topo_smpl)
 
-    @pytest.mark.asyncio
     async def test_get_report_detail_not_found(self, client, db_session):
         raw, key = await _create_key(db_session, "qc_detail_404")
         resp = await client.get("/api/v1/quality/nope", headers={"X-API-Key": raw})
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_get_report_detail_no_violations(self, client, db_session):
         """无违规数据 → 空派生结果。"""
         raw, key = await _create_key(db_session, "qc_detail_empty")
@@ -364,7 +353,6 @@ class TestQualityDetail:
         assert body["total_violations"] == 0
         assert body["violation_samples"] == []
 
-    @pytest.mark.asyncio
     async def test_get_report_detail_mixed_status(self, client, db_session):
         """非 fail 状态行被跳过（446/461 continue 分支），severity 兜底计数。"""
         raw, key = await _create_key(db_session, "qc_detail_mixed")
@@ -406,7 +394,6 @@ class TestQualityDetail:
 
 
 class TestQualityHtml:
-    @pytest.mark.asyncio
     async def test_html_report(self, client, db_session):
         """HTML 报告即时生成，包含五维仪表与严重度表。"""
         raw, key = await _create_key(db_session, "qc_html")
@@ -420,13 +407,11 @@ class TestQualityHtml:
         assert "错误" in html
         assert "综合评分" in html
 
-    @pytest.mark.asyncio
     async def test_html_report_not_found(self, client, db_session):
         raw, key = await _create_key(db_session, "qc_html_404")
         resp = await client.get("/api/v1/quality/nope/html", headers={"X-API-Key": raw})
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_html_report_mixed_status_rows(self, client, db_session):
         """HTML 样本循环跳过非 fail 状态行（602 continue）。"""
         raw, key = await _create_key(db_session, "qc_html_skip")
@@ -455,7 +440,6 @@ class TestQualityHtml:
         assert "通过" in resp.text
         assert "无违规样本" in resp.text
 
-    @pytest.mark.asyncio
     async def test_html_report_all_pass(self, client, db_session):
         """全零分 + 无违规 → 红色阈值分支、sev-ok、样本表为空。"""
         raw, key = await _create_key(db_session, "qc_html_pass")
@@ -483,7 +467,6 @@ class TestQualityHtml:
 
 
 class TestQualityJson:
-    @pytest.mark.asyncio
     async def test_json_report(self, client, db_session):
         """JSON 下载 → 200 + 附件头。"""
         raw, key = await _create_key(db_session, "qc_json")
@@ -495,7 +478,6 @@ class TestQualityJson:
         assert resp.status_code == 200
         assert "application/json" in resp.headers["content-type"]
 
-    @pytest.mark.asyncio
     async def test_json_report_missing_path(self, client, db_session):
         """报告无 json_report_path → 404。"""
         raw, key = await _create_key(db_session, "qc_json_nopath")
@@ -506,7 +488,6 @@ class TestQualityJson:
 
 
 class TestQualityList:
-    @pytest.mark.asyncio
     async def test_list_reports(self, client, db_session):
         """列表按时间倒序返回，带五维评分与违规计数。"""
         raw, key = await _create_key(db_session, "qc_list")
@@ -524,7 +505,6 @@ class TestQualityList:
         assert first["score_completeness"] == 0.9
         assert first["issues_count"] == 2  # attr 1 + topo 1
 
-    @pytest.mark.asyncio
     async def test_list_reports_pagination(self, client, db_session):
         raw, key = await _create_key(db_session, "qc_list_pg")
         for i in range(3):
@@ -539,7 +519,6 @@ class TestQualityList:
 
 
 class TestQualityExport:
-    @pytest.mark.asyncio
     async def test_export_geojson(self, client, db_session):
         raw, key = await _create_key(db_session, "qc_geo")
         rid = await _seed_report(db_session, key)
@@ -556,7 +535,6 @@ class TestQualityExport:
         assert "geo+json" in resp.headers["content-type"]
         assert resp.json()["type"] == "FeatureCollection"
 
-    @pytest.mark.asyncio
     async def test_export_excel(self, client, db_session):
         """Excel 导出分支。"""
         raw, key = await _create_key(db_session, "qc_xlsx")
@@ -579,7 +557,6 @@ class TestQualityExport:
         assert resp.status_code == 200
         assert "spreadsheetml" in resp.headers["content-type"] or "octet-stream" in resp.headers["content-type"]
 
-    @pytest.mark.asyncio
     async def test_export_report_not_found(self, client, db_session):
         raw, key = await _create_key(db_session, "qc_exp_404")
         resp = await client.get(
@@ -592,7 +569,6 @@ class TestQualityExport:
 # ── 删除端点 ───────────────────────────────────────────────────────────────
 
 class TestQualityDelete:
-    @pytest.mark.asyncio
     async def test_delete_single(self, client, db_session):
         raw, key = await _create_key(db_session, "qc_del")
         rid = await _seed_report(db_session, key)
@@ -602,13 +578,11 @@ class TestQualityDelete:
         row = await db_session.get(QualityReport, rid)
         assert row is None
 
-    @pytest.mark.asyncio
     async def test_delete_single_not_found(self, client, db_session):
         raw, key = await _create_key(db_session, "qc_del_404")
         resp = await client.delete("/api/v1/quality/nope", headers={"X-API-Key": raw})
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_batch_delete(self, client, db_session):
         raw, key = await _create_key(db_session, "qc_delb")
         r1 = await _seed_report(db_session, key, file_name="A.geojson")
@@ -623,7 +597,6 @@ class TestQualityDelete:
         assert await db_session.get(QualityReport, r1) is None
         assert await db_session.get(QualityReport, r2) is None
 
-    @pytest.mark.asyncio
     async def test_delete_all(self, client, db_session):
         raw, key = await _create_key(db_session, "qc_dela")
         await _seed_report(db_session, key, file_name="A.geojson")

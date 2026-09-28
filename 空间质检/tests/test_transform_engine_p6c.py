@@ -65,14 +65,12 @@ def track_srids(sync_session):
 
 class TestResolveTransformCrs:
 
-    @pytest.mark.asyncio
     async def test_empty_fallback(self, db_session):
         """72-75：空串 → fallback-empty。"""
         r = await te.resolve_transform_crs(db_session, "")
         assert r.srid == 4326 and r.source == "fallback-empty"
         assert r.pyproj_crs == "EPSG:4326" and r.display == "EPSG:4326"
 
-    @pytest.mark.asyncio
     async def test_custom_explicit(self, db_session, track_srids):
         """78-82：Custom:shanghaicity → 内置展开注册。"""
         r = await te.resolve_transform_crs(db_session, "Custom:shanghaicity")
@@ -81,27 +79,23 @@ class TestResolveTransformCrs:
         assert "tmerc" in r.pyproj_crs  # 纠正后库注册 proj4text
         track_srids([r.srid])
 
-    @pytest.mark.asyncio
     async def test_custom_unknown(self, db_session):
         """83-84：未知 Custom:code → 通用解析（回退 4326）。"""
         r = await te.resolve_transform_crs(db_session, "Custom:no-such-code-xyz")
         assert r.srid == 4326 and r.display == "EPSG:4326"
 
-    @pytest.mark.asyncio
     async def test_custom_builtin_code(self, db_session, track_srids):
         """87-89：内置 code 直接映射。"""
         r = await te.resolve_transform_crs(db_session, "shanghaicity")
         assert r.is_custom and r.display == "shanghaicity" and r.srid >= 910000
         track_srids([r.srid])
 
-    @pytest.mark.asyncio
     async def test_generic_epsg(self, db_session):
         """91/141-143：EPSG:4549 → pyproj_crs=EPSG:4549。"""
         r = await te.resolve_transform_crs(db_session, "EPSG:4549")
         assert r.epsg == 4549 and r.pyproj_crs == "EPSG:4549"
         assert r.display == "EPSG:4549"
 
-    @pytest.mark.asyncio
     async def test_generic_custom_proj4(self, db_session, track_srids):
         """144-146：自定义 proj4 → is_custom，回填库注册 proj4text。"""
         proj4 = ("+proj=tmerc +lat_0=0 +lon_0=121.275 +k=1 +x_0=0 "
@@ -110,7 +104,6 @@ class TestResolveTransformCrs:
         assert r.is_custom and "tmerc" in r.pyproj_crs
         track_srids([r.srid])
 
-    @pytest.mark.asyncio
     async def test_generic_fallback_unparseable(self, db_session, monkeypatch):
         """147-148：source=fallback-* → pyproj_crs=EPSG:4326。"""
         # 真实不可解析串经 resolve_crs 兜底返回 epsg=4326 → source="epsg"；
@@ -122,7 +115,6 @@ class TestResolveTransformCrs:
         r = await te.resolve_transform_crs(db_session, "definitely-not-a-crs-!!!")
         assert r.source == "fallback-unparseable" and r.pyproj_crs == "EPSG:4326"
 
-    @pytest.mark.asyncio
     async def test_generic_odd_source_else(self, db_session, monkeypatch):
         """149-150/151：非 epsg/非 custom/非 fallback → pyproj_crs=源文本。"""
         async def fake_resolve(db, s):
@@ -138,13 +130,11 @@ class TestResolveTransformCrs:
 
 class TestPyprojCrsFor:
 
-    @pytest.mark.asyncio
     async def test_not_custom_returns_fallback(self, db_session):
         """121-122：非自定义 → 直接 fallback。"""
         res = SridResolution(srid=4326, is_custom=False, epsg=4326, source="epsg")
         assert await te._pyproj_crs_for(db_session, res, "FALLBACK") == "FALLBACK"
 
-    @pytest.mark.asyncio
     async def test_lookup_exception_fallback(self, db_session, monkeypatch):
         """130-132：库查询异常 → 兜底 fallback。"""
         async def boom(*a, **k):
@@ -282,7 +272,6 @@ class TestTransformDbFeatures:
         await db.execute(text("DROP TABLE IF EXISTS point_features_p6c"))
         await db.commit()
 
-    @pytest.mark.asyncio
     async def test_real_transform(self, db_session):
         """487-536：点+线变换成功，含 _feature_table。"""
         await self._create_partition(db_session)
@@ -310,7 +299,6 @@ class TestTransformDbFeatures:
             await db_session.commit()  # 结束 transform_db_features 的读事务
             await self._drop_partition(db_session)
 
-    @pytest.mark.asyncio
     async def test_empty_geometry_skipped(self, db_session):
         """507-513：POINT EMPTY → skipped。"""
         await self._create_partition(db_session)
@@ -331,13 +319,11 @@ class TestTransformDbFeatures:
             await db_session.commit()
             await self._drop_partition(db_session)
 
-    @pytest.mark.asyncio
     async def test_no_rows(self, db_session):
         """空 fid（三表均无分区无行）→ total=0。"""
         feats, stats = await te.transform_db_features(db_session, "no-such-fid", WGS, WGS)
         assert stats.total == 0 and feats == []
 
-    @pytest.mark.asyncio
     async def test_null_geometry_skipped(self, db_session):
         """507-509：geometry 为 NULL → wkt 空 → skipped。"""
         await self._create_partition(db_session)
@@ -354,7 +340,6 @@ class TestTransformDbFeatures:
             await db_session.commit()
             await self._drop_partition(db_session)
 
-    @pytest.mark.asyncio
     async def test_domain_failure_counts_failed(self, db_session):
         """514-521：变换结果 inf（米制误标地理）→ failed。"""
         await self._create_partition(db_session)
@@ -375,7 +360,6 @@ class TestTransformDbFeatures:
             await db_session.commit()
             await self._drop_partition(db_session)
 
-    @pytest.mark.asyncio
     async def test_exception_counts_failed(self, db_session, monkeypatch):
         """530-533：transform_geometry 抛异常 → failed 计数。"""
         await self._create_partition(db_session)

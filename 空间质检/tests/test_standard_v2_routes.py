@@ -52,7 +52,6 @@ async def _seed_standard(db_session, key, sid=None, name="基础标准", code=No
 class TestStandardV2CreateList:
     """POST /data-standards-v2 + GET /data-standards-v2 列表。"""
 
-    @pytest.mark.asyncio
     async def test_create_and_list(self, client, db_session):
         raw, key = await _key(db_session, "v2_cl_a")
         h = {"X-API-Key": raw}
@@ -89,7 +88,6 @@ class TestStandardV2CreateList:
         assert resp.status_code == 200
         assert resp.json()["name"] == "道路标准"
 
-    @pytest.mark.asyncio
     async def test_create_dup_409(self, client, db_session):
         raw, key = await _key(db_session, "v2_cl_b")
         h = {"X-API-Key": raw}
@@ -105,7 +103,6 @@ class TestStandardV2CreateList:
 class TestStandardV2DetailTree:
     """GET detail 加载完整层级树 + update + delete。"""
 
-    @pytest.mark.asyncio
     async def test_detail_tree(self, client, db_session):
         raw, key = await _key(db_session, "v2_dt_a")
         s = await _seed_standard(db_session, key)
@@ -146,7 +143,6 @@ class TestStandardV2DetailTree:
         assert body["layer_groups"][0]["tables"][0]["table_name"] == "道路面"
         assert len(body["dictionaries"]) == 1
 
-    @pytest.mark.asyncio
     async def test_update_standard(self, client, db_session):
         raw, key = await _key(db_session, "v2_dt_b")
         s = await _seed_standard(db_session, key)
@@ -160,7 +156,6 @@ class TestStandardV2DetailTree:
         assert resp.json()["name"] == "改名"
         assert resp.json()["status"] == "published"
 
-    @pytest.mark.asyncio
     async def test_delete_standard(self, client, db_session):
         raw, key = await _key(db_session, "v2_dt_c")
         s = await _seed_standard(db_session, key)
@@ -170,7 +165,6 @@ class TestStandardV2DetailTree:
         )
         assert resp.status_code == 204
 
-    @pytest.mark.asyncio
     async def test_detail_404_other_scope(self, client, db_session):
         raw, key = await _key(db_session, "v2_dt_d")
         other_raw, other = await _key(db_session, "v2_dt_e")
@@ -187,7 +181,6 @@ class TestStandardV2DetailTree:
 class TestStandardV2Layers:
     """层组 create/update/delete/move + tables 关联。"""
 
-    @pytest.mark.asyncio
     async def test_layer_crud(self, client, db_session):
         raw, key = await _key(db_session, "v2_ly_a")
         s = await _seed_standard(db_session, key)
@@ -243,7 +236,6 @@ class TestStandardV2Layers:
         resp = await client.delete(f"/api/v1/layers/{layer_id}", headers=h)
         assert resp.status_code == 204
 
-    @pytest.mark.asyncio
     async def test_layer_table_flow(self, client, db_session):
         raw, key = await _key(db_session, "v2_ly_b")
         s = await _seed_standard(db_session, key)
@@ -317,7 +309,6 @@ class TestStandardV2Layers:
 class TestStandardV2Dictionaries:
     """字典 + 字典项 + 字段-字典关联。"""
 
-    @pytest.mark.asyncio
     async def test_dictionary_flow(self, client, db_session):
         raw, key = await _key(db_session, "v2_da_a")
         s = await _seed_standard(db_session, key)
@@ -379,7 +370,6 @@ class TestStandardV2Dictionaries:
 class TestStandardV2VersionsAndTemplates:
     """发布/版本/模板/导出（轻量 DB 路径）。"""
 
-    @pytest.mark.asyncio
     async def test_publish_and_versions(self, client, db_session):
         raw, key = await _key(db_session, "v2_pb_a")
         s = await _seed_standard(db_session, key)
@@ -407,7 +397,6 @@ class TestStandardV2VersionsAndTemplates:
         assert resp.json()["version"] == 2
         assert resp.json()["status"] == "published"
 
-    @pytest.mark.asyncio
     async def test_templates(self, client, db_session):
         raw, key = await _key(db_session, "v2_tp_a")
         await db_session.commit()
@@ -418,7 +407,6 @@ class TestStandardV2VersionsAndTemplates:
             )
             assert resp.status_code == 200, f"template/{t} {resp.status_code}"
 
-    @pytest.mark.asyncio
     async def test_version_diff(self, client, db_session):
         from app.models.source_data import StandardVersion
         raw, key = await _key(db_session, "v2_vd_a")
@@ -452,7 +440,6 @@ class TestStandardV2VersionsAndTemplates:
         )
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_versions_404_and_rollback(self, client, db_session):
         from app.models.source_data import StandardVersion
         raw, key = await _key(db_session, "v2_rb_a")
@@ -476,7 +463,6 @@ class TestStandardV2VersionsAndTemplates:
         )
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_qc_summary(self, client, db_session):
         raw, key = await _key(db_session, "v2_qc_a")
         s = await _seed_standard(db_session, key)
@@ -487,7 +473,6 @@ class TestStandardV2VersionsAndTemplates:
         )
         assert resp.status_code == 200
 
-    @pytest.mark.asyncio
     async def test_import_json(self, client, db_session):
         raw, key = await _key(db_session, "v2_im_a")
         await db_session.commit()
@@ -534,7 +519,6 @@ class TestStandardV2VersionsAndTemplates:
 class TestStandardV2TablesExtra:
     """表的 layers 查询 + attach/detach。"""
 
-    @pytest.mark.asyncio
     async def test_table_layers_and_attach(self, client, db_session):
         raw, key = await _key(db_session, "v2_tb_a")
         s = await _seed_standard(db_session, key)
@@ -577,7 +561,6 @@ class TestStandardV2TablesExtra:
 class TestStandardV2DictLinksAndShare:
     """字段-字典关联 + 全局共享 + 表/字段 reorder + 导出。"""
 
-    @pytest.mark.asyncio
     async def test_field_dict_links_and_share(self, client, db_session):
         raw, key = await _key(db_session, "v2_fl_a")
         s = await _seed_standard(db_session, key)
@@ -636,7 +619,6 @@ class TestStandardV2DictLinksAndShare:
         assert resp.status_code == 200
         assert resp.json()["scope"] == "global"
 
-    @pytest.mark.asyncio
     async def test_export_and_reorder(self, client, db_session):
         raw, key = await _key(db_session, "v2_ex_a")
         s = await _seed_standard(db_session, key)

@@ -77,7 +77,6 @@ def _make_geojson(features=None):
 class TestRealGeoJSONUpload:
     """直接上传 GeoJSON → extract_features_from_bytes → write_features_batch → PostGIS。"""
 
-    @pytest.mark.asyncio
     async def test_real_geojson_creates_spatial_features(self, client, api_key_header, db_session):
         """验证：上传真实 GeoJSON 后，StoredFile 创建 + spatial_features 子任务写入。"""
         raw_key = api_key_header["X-API-Key"]
@@ -102,7 +101,6 @@ class TestRealGeoJSONUpload:
         assert sf.feature_count == 2
         assert sf.file_hash  # SHA-256 已填充
 
-    @pytest.mark.asyncio
     async def test_real_geojson_with_standard_id(self, client, api_key_header, db_session):
         """上传时带 standard_id → archive_record.standard_id 回填。"""
         from app.models.data_standard import DataStandard
@@ -138,7 +136,6 @@ class TestRealGeoJSONUpload:
 class TestGeometryTypeMismatch:
     """上传时 layer_group_id 的表要求 LineString，上传 Point → 400 报错。"""
 
-    @pytest.mark.asyncio
     async def test_mismatch_returns_400(self, client, api_key_header, db_session):
         from app.models.data_standard import DataStandard
         from app.models.standard_layer_group import StandardLayerGroup
@@ -179,7 +176,6 @@ class TestGeometryTypeMismatch:
 class TestStandardTableAutoPick:
     """layer_group 有 2 张表（Point + LineString），上传 Point → 匹配 Point 表。"""
 
-    @pytest.mark.asyncio
     async def test_picks_matching_table(self, client, api_key_header, db_session):
         from app.models.data_standard import DataStandard
         from app.models.standard_layer_group import StandardLayerGroup
@@ -228,7 +224,6 @@ class TestStandardTableAutoPick:
 class TestUploadCheck:
     """秒传检查端点：hash 存在返回 exists=True，不存在返回 exists=False。"""
 
-    @pytest.mark.asyncio
     async def test_check_hash_exists(self, client, api_key_header, db_session):
         from app.core.security import hash_api_key
         import hashlib
@@ -261,7 +256,6 @@ class TestUploadCheck:
         assert body["exists"] is True
         assert body["file_id"] == sf.id
 
-    @pytest.mark.asyncio
     async def test_check_hash_not_found(self, client, api_key_header):
         resp = await client.get(
             "/api/v1/data/upload/check?hash=does_not_exist_hash",
@@ -278,7 +272,6 @@ class TestUploadCheck:
 class TestChunkUpload:
     """切片上传三步流程：chunk → chunk-status → merge。"""
 
-    @pytest.mark.asyncio
     async def test_chunk_upload_merge_flow(self, client, api_key_header, db_session):
         upload_id = f"test-upload-{uuid.uuid4().hex[:12]}"
 
@@ -324,7 +317,6 @@ class TestChunkUpload:
         assert data["original_name"] == "chunked_upload.csv"
         assert data["file_format"] == "csv"
 
-    @pytest.mark.asyncio
     async def test_chunk_status_not_found(self, client, api_key_header):
         resp = await client.get(
             "/api/v1/data/upload/chunk-status?upload_id=nonexistent_id",
@@ -333,7 +325,6 @@ class TestChunkUpload:
         assert resp.status_code == 200
         assert resp.json()["status"] == "not_found"
 
-    @pytest.mark.asyncio
     async def test_merge_missing_params_returns_400(self, client, api_key_header):
         resp = await client.post(
             "/api/v1/data/upload/merge",
@@ -342,7 +333,6 @@ class TestChunkUpload:
         )
         assert resp.status_code == 400
 
-    @pytest.mark.asyncio
     async def test_merge_nonexistent_upload_returns_404(self, client, api_key_header):
         resp = await client.post(
             "/api/v1/data/upload/merge",
@@ -359,7 +349,6 @@ class TestChunkUpload:
 class TestOverwriteByName:
     """同名文件再次上传 → 旧记录被 _delete_existing_by_name 删除。"""
 
-    @pytest.mark.asyncio
     async def test_overwrite_deletes_old(self, client, api_key_header, db_session):
         from app.core.security import hash_api_key
 
@@ -407,7 +396,6 @@ class TestOverwriteByName:
 class TestArchiveWithVector:
     """ZIP 包含 .geojson 文件 → classify_extracted_files 分类 → 矢量子文件走 _load_extracted_features_async。"""
 
-    @pytest.mark.asyncio
     async def test_zip_with_geojson_inside(self, client, api_key_header, db_session):
         import zipfile
 
@@ -443,7 +431,6 @@ class TestArchiveWithVector:
         assert len(geojson_sub) >= 1
         assert any(sf.feature_count == 1 for sf in geojson_sub)
 
-    @pytest.mark.asyncio
     async def test_zip_csv_only_no_spatial_subtask(self, client, api_key_header):
         """ZIP 仅含 CSV → tables 分类 → 无空间子任务，extracted_count 匹配。"""
         import zipfile
@@ -471,7 +458,6 @@ class TestArchiveWithVector:
 class TestUploadEdgeCases:
     """边界场景：无文件名、特殊字符、content_type 缺失。"""
 
-    @pytest.mark.asyncio
     async def test_no_filename_returns_422(self, client, api_key_header):
         resp = await client.post(
             "/api/v1/data/upload",
@@ -481,7 +467,6 @@ class TestUploadEdgeCases:
         # FastAPI Form 验证：空文件名返回 422（验证错误），非业务层 400
         assert resp.status_code == 422
 
-    @pytest.mark.asyncio
     async def test_auto_create_standard_with_geometry_type_override(self, client, api_key_header, db_session):
         """auto_create_standard + geometry_type 参数 → 覆盖后端检测值。"""
         csv_content = b"id,name\n1,park\n"
@@ -507,7 +492,6 @@ class TestUploadEdgeCases:
 class TestReindex:
     """POST /data/{file_id}/reindex — 从 file_data 重建空间要素。"""
 
-    @pytest.mark.asyncio
     async def test_reindex_no_file_data_returns_410(self, client, api_key_header, db_session):
         from app.core.security import hash_api_key
 
@@ -533,7 +517,6 @@ class TestReindex:
         )
         assert resp.status_code == 410
 
-    @pytest.mark.asyncio
     async def test_reindex_404_not_found(self, client, api_key_header):
         resp = await client.post(
             "/api/v1/data/nonexistent-id/reindex",
@@ -541,7 +524,6 @@ class TestReindex:
         )
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_reindex_with_file_data(self, client, api_key_header, db_session):
         """有 file_data 的记录 → reindex 成功触发 _load_all_features_to_spatial_async。
 

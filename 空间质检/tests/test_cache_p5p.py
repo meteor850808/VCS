@@ -122,7 +122,6 @@ class TestCached:
     def _wrap(self, **kw):
         return cache.cached(**kw)(self.impl)
 
-    @pytest.mark.asyncio
     async def test_r_none_calls_func(self, monkeypatch):
         """67-68：get_redis 返回 None → 直接执行原函数。"""
         monkeypatch.setattr(cache, "aioredis", None)

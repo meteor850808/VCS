@@ -145,7 +145,6 @@ def _files(field, items):
 
 class TestImportJsonModes:
 
-    @pytest.mark.asyncio
     async def test_json_update_by_name(self, client, db_session):
         raw, key = await _key(db_session, "ie_ju_a")
         h = {"X-API-Key": raw}
@@ -174,7 +173,6 @@ class TestImportJsonModes:
         assert len(rows) >= 1
         assert rows[0].change_log.startswith("JSON 导入更新")
 
-    @pytest.mark.asyncio
     async def test_json_update_by_code_only(self, client, db_session):
         raw, key = await _key(db_session, "ie_ju_b")
         h = {"X-API-Key": raw}
@@ -189,7 +187,6 @@ class TestImportJsonModes:
         assert r.json()["name"] == "新名字"
         assert r.json()["updated"] is True
 
-    @pytest.mark.asyncio
     async def test_json_upsert_creates_when_missing(self, client, db_session):
         raw, _ = await _key(db_session, "ie_ju_c")
         r = await client.post(
@@ -201,7 +198,6 @@ class TestImportJsonModes:
         assert r.status_code == 201
         assert r.json()["updated"] is False
 
-    @pytest.mark.asyncio
     async def test_json_update_not_found_404(self, client, db_session):
         raw, _ = await _key(db_session, "ie_ju_d")
         r = await client.post(
@@ -212,7 +208,6 @@ class TestImportJsonModes:
         )
         assert r.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_json_bad_mode_400(self, client, db_session):
         raw, _ = await _key(db_session, "ie_ju_e")
         r = await client.post(
@@ -224,7 +219,6 @@ class TestImportJsonModes:
         assert r.status_code == 400
         assert "create" in r.json()["detail"]
 
-    @pytest.mark.asyncio
     async def test_json_nested_children(self, client, db_session):
         raw, _ = await _key(db_session, "ie_ju_f")
         payload = {
@@ -261,7 +255,6 @@ class TestImportJsonModes:
         child = next(l for l in layers if l.group_name == "子")
         assert child.parent_id is not None
 
-    @pytest.mark.asyncio
     async def test_json_dict_with_items(self, client, db_session):
         raw, _ = await _key(db_session, "ie_ju_g")
         payload = {
@@ -296,7 +289,6 @@ class TestImportJsonModes:
 
 class TestImportExcel:
 
-    @pytest.mark.asyncio
     async def test_excel_v2_create(self, client, db_session):
         raw, _ = await _key(db_session, "ie_e1_a")
         r = await client.post(
@@ -323,7 +315,6 @@ class TestImportExcel:
         )).scalars().one()
         assert table.geometry_type == "Polygon"
 
-    @pytest.mark.asyncio
     async def test_excel_v2_update(self, client, db_session):
         raw, _ = await _key(db_session, "ie_e1_b")
         h = {"X-API-Key": raw}
@@ -337,7 +328,6 @@ class TestImportExcel:
         assert r2.json()["updated"] is True
         assert r2.json()["version"] >= 1
 
-    @pytest.mark.asyncio
     async def test_excel_v2_edge_branches(self, client, db_session):
         raw, _ = await _key(db_session, "ie_e1_c")
         r = await client.post(
@@ -382,7 +372,6 @@ class TestImportExcel:
         assert len(items) == 2
         assert any(i.item_name == "B" for i in items)  # item_name 回退 item_code
 
-    @pytest.mark.asyncio
     async def test_excel_v2_409_duplicate(self, client, db_session):
         raw, _ = await _key(db_session, "ie_e1_d")
         h = {"X-API-Key": raw}
@@ -394,7 +383,6 @@ class TestImportExcel:
                                files={"file": ("b.xlsx", _v2_xlsx("撞名标准", "DUPE"), XLSX_CT)})
         assert r2.status_code == 409
 
-    @pytest.mark.asyncio
     async def test_excel_flat_create(self, client, db_session):
         raw, _ = await _key(db_session, "ie_e2_a")
         r = await client.post(
@@ -411,7 +399,6 @@ class TestImportExcel:
         std = (await db_session.get(DataStandard, body["standard_id"]))
         assert std.file_name == "old.xlsx"
 
-    @pytest.mark.asyncio
     async def test_excel_flat_update(self, client, db_session):
         raw, _ = await _key(db_session, "ie_e2_b")
         h = {"X-API-Key": raw}
@@ -425,7 +412,6 @@ class TestImportExcel:
         assert r2.json()["updated"] is True
         assert r2.json()["version"] >= 1
 
-    @pytest.mark.asyncio
     async def test_excel_flat_409(self, client, db_session):
         raw, _ = await _key(db_session, "ie_e2_c")
         h = {"X-API-Key": raw}
@@ -435,7 +421,6 @@ class TestImportExcel:
                                   files={"file": (f"f{i}.xlsx", _flat_xlsx_bytes(), XLSX_CT)})
         assert r.status_code == 409
 
-    @pytest.mark.asyncio
     async def test_excel_bad_mode(self, client, db_session):
         raw, _ = await _key(db_session, "ie_e3_a")
         r = await client.post("/api/v1/data-standards-v2/import/excel",
@@ -444,7 +429,6 @@ class TestImportExcel:
                               files={"file": ("a.xlsx", _v2_xlsx(), XLSX_CT)})
         assert r.status_code == 400
 
-    @pytest.mark.asyncio
     async def test_excel_bad_extension(self, client, db_session):
         raw, _ = await _key(db_session, "ie_e3_b")
         r = await client.post("/api/v1/data-standards-v2/import/excel",
@@ -453,7 +437,6 @@ class TestImportExcel:
                               files={"file": ("a.txt", b"x", "text/plain")})
         assert r.status_code == 400
 
-    @pytest.mark.asyncio
     async def test_excel_xls_rejected(self, client, db_session):
         raw, _ = await _key(db_session, "ie_e3_c")
         r = await client.post("/api/v1/data-standards-v2/import/excel",
@@ -463,7 +446,6 @@ class TestImportExcel:
         assert r.status_code == 400
         assert "xlsx" in r.json()["detail"]
 
-    @pytest.mark.asyncio
     async def test_excel_no_valid_sheets(self, client, db_session):
         raw, _ = await _key(db_session, "ie_e3_d")
         r = await client.post("/api/v1/data-standards-v2/import/excel",
@@ -480,7 +462,6 @@ class TestImportExcel:
 
 class TestImportCsv:
 
-    @pytest.mark.asyncio
     async def test_csv_create_with_skip(self, client, db_session):
         raw, _ = await _key(db_session, "ie_c1_a")
         csv_bytes = "col1,col2,col3\na,b,c\n1,2,3\n".encode("utf-8")
@@ -506,7 +487,6 @@ class TestImportCsv:
         )).scalars().one()
         assert table.table_type == "attribute"
 
-    @pytest.mark.asyncio
     async def test_csv_update(self, client, db_session):
         raw, _ = await _key(db_session, "ie_c1_b")
         h = {"X-API-Key": raw}
@@ -522,7 +502,6 @@ class TestImportCsv:
         assert body["updated"] is True
         assert body["version"] >= 1
 
-    @pytest.mark.asyncio
     async def test_csv_409(self, client, db_session):
         raw, _ = await _key(db_session, "ie_c1_c")
         h = {"X-API-Key": raw}
@@ -533,7 +512,6 @@ class TestImportCsv:
                                   files=[("files", (f"f{i}.csv", csv_bytes, "text/csv"))])
         assert r.status_code == 409
 
-    @pytest.mark.asyncio
     async def test_csv_bad_mode(self, client, db_session):
         raw, _ = await _key(db_session, "ie_c1_d")
         r = await client.post("/api/v1/data-standards-v2/import/csv",
@@ -542,7 +520,6 @@ class TestImportCsv:
                               files=[("files", ("a.csv", b"x\n", "text/csv"))])
         assert r.status_code == 400
 
-    @pytest.mark.asyncio
     async def test_csv_empty_and_only_skips(self, client, db_session):
         raw, _ = await _key(db_session, "ie_c1_e")
         r = await client.post(
@@ -566,14 +543,12 @@ class TestImportCsv:
 
 class TestTemplatesAndExport:
 
-    @pytest.mark.asyncio
     async def test_download_excel_template(self, client):
         r = await client.get("/api/v1/data-standards-v2/template/excel")
         assert r.status_code == 200
         assert r.content[:2] == b"PK"
         assert "standard_template.xlsx" in r.headers["content-disposition"]
 
-    @pytest.mark.asyncio
     async def test_download_csv_template(self, client):
         r = await client.get("/api/v1/data-standards-v2/template/csv")
         assert r.status_code == 200
@@ -581,7 +556,6 @@ class TestTemplatesAndExport:
         with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
             assert "控制点.csv" in zf.namelist()
 
-    @pytest.mark.asyncio
     async def test_export_excel_full(self, client, db_session):
         raw, _ = await _key(db_session, "ie_x1_a")
         r = await client.post(
@@ -613,7 +587,6 @@ class TestTemplatesAndExport:
         assert r2.headers["content-type"].startswith(
             "application/vnd.openxmlformats")
 
-    @pytest.mark.asyncio
     async def test_export_not_found(self, client, db_session):
         raw, _ = await _key(db_session, "ie_x1_b")
         r = await client.post(
@@ -622,7 +595,6 @@ class TestTemplatesAndExport:
         )
         assert r.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_export_foreign_owner(self, client, db_session):
         raw_a, ka = await _key(db_session, "ie_x1_c")
         raw_b, _ = await _key(db_session, "ie_x1_c2")
@@ -634,7 +606,6 @@ class TestTemplatesAndExport:
                                headers={"X-API-Key": raw_b})
         assert r2.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_export_bad_format(self, client, db_session):
         raw, _ = await _key(db_session, "ie_x1_d")
         r = await client.post("/api/v1/data-standards-v2/import/json",
@@ -668,7 +639,6 @@ class TestAutoCreateTable:
             files.append(sf)
         return std, files
 
-    @pytest.mark.asyncio
     async def test_auto_create_ok(self, client, db_session):
         raw, key = await _key(db_session, "ie_au_a")
         std, [sf] = await self._seed_std_and_files(db_session, key)
@@ -684,7 +654,6 @@ class TestAutoCreateTable:
         assert body["table_name"] == "测试表"
         assert body["layer_group_name"] == "地块"  # 默认取文件名 stem
 
-    @pytest.mark.asyncio
     async def test_auto_create_file_not_found(self, client, db_session):
         raw, _ = await _key(db_session, "ie_au_b")
         r = await client.post(
@@ -694,7 +663,6 @@ class TestAutoCreateTable:
         )
         assert r.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_auto_create_no_schema(self, client, db_session):
         raw, key = await _key(db_session, "ie_au_c")
         std = DataStandard(id=str(uuid.uuid4()), api_key_id=key.id, name="无结构标准")
@@ -711,7 +679,6 @@ class TestAutoCreateTable:
         assert r.status_code == 400
         assert "field_schema" in r.json()["detail"]
 
-    @pytest.mark.asyncio
     async def test_auto_create_value_error(self, client, db_session):
         raw, key = await _key(db_session, "ie_au_d")
         std, [sf] = await self._seed_std_and_files(db_session, key)
@@ -728,7 +695,6 @@ class TestAutoCreateTable:
         assert r.status_code == 400
         assert "几何类型不受支持" in r.json()["detail"]
 
-    @pytest.mark.asyncio
     async def test_auto_create_foreign_owner(self, client, db_session):
         raw_a, key_a = await _key(db_session, "ie_au_e")
         raw_b, _ = await _key(db_session, "ie_au_e2")
@@ -754,7 +720,6 @@ class TestAutoCreateTable:
 
 class TestHelpersDirect:
 
-    @pytest.mark.asyncio
     async def test_import_version_snapshot_with_extra_diff(self, db_session):
         from app.core.auth_context import AuthContext
         raw, key = await _key(db_session, "ie_hl_a")

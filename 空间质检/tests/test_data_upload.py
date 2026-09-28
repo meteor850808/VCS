@@ -55,7 +55,6 @@ def _disable_rate_limit():
 class TestUploadCSV:
     """CSV 上传走 _populate_table_schema（纯 csv 模块）。"""
 
-    @pytest.mark.asyncio
     async def test_upload_csv_creates_record(self, client, api_key_header, db_session):
         csv_content = b"name,value\ntest_a,1\ntest_b,2\n"
         resp = await client.post(
@@ -73,7 +72,6 @@ class TestUploadCSV:
         assert sf is not None
         assert sf.file_hash  # hash 应被填充
 
-    @pytest.mark.asyncio
     async def test_upload_csv_with_description(self, client, api_key_header, db_session):
         csv_content = b"id,name\n1,alice\n"
         resp = await client.post(
@@ -94,7 +92,6 @@ class TestUploadCSV:
 class TestUploadGeoJSON:
     """GeoJSON 上传走 _detect_and_populate + _load_all_features_to_spatial_async。"""
 
-    @pytest.mark.asyncio
     async def test_upload_geojson_with_mocked_loader(self, client, api_key_header, db_session):
         geojson = json.dumps({
             "type": "FeatureCollection",
@@ -131,7 +128,6 @@ class TestUploadGeoJSON:
 class TestUploadArchive:
     """ZIP 上传走 extract_archive → 分类 → 逐文件处理。"""
 
-    @pytest.mark.asyncio
     async def test_upload_empty_zip(self, client, api_key_header):
         """空 ZIP → 提取 0 个文件，仍创建记录。"""
         import zipfile
@@ -150,7 +146,6 @@ class TestUploadArchive:
         data = resp.json()
         assert data["data_type"] == "archive"
 
-    @pytest.mark.asyncio
     async def test_upload_zip_with_csv_inside(self, client, api_key_header):
         """ZIP 包含 CSV → 解压后走 CSV 检测路径。"""
         import zipfile
@@ -175,7 +170,6 @@ class TestUploadArchive:
 class TestUploadErrors:
     """上传参数校验错误路径。"""
 
-    @pytest.mark.asyncio
     async def test_upload_empty_file(self, client, api_key_header):
         resp = await client.post(
             "/api/v1/data/upload",
@@ -185,7 +179,6 @@ class TestUploadErrors:
         assert resp.status_code == 400
         assert "空" in resp.json()["detail"]
 
-    @pytest.mark.asyncio
     async def test_upload_dedup_returns_existing(self, client, api_key_header, db_session):
         """同哈希文件二次上传 → 秒传返回已有记录。"""
         csv_content = b"x,y\n1,2\n"
@@ -215,7 +208,6 @@ class TestUploadErrors:
 class TestUploadAutoCreateStandard:
     """上传时 auto_create_standard=True → 自动创建标准+层组+表。"""
 
-    @pytest.mark.asyncio
     async def test_auto_create_standard_from_csv(self, client, api_key_header, db_session):
         csv_content = b"id,name,val\n1,road,10\n2,building,20\n"
         resp = await client.post(
@@ -240,7 +232,6 @@ class TestUploadAutoCreateStandard:
 class TestUploadLinkLayerGroup:
     """上传时指定 layer_group_id + standard_id → 关联已有标准。"""
 
-    @pytest.mark.asyncio
     async def test_link_to_existing_layer_group(self, client, api_key_header, db_session):
         from app.models.data_standard import DataStandard
         from app.models.standard_layer_group import StandardLayerGroup

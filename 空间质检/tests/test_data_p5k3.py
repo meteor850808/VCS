@@ -147,7 +147,6 @@ def _fake_stats(stored_file_id: str, written: int = 3) -> dict:
 
 class TestUploadZipBranches:
 
-    @pytest.mark.asyncio
     async def test_upload_zip_gdb_shp_companion_table(self, client, db_session, monkeypatch, tmp_path):
         """ZIP 全类型 → gdb 组/伴生无主 SHP/tables/矢量 gather，201 + 子行落库。"""
         key_id, raw = await _key_id(db_session, "zipgdb")
@@ -197,7 +196,6 @@ class TestUploadZipBranches:
         assert all(r.file_data is None for r in gdb_rows)
         assert any(r.layer_name == "roads" for r in gdb_rows)
 
-    @pytest.mark.asyncio
     async def test_upload_zip_gdb_agg_failure_non_blocking(self, client, db_session, monkeypatch, tmp_path):
         """子文件 agg 逐条 SAVEPOINT 失败 → 上传仍 201（1304-1305）。"""
         key_id, raw = await _key_id(db_session, "zipaggg")
@@ -222,7 +220,6 @@ class TestUploadZipBranches:
         assert resp.status_code == 201, resp.text
         assert resp.json()["extracted_count"] >= 3
 
-    @pytest.mark.asyncio
     async def test_upload_zip_gdb_cleanup_failure_warns(self, client, db_session, monkeypatch, tmp_path):
         """GDB 临时目录清理 rmtree 失败 → warning 不拖垮（1264-1265）。"""
         key_id, raw = await _key_id(db_session, "zipcln")
@@ -243,7 +240,6 @@ class TestUploadZipBranches:
             )
         assert resp.status_code == 201, resp.text
 
-    @pytest.mark.asyncio
     async def test_upload_zip_gdb_no_layers_skipped(self, client, db_session, monkeypatch, tmp_path):
         """prepare_gdb 空 layers → _handle_gdb_group 直接返回（1915-1921）。"""
         key_id, raw = await _key_id(db_session, "zipnog")
@@ -262,7 +258,6 @@ class TestUploadZipBranches:
 
 class TestMergeZipBranches:
 
-    @pytest.mark.asyncio
     async def test_merge_zip_gdb_and_companion_continue(self, client, db_session, monkeypatch, tmp_path):
         """merge_chunks ZIP：GDB 组 detail + 无主 SHP continue（1143-1164）。"""
         upload_id = uuid.uuid4().hex
@@ -298,7 +293,6 @@ class TestMergeZipBranches:
 
 class TestGdbLoaderUnit:
 
-    @pytest.mark.asyncio
     async def test_load_gdb_layer_async_forwards(self, monkeypatch):
         """_load_gdb_layer_async → to_thread(_sync_load_gdb_layer)（2033-2035）。"""
         def _fake_sync(*a, **k):
@@ -308,7 +302,6 @@ class TestGdbLoaderUnit:
             "sf-1", "/tmp/x.gdb", "roads", "key-1", srid=4326)
         assert stats["written"] == 7
 
-    @pytest.mark.asyncio
     async def test_sync_load_gdb_layer_happy(self, monkeypatch):
         """GDB 同步 loader happy：写入 2 要素、无坐标域告警（1994-2014）。"""
         monkeypatch.setattr(data_module, "SyncSessionLocal",
@@ -323,7 +316,6 @@ class TestGdbLoaderUnit:
         assert stats["written"] == 2
         assert "crs_warning" not in stats
 
-    @pytest.mark.asyncio
     async def test_sync_load_gdb_layer_crs_warn(self, monkeypatch):
         """坐标域校验返回非空 → crs_warning 记录（2011-2013）。"""
         monkeypatch.setattr(data_module, "SyncSessionLocal",
@@ -337,7 +329,6 @@ class TestGdbLoaderUnit:
         stats = data_module._sync_load_gdb_layer("sf-1", "/tmp/x.gdb", "roads", "key-1", srid=4326)
         assert stats["crs_warning"] == "坐标超限告警"
 
-    @pytest.mark.asyncio
     async def test_sync_load_gdb_layer_except(self, monkeypatch):
         """batch 写入抛错 → stats.error 兜底（2015-2017）。"""
         monkeypatch.setattr(data_module, "SyncSessionLocal",
@@ -348,7 +339,6 @@ class TestGdbLoaderUnit:
         stats = data_module._sync_load_gdb_layer("sf-1", "/tmp/x.gdb", "roads", "key-1", srid=4326)
         assert stats["error"] is not None
 
-    @pytest.mark.asyncio
     async def test_collect_sub_task_results_states(self):
         """gather 结果归并：dict ok / dict error / Exception（2044-2052）。"""
         results = [
@@ -370,7 +360,6 @@ class TestExtractedLoaders:
 
     _FEAT = [{"geometry": {"type": "Point", "coordinates": [1, 2]}, "properties": {}}]
 
-    @pytest.mark.asyncio
     async def test_load_extracted_happy(self, monkeypatch):
         """矢量子文件展开 happy：geometry_type 归一化 + 写入（2065-2086）。"""
         monkeypatch.setattr(data_module, "AsyncSessionLocal", _TestSession)
@@ -382,7 +371,6 @@ class TestExtractedLoaders:
         assert stats["written"] == 3
         assert stats["geometry_type"] == "Point"
 
-    @pytest.mark.asyncio
     async def test_load_extracted_crs_warn(self, monkeypatch):
         """坐标域告警 → stats.crs_warning（2084-2086）。"""
         monkeypatch.setattr(data_module, "AsyncSessionLocal", _TestSession)
@@ -393,13 +381,11 @@ class TestExtractedLoaders:
         stats = await data_module._load_extracted_features_async("sf-1", "x.geojson", b"{}", "owner-1", srid=4326)
         assert stats["crs_warning"] == "extent 警告"
 
-    @pytest.mark.asyncio
     async def test_load_extracted_not_vector(self, monkeypatch):
         """非矢量扩展名 → 直接空统计（2063-2064）。"""
         stats = await data_module._load_extracted_features_async("sf-1", "x.txt", b"hi", "owner-1", srid=4326)
         assert stats["written"] == 0
 
-    @pytest.mark.asyncio
     async def test_load_extracted_except(self, monkeypatch):
         """提取抛错 → stats.error 兜底（2087-2089）。"""
         monkeypatch.setattr(data_module, "AsyncSessionLocal", _TestSession)
@@ -408,7 +394,6 @@ class TestExtractedLoaders:
         stats = await data_module._load_extracted_features_async("sf-1", "x.geojson", b"{}", "owner-1", srid=4326)
         assert stats["error"] is not None
 
-    @pytest.mark.asyncio
     async def test_load_shp_group_happy(self, monkeypatch, tmp_path):
         """SHP 组：真实临时目录写入 + Fiona 提取 mock（2118-2161）。"""
         monkeypatch.setattr(data_module, "AsyncSessionLocal", _TestSession)
@@ -423,7 +408,6 @@ class TestExtractedLoaders:
         assert stats["written"] == 2
         assert stats["geometry_type"] == "Point"
 
-    @pytest.mark.asyncio
     async def test_load_shp_group_crs_warn(self, monkeypatch):
         """SHP 组坐标域告警（2158-2161）。"""
         monkeypatch.setattr(data_module, "AsyncSessionLocal", _TestSession)
@@ -435,7 +419,6 @@ class TestExtractedLoaders:
             "sf-1", "roads.shp", b"shp", {}, "owner-1", srid=4326)
         assert stats["crs_warning"] == "warn"
 
-    @pytest.mark.asyncio
     async def test_load_shp_group_except(self, monkeypatch):
         """SHP 组提取抛错 → except 兜底 + 临时目录清理（2162-2171）。"""
         monkeypatch.setattr(data_module, "AsyncSessionLocal", _TestSession)
@@ -452,7 +435,6 @@ class TestExtractedLoaders:
 
 class TestHandleGdbGroupUnit:
 
-    @pytest.mark.asyncio
     async def test_handle_gdb_group_no_layers(self, db_session, monkeypatch, tmp_path):
         """无 layers → 立即返回空结果（1915-1921）。"""
         key_id, _ = await _key_id(db_session, "gdbskip")
@@ -471,7 +453,6 @@ class TestHandleGdbGroupUnit:
         assert not details and not sub_tasks
         assert tmp is None
 
-    @pytest.mark.asyncio
     async def test_handle_gdb_group_happy(self, db_session, monkeypatch, tmp_path):
         """2 层 GDB → 子行落库 + 均摊大小 + sub_tasks（1933-1969）。"""
         key_id, _ = await _key_id(db_session, "gdbunit")
@@ -512,7 +493,6 @@ class TestHandleGdbGroupUnit:
 
 class TestP5k3Tail:
 
-    @pytest.mark.asyncio
     async def test_upload_zip_shp_main(self, client, db_session):
         """upload_file ZIP 带 .shp 主文件 → SHP StoredFile + detail（677-704）。"""
         key_id, raw = await _key_id(db_session, "shpmain")
@@ -535,7 +515,6 @@ class TestP5k3Tail:
         assert ("SHP", "ok", 5) in statuses
         assert body["extracted_count"] >= 1
 
-    @pytest.mark.asyncio
     async def test_upload_single_agg_failure_non_blocking(self, client, db_session, monkeypatch):
         """非压缩上传：aggregate_layer_stats 失败 → 仅告警不报错（785-786）。"""
         key_id, raw = await _key_id(db_session, "aggfail")
@@ -549,7 +528,6 @@ class TestP5k3Tail:
         assert resp.status_code == 201, resp.text
         assert resp.json()["feature_count"] >= 1
 
-    @pytest.mark.asyncio
     async def test_merge_zip_shp_and_vector(self, client, db_session):
         """merge_chunks：SHP 主文件 + 矢量文件 gather + 回填（1165-1223/1293-1296）。"""
         upload_id = uuid.uuid4().hex
@@ -577,7 +555,6 @@ class TestP5k3Tail:
         assert ("SHP", "ok", 5) in statuses
         assert ("GEOJSON", "ok", 2) in statuses
 
-    @pytest.mark.asyncio
     async def test_merge_zip_tables_only_no_sub_tasks(self, client, db_session):
         """merge_chunks：仅表格 → 无 sub_tasks/无 load_errors 分支（1255-1256）。"""
         upload_id = uuid.uuid4().hex
@@ -592,7 +569,6 @@ class TestP5k3Tail:
         statuses = {(d["type"], d["status"]) for d in (resp.json()["extraction_details"] or [])}
         assert ("CSV", "table_only") in statuses
 
-    @pytest.mark.asyncio
     async def test_handle_gdb_group_no_path_cleanup(self, db_session, monkeypatch, tmp_path):
         """_handle_gdb_group：无可用 gdb_path 但有 tmp_dir → 清理兜底（1916-1920）。"""
         key_id, _ = await _key_id(db_session, "gdbnopath")
@@ -615,7 +591,6 @@ class TestP5k3Tail:
         assert not details and not sub_tasks
         assert tmp is None
 
-    @pytest.mark.asyncio
     async def test_reindex_forbidden_other_owner(self, client, db_session):
         """reindex：非属主 key → 403（2284）。"""
         key_id, raw = await _key_id(db_session, "reidxowner")
@@ -631,7 +606,6 @@ class TestP5k3Tail:
             f"/api/v1/data/{sf_id}/reindex", headers={"X-API-Key": other_raw})
         assert resp2.status_code == 403
 
-    @pytest.mark.asyncio
     async def test_load_mdb_empty_and_crs_warn(self, monkeypatch):
         """_load_mdb_features_async：空 features 早退 + crs_warning 记录（2242-2266）。"""
         monkeypatch.setattr(data_module, "AsyncSessionLocal", _TestSession)
@@ -647,7 +621,6 @@ class TestP5k3Tail:
         assert stats2["written"] == 3
         assert stats2["crs_warning"] == "MDB 坐标域告警"
 
-    @pytest.mark.asyncio
     async def test_load_mdb_except(self, monkeypatch):
         """_load_mdb_features_async：batch 写入抛错 → stats.error 兜底（2267-2269）。"""
         monkeypatch.setattr(data_module, "AsyncSessionLocal", _TestSession)
@@ -657,7 +630,6 @@ class TestP5k3Tail:
             "sf-mdb", "tbl", [{"geometry": {"type": "Point", "coordinates": [1, 2]}}], "key-1")
         assert stats["error"] is not None
 
-    @pytest.mark.asyncio
     async def test_load_all_features_crs_warn(self, monkeypatch):
         """_load_all_features_to_spatial_async：几何入库 + 坐标域告警 → crs_warning（2213-2216）。"""
         monkeypatch.setattr(data_module, "AsyncSessionLocal", _TestSession)

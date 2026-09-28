@@ -61,14 +61,12 @@ def _mk_report(**overrides):
 # ── _fetch_violation_geometry ────────────────────────────────────────────────
 
 class TestFetchViolationGeometry:
-    @pytest.mark.asyncio
     async def test_empty_indices_early_return(self):
         db = _FakeDB()
         result = await _fetch_violation_geometry(db, "file-1", [])
         assert result == {}
         assert db.executed == []  # 未发出任何查询
 
-    @pytest.mark.asyncio
     async def test_fetches_geojson_dicts(self):
         db = _FakeDB([
             (1, '{"type": "Point", "coordinates": [1, 2]}'),
@@ -79,19 +77,16 @@ class TestFetchViolationGeometry:
         assert result[2] == {"type": "Point", "coordinates": [3, 4]}
         assert len(db.executed) == 3  # point/line/polygon 三张表都查
 
-    @pytest.mark.asyncio
     async def test_invalid_json_becomes_none(self):
         db = _FakeDB([(1, "not-json")])
         result = await _fetch_violation_geometry(db, "file-1", [1])
         assert result == {1: None}
 
-    @pytest.mark.asyncio
     async def test_null_geojson_skipped(self):
         db = _FakeDB([(1, None), (2, "")])
         result = await _fetch_violation_geometry(db, "file-1", [1, 2])
         assert result == {}
 
-    @pytest.mark.asyncio
     async def test_first_winner_across_tables(self):
         # polygon 表先返回 idx=5，line 表再返回 idx=5 时保留首次
         db = _FakeDB(callable_rows=lambda q: [
@@ -101,13 +96,11 @@ class TestFetchViolationGeometry:
         assert result[5]["type"] == "Polygon"
         assert len(db.executed) == 3
 
-    @pytest.mark.asyncio
     async def test_geo_json_parse_error_typeerror(self):
         db = _FakeDB([(1, 123)])  # 非 str/bytes → json.loads 抛 TypeError
         result = await _fetch_violation_geometry(db, "file-1", [1])
         assert result == {1: None}
 
-    @pytest.mark.asyncio
     async def test_api_key_filter_applied(self):
         db = _FakeDB([(1, '{"type": "Point"}')])
         await _fetch_violation_geometry(db, "file-1", [1], api_key_id="key-9")
@@ -126,7 +119,6 @@ class TestFetchViolationGeometry:
             assert "api_key_id" in c
             assert "'key-9'" in str(c)
 
-    @pytest.mark.asyncio
     async def test_empty_api_key_no_filter(self):
         db = _FakeDB([(1, '{"type": "Point"}')])
         await _fetch_violation_geometry(db, "file-1", [1], api_key_id="")
@@ -137,7 +129,6 @@ class TestFetchViolationGeometry:
 # ── export_violations_geojson ────────────────────────────────────────────────
 
 class TestExportViolationsGeojson:
-    @pytest.mark.asyncio
     async def test_empty_report_collection(self):
         report = _mk_report()
         out = await export_violations_geojson(report, db=None)
@@ -148,7 +139,6 @@ class TestExportViolationsGeojson:
         assert data["metadata"]["total_features"] == 0
         assert data["metadata"]["with_geometry"] == 0
 
-    @pytest.mark.asyncio
     async def test_topo_violations_with_indices(self):
         report = _mk_report(topology_violations=[
             {"rule_code": "T01", "rule_name": "空几何", "severity": "error",
@@ -168,7 +158,6 @@ class TestExportViolationsGeojson:
         assert f2["geometry"]["coordinates"] == [1, 1]
         assert data["metadata"]["with_geometry"] == 2
 
-    @pytest.mark.asyncio
     async def test_topo_violation_no_indices_summary_feature(self):
         report = _mk_report(topology_violations=[
             {"rule_code": "T03", "rule_name": "极大面", "severity": "warning",
@@ -182,7 +171,6 @@ class TestExportViolationsGeojson:
         assert f["properties"]["failed_count"] == 5
         assert f["properties"]["violation_type"] == "topology_极大面"
 
-    @pytest.mark.asyncio
     async def test_attr_violations_with_samples(self):
         report = _mk_report(constraint_violations=[
             {"rule_code": "A01", "rule_name": "字段为空", "severity": "error",
@@ -203,7 +191,6 @@ class TestExportViolationsGeojson:
         assert f10["properties"]["field"] == "name"
         assert f10["properties"]["sample_value"] is None
 
-    @pytest.mark.asyncio
     async def test_attr_violation_no_samples_summary(self):
         report = _mk_report(constraint_violations=[
             {"rule_code": "A02", "rule_name": "超限", "severity": "warning",
@@ -217,7 +204,6 @@ class TestExportViolationsGeojson:
         assert f["properties"]["failed_count"] == 2
         assert f["geometry"] is None
 
-    @pytest.mark.asyncio
     async def test_legacy_issues_exported(self):
         report = _mk_report(issues=[
             {"issue_type": "geometry_error", "severity": "error",
@@ -231,7 +217,6 @@ class TestExportViolationsGeojson:
         assert f["properties"]["affected_count"] == 4
         assert f["geometry"] is None
 
-    @pytest.mark.asyncio
     async def test_legacy_issue_samples_indices_collected_for_geometry(self):
         # 旧版 issues 的 samples.feature_index 也进入 all_indices → 触发几何批量查询
         report = _mk_report(issues=[
@@ -246,7 +231,6 @@ class TestExportViolationsGeojson:
         data = json.loads(out)
         assert data["metadata"]["total_features"] == 1  # 旧版 issues 只出汇总 Feature
 
-    @pytest.mark.asyncio
     async def test_non_dict_and_non_int_skipped(self):
         report = _mk_report(
             topology_violations=["not-dict", None, {"feature_indices": ["9", 3.5]}],
@@ -259,7 +243,6 @@ class TestExportViolationsGeojson:
         types = sorted(f["properties"]["violation_type"] for f in data["features"])
         assert types == ["attribute_", "topology_unknown"]
 
-    @pytest.mark.asyncio
     async def test_geometry_fetch_exception_logged_and_continues(self):
         class _BoomDB(_FakeDB):
             async def execute(self, q):
@@ -275,7 +258,6 @@ class TestExportViolationsGeojson:
         assert all(f["geometry"] is None for f in data["features"])
         assert data["metadata"]["with_geometry"] == 0
 
-    @pytest.mark.asyncio
     async def test_duplicate_sample_indices_deduped(self):
         report = _mk_report(constraint_violations=[
             {"rule_code": "A01", "rule_name": "空",
@@ -288,7 +270,6 @@ class TestExportViolationsGeojson:
         assert len(data["features"]) == 1
         assert data["features"][0]["properties"]["feature_index"] == 3
 
-    @pytest.mark.asyncio
     async def test_attr_rules_share_field_name_and_layer(self):
         report = _mk_report(constraint_violations=[
             {"rule_code": "X", "rule_name": "Y", "severity": "warning",

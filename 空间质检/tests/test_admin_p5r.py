@@ -46,12 +46,10 @@ async def _make_group(db_session, name="g-1", desc="gd"):
 # ══════════════════════════════════════════════════════════════════════════
 
 class TestCreateApiKey:
-    @pytest.mark.asyncio
     async def test_unauthorized_403(self, client):
         resp = await client.post("/api/v1/admin/apikeys", json={"name": "x"})
         assert resp.status_code == 403
 
-    @pytest.mark.asyncio
     async def test_ok(self, client, admin_init_header, db_session):
         resp = await client.post(
             "/api/v1/admin/apikeys",
@@ -63,7 +61,6 @@ class TestCreateApiKey:
         assert data["name"] == "ak-ok" and data["api_key"].startswith("vcs_")
         assert "仅显示一次" in data["message"]
 
-    @pytest.mark.asyncio
     async def test_with_group(self, client, admin_init_header, db_session):
         g = await _make_group(db_session, name="wg")
         resp = await client.post(
@@ -74,7 +71,6 @@ class TestCreateApiKey:
         assert resp.status_code == 201
         assert resp.json()["name"] == "ak-g"
 
-    @pytest.mark.asyncio
     async def test_group_404(self, client, admin_init_header, db_session):
         resp = await client.post(
             "/api/v1/admin/apikeys",
@@ -86,7 +82,6 @@ class TestCreateApiKey:
 
 
 class TestListApiKeys:
-    @pytest.mark.asyncio
     async def test_with_group_name(self, client, admin_init_header, db_session):
         g = await _make_group(db_session, name="lg")
         k = await _make_key(db_session, name="lk", group_id=g.id)
@@ -103,13 +98,11 @@ class TestListApiKeys:
 
 
 class TestRevokeApiKey:
-    @pytest.mark.asyncio
     async def test_404(self, client, admin_init_header, db_session):
         resp = await client.delete("/api/v1/admin/apikeys/nope",
                                    headers=admin_init_header)
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_ok_soft_delete(self, client, admin_init_header, db_session):
         from app.models.api_key import ApiKey
         from sqlalchemy import select
@@ -124,13 +117,11 @@ class TestRevokeApiKey:
 
 
 class TestActivateApiKey:
-    @pytest.mark.asyncio
     async def test_404(self, client, admin_init_header):
         resp = await client.put("/api/v1/admin/apikeys/nope/activate",
                                 headers=admin_init_header)
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_ok(self, client, admin_init_header, db_session):
         k = await _make_key(db_session, name="act", active=False)
         resp = await client.put(f"/api/v1/admin/apikeys/{k.id}/activate",
@@ -140,13 +131,11 @@ class TestActivateApiKey:
 
 
 class TestRegenerateApiKey:
-    @pytest.mark.asyncio
     async def test_404(self, client, admin_init_header):
         resp = await client.post("/api/v1/admin/apikeys/nope/regenerate",
                                  headers=admin_init_header)
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_ok(self, client, admin_init_header, db_session):
         k = await _make_key(db_session, name="reg")
         old_hash = k.key_hash
@@ -166,13 +155,11 @@ class TestRegenerateApiKey:
 
 
 class TestHardDeleteApiKey:
-    @pytest.mark.asyncio
     async def test_404(self, client, admin_init_header):
         resp = await client.delete("/api/v1/admin/apikeys/nope/hard",
                                    headers=admin_init_header)
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_ok(self, client, admin_init_header, db_session):
         from app.models.api_key import ApiKey
         from sqlalchemy import select
@@ -186,13 +173,11 @@ class TestHardDeleteApiKey:
 
 
 class TestSetKeyGroup:
-    @pytest.mark.asyncio
     async def test_key_404(self, client, admin_init_header):
         resp = await client.put("/api/v1/admin/apikeys/nope/group",
                                 headers=admin_init_header, json={"group_id": None})
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_group_404(self, client, admin_init_header, db_session):
         k = await _make_key(db_session, name="skg")
         resp = await client.put(f"/api/v1/admin/apikeys/{k.id}/group",
@@ -200,7 +185,6 @@ class TestSetKeyGroup:
                                 json={"group_id": "no-such"})
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_assign(self, client, admin_init_header, db_session):
         g = await _make_group(db_session, name="skg-g")
         k = await _make_key(db_session, name="skg-k")
@@ -210,7 +194,6 @@ class TestSetKeyGroup:
         assert resp.status_code == 200
         assert resp.json()["group_id"] == g.id
 
-    @pytest.mark.asyncio
     async def test_unassign(self, client, admin_init_header, db_session):
         g = await _make_group(db_session, name="skg-u")
         k = await _make_key(db_session, name="skg-uk", group_id=g.id)
@@ -226,7 +209,6 @@ class TestSetKeyGroup:
 # ══════════════════════════════════════════════════════════════════════════
 
 class TestCreateGroup:
-    @pytest.mark.asyncio
     async def test_ok(self, client, admin_init_header, db_session):
         resp = await client.post("/api/v1/admin/groups",
                                  headers=admin_init_header,
@@ -235,7 +217,6 @@ class TestCreateGroup:
         data = resp.json()
         assert data["name"] == "cg" and data["api_keys"] == []
 
-    @pytest.mark.asyncio
     async def test_409(self, client, admin_init_header, db_session):
         await _make_group(db_session, name="dup")
         resp = await client.post("/api/v1/admin/groups",
@@ -246,7 +227,6 @@ class TestCreateGroup:
 
 
 class TestListGroups:
-    @pytest.mark.asyncio
     async def test_member_count(self, client, admin_init_header, db_session):
         g = await _make_group(db_session, name="lg-cnt")
         await _make_key(db_session, name="cnt-1", group_id=g.id)
@@ -264,13 +244,11 @@ class TestListGroups:
 
 
 class TestGetGroup:
-    @pytest.mark.asyncio
     async def test_404(self, client, admin_init_header):
         resp = await client.get("/api/v1/admin/groups/nope",
                                 headers=admin_init_header)
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_ok_with_members(self, client, admin_init_header, db_session):
         g = await _make_group(db_session, name="gg")
         await _make_key(db_session, name="gg-k", group_id=g.id)
@@ -284,14 +262,12 @@ class TestGetGroup:
 
 
 class TestUpdateGroup:
-    @pytest.mark.asyncio
     async def test_404(self, client, admin_init_header):
         resp = await client.put("/api/v1/admin/groups/nope",
                                 headers=admin_init_header,
                                 json={"name": "x"})
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_409(self, client, admin_init_header, db_session):
         await _make_group(db_session, name="ug-a")
         b = await _make_group(db_session, name="ug-b")
@@ -300,7 +276,6 @@ class TestUpdateGroup:
                                 json={"name": "ug-a"})
         assert resp.status_code == 409
 
-    @pytest.mark.asyncio
     async def test_update_name_and_desc(self, client, admin_init_header, db_session):
         g = await _make_group(db_session, name="ug-old")
         resp = await client.put(f"/api/v1/admin/groups/{g.id}",
@@ -310,7 +285,6 @@ class TestUpdateGroup:
         assert resp.json()["name"] == "ug-new"
         assert resp.json()["description"] == "nd"
 
-    @pytest.mark.asyncio
     async def test_update_desc_only(self, client, admin_init_header, db_session):
         g = await _make_group(db_session, name="ug-desc")
         resp = await client.put(f"/api/v1/admin/groups/{g.id}",
@@ -322,13 +296,11 @@ class TestUpdateGroup:
 
 
 class TestDeleteGroup:
-    @pytest.mark.asyncio
     async def test_404(self, client, admin_init_header):
         resp = await client.delete("/api/v1/admin/groups/nope",
                                    headers=admin_init_header)
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_ok_nullifies_key_group(self, client, admin_init_header, db_session):
         from app.models.api_key import ApiKey
         from sqlalchemy import select

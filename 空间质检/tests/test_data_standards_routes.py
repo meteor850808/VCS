@@ -85,7 +85,6 @@ async def _make_standard(db_session, key, name, sheet_count=0):
 # ═══════════════════════════════════════════════════════════════
 
 class TestDownloadTemplate:
-    @pytest.mark.asyncio
     async def test_template_ok(self, client, db_session):
         raw, _ = await _create_key(db_session, "tpl_ok")
         resp = await client.get("/api/v1/data-standards/template",
@@ -95,7 +94,6 @@ class TestDownloadTemplate:
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         assert len(resp.content) > 0
 
-    @pytest.mark.asyncio
     async def test_template_missing(self, client, db_session):
         raw, _ = await _create_key(db_session, "tpl_404")
         with patch("app.api.v1.data_standards._TEMPLATE_PATH",
@@ -110,7 +108,6 @@ class TestDownloadTemplate:
 # ═══════════════════════════════════════════════════════════════
 
 class TestImportStandard:
-    @pytest.mark.asyncio
     async def test_import_ok(self, client, db_session):
         """真实 xlsx 全链路: 6 张表全落库 + 响应结构。"""
         raw, key = await _create_key(db_session, "imp_ok")
@@ -160,7 +157,6 @@ class TestImportStandard:
         assert ver.version_label == "v1" and ver.change_log == "初始导入"
         assert ver.file_data == content  # 原文件字节落库
 
-    @pytest.mark.asyncio
     async def test_import_default_name_from_stem(self, client, db_session):
         """name 缺省 → 取文件名 stem；description 缺省 → None。"""
         raw, _ = await _create_key(db_session, "imp_stem")
@@ -175,7 +171,6 @@ class TestImportStandard:
         out = resp.json()
         assert out["name"] == "道路要素" and out["description"] is None
 
-    @pytest.mark.asyncio
     async def test_bad_extension(self, client, db_session):
         raw, _ = await _create_key(db_session, "imp_ext")
         resp = await client.post(
@@ -185,7 +180,6 @@ class TestImportStandard:
         )
         assert resp.status_code == 400
 
-    @pytest.mark.asyncio
     async def test_evil_filename(self, client, db_session):
         raw, _ = await _create_key(db_session, "imp_evil")
         content = _xlsx_bytes()
@@ -197,7 +191,6 @@ class TestImportStandard:
             )
             assert resp.status_code == 400, evil
 
-    @pytest.mark.asyncio
     async def test_oversize(self, client, db_session):
         raw, _ = await _create_key(db_session, "imp_big")
         resp = await client.post(
@@ -207,7 +200,6 @@ class TestImportStandard:
         )
         assert resp.status_code == 413
 
-    @pytest.mark.asyncio
     async def test_parse_error(self, client, db_session):
         raw, _ = await _create_key(db_session, "imp_parse")
         with patch("app.api.v1.data_standards.parse_standard_excel",
@@ -220,7 +212,6 @@ class TestImportStandard:
         assert resp.status_code == 400
         assert "Excel 解析失败" in resp.json()["detail"]
 
-    @pytest.mark.asyncio
     async def test_empty_sheets(self, client, db_session):
         raw, _ = await _create_key(db_session, "imp_empty")
         with patch("app.api.v1.data_standards.parse_standard_excel",
@@ -238,7 +229,6 @@ class TestImportStandard:
 # ═══════════════════════════════════════════════════════════════
 
 class TestListStandards:
-    @pytest.mark.asyncio
     async def test_list_pagination(self, client, db_session):
         raw, key = await _create_key(db_session, "list_pg")
         tmp = Path(tempfile.mkdtemp())
@@ -256,7 +246,6 @@ class TestListStandards:
         first = resp.json()[0]
         assert {"name", "description", "file_name", "sheet_count", "created_at"} <= set(first)
 
-    @pytest.mark.asyncio
     async def test_list_scope_isolation(self, client, db_session):
         raw_a, key_a = await _create_key(db_session, "list_iso_a")
         raw_b, key_b = await _create_key(db_session, "list_iso_b")
@@ -269,7 +258,6 @@ class TestListStandards:
         assert resp.status_code == 200
         assert [s["name"] for s in resp.json()] == ["B 的本地"]  # A 的不可见
 
-    @pytest.mark.asyncio
     async def test_list_page_size_cap(self, client, db_session):
         raw, _ = await _create_key(db_session, "list_cap")
         resp = await client.get("/api/v1/data-standards?page_size=99",
@@ -278,7 +266,6 @@ class TestListStandards:
 
 
 class TestGetStandard:
-    @pytest.mark.asyncio
     async def test_detail(self, client, db_session):
         raw, _ = await _create_key(db_session, "det_ok")
         tmp = Path(tempfile.mkdtemp())
@@ -293,14 +280,12 @@ class TestGetStandard:
         assert d["sheets"][0]["fields"][0]["field_name"] == "地块编码"
         assert d["sheets"][0]["fields"][0]["ordering"] == 0
 
-    @pytest.mark.asyncio
     async def test_detail_not_found(self, client, db_session):
         raw, _ = await _create_key(db_session, "det_404")
         resp = await client.get(f"/api/v1/data-standards/{_uuid.uuid4()}",
                                 headers={"X-API-Key": raw})
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_detail_forbidden_isolated(self, client, db_session):
         raw_a, key_a = await _create_key(db_session, "det_for_a")
         raw_b, _ = await _create_key(db_session, "det_for_b")
@@ -315,7 +300,6 @@ class TestGetStandard:
 
 
 class TestDeleteStandard:
-    @pytest.mark.asyncio
     async def test_delete_cascade(self, client, db_session):
         raw, _ = await _create_key(db_session, "del_cas")
         tmp = Path(tempfile.mkdtemp())
@@ -351,14 +335,12 @@ class TestDeleteStandard:
         if st is not None:
             assert st.standard_id is None
 
-    @pytest.mark.asyncio
     async def test_delete_not_found(self, client, db_session):
         raw, _ = await _create_key(db_session, "del_404")
         resp = await client.delete(f"/api/v1/data-standards/{_uuid.uuid4()}",
                                    headers={"X-API-Key": raw})
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_delete_forbidden_isolated(self, client, db_session):
         raw_a, key_a = await _create_key(db_session, "del_for_a")
         raw_b, _ = await _create_key(db_session, "del_for_b")

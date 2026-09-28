@@ -35,7 +35,6 @@ from app.models.source_data import SourceTable, SourceField, FieldDictLink
 from app.models.standard_dictionary import StandardDictionary
 
 
-@pytest.mark.asyncio
 async def _autouse_test_db(test_db):
     yield
 
@@ -101,7 +100,6 @@ def _link_setup(db, key):
 # ═══════════════════════════════════════════════════════════════
 
 class TestListSourceTables:
-    @pytest.mark.asyncio
     async def test_list_with_field_count(self, client, db_session):
         raw, key = await _create_key(db_session, "src_list")
         t1 = _make_table(db_session, key, "道路", "RD")
@@ -118,7 +116,6 @@ class TestListSourceTables:
         assert by_code["PL"]["field_count"] == 0
         assert by_code["PL"]["created_at"]  # brief 含 created_at
 
-    @pytest.mark.asyncio
     async def test_list_search_name(self, client, db_session):
         raw, key = await _create_key(db_session, "src_search_n")
         _make_table(db_session, key, "道路要素", "RD")
@@ -130,7 +127,6 @@ class TestListSourceTables:
         assert resp.status_code == 200
         assert [i["table_name"] for i in resp.json()] == ["道路要素"]
 
-    @pytest.mark.asyncio
     async def test_list_search_code_ilike(self, client, db_session):
         raw, key = await _create_key(db_session, "src_search_c")
         _make_table(db_session, key, "A", "abc-01")
@@ -141,7 +137,6 @@ class TestListSourceTables:
         assert resp.status_code == 200
         assert len(resp.json()) == 1  # ilike 大小写不敏感
 
-    @pytest.mark.asyncio
     async def test_list_search_no_match(self, client, db_session):
         raw, key = await _create_key(db_session, "src_search_z")
         _make_table(db_session, key, "A", "AA")
@@ -150,7 +145,6 @@ class TestListSourceTables:
                                 headers={"X-API-Key": raw})
         assert resp.status_code == 200 and resp.json() == []
 
-    @pytest.mark.asyncio
     async def test_list_scope_isolation(self, client, db_session):
         raw_a, key_a = await _create_key(db_session, "src_scope_a")
         raw_b, _ = await _create_key(db_session, "src_scope_b")
@@ -163,7 +157,6 @@ class TestListSourceTables:
 
 
 class TestGetSourceTable:
-    @pytest.mark.asyncio
     async def test_detail_with_fields(self, client, db_session):
         raw, key = await _create_key(db_session, "src_get")
         t = _make_table(db_session, key, "道路", "RD")
@@ -180,14 +173,12 @@ class TestGetSourceTable:
         assert body["fields"][0]["is_primary_key"] is True
         assert "dict_links" in body["fields"][0]
 
-    @pytest.mark.asyncio
     async def test_detail_not_found(self, client, db_session):
         raw, _ = await _create_key(db_session, "src_get_404")
         resp = await client.get(f"/api/v1/source-tables/{uuid.uuid4()}",
                                 headers={"X-API-Key": raw})
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_detail_other_key_forbidden(self, client, db_session):
         raw_a, key_a = await _create_key(db_session, "src_get_oa")
         raw_b, _ = await _create_key(db_session, "src_get_ob")
@@ -199,7 +190,6 @@ class TestGetSourceTable:
 
 
 class TestCreateSourceTable:
-    @pytest.mark.asyncio
     async def test_create_with_fields(self, client, db_session):
         raw, _ = await _create_key(db_session, "src_post")
         body = {
@@ -225,7 +215,6 @@ class TestCreateSourceTable:
                 SourceField.table_id == out["id"]))).scalar()
         assert cnt == 2
 
-    @pytest.mark.asyncio
     async def test_create_without_fields(self, client, db_session):
         raw, _ = await _create_key(db_session, "src_post_nf")
         resp = await client.post("/api/v1/source-tables", json={"table_name": "裸表"},
@@ -235,7 +224,6 @@ class TestCreateSourceTable:
 
 
 class TestUpdateSourceTable:
-    @pytest.mark.asyncio
     async def test_update_partial(self, client, db_session):
         raw, key = await _create_key(db_session, "src_put")
         t = _make_table(db_session, key, "旧名", "OLD")
@@ -252,7 +240,6 @@ class TestUpdateSourceTable:
         # 未传字段保持原值
         assert out["table_code"] == "OLD"
 
-    @pytest.mark.asyncio
     async def test_update_not_found(self, client, db_session):
         raw, _ = await _create_key(db_session, "src_put_404")
         resp = await client.put(f"/api/v1/source-tables/{uuid.uuid4()}",
@@ -260,7 +247,6 @@ class TestUpdateSourceTable:
                                 headers={"X-API-Key": raw})
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_update_other_key_forbidden(self, client, db_session):
         raw_a, key_a = await _create_key(db_session, "src_put_oa")
         raw_b, _ = await _create_key(db_session, "src_put_ob")
@@ -273,7 +259,6 @@ class TestUpdateSourceTable:
 
 
 class TestDeleteSourceTable:
-    @pytest.mark.asyncio
     async def test_delete_cascade_fields(self, client, db_session):
         raw, key = await _create_key(db_session, "src_del")
         t = _make_table(db_session, key, "删")
@@ -291,14 +276,12 @@ class TestDeleteSourceTable:
                 SourceField.table_id == t.id))).scalar()
         assert cnt == 0 and fc == 0  # 级联删除字段
 
-    @pytest.mark.asyncio
     async def test_delete_not_found(self, client, db_session):
         raw, _ = await _create_key(db_session, "src_del_404")
         resp = await client.delete(f"/api/v1/source-tables/{uuid.uuid4()}",
                                    headers={"X-API-Key": raw})
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_delete_other_key_forbidden(self, client, db_session):
         raw_a, key_a = await _create_key(db_session, "src_del_oa")
         raw_b, _ = await _create_key(db_session, "src_del_ob")
@@ -310,7 +293,6 @@ class TestDeleteSourceTable:
 
 
 class TestAddField:
-    @pytest.mark.asyncio
     async def test_add_field(self, client, db_session):
         raw, key = await _create_key(db_session, "src_field")
         t = _make_table(db_session, key, "T")
@@ -328,7 +310,6 @@ class TestAddField:
                 SourceField.table_id == t.id))).scalar()
         assert cnt == 1
 
-    @pytest.mark.asyncio
     async def test_add_field_not_found(self, client, db_session):
         raw, _ = await _create_key(db_session, "src_field_404")
         resp = await client.post(f"/api/v1/source-tables/{uuid.uuid4()}/fields",
@@ -336,7 +317,6 @@ class TestAddField:
                                  headers={"X-API-Key": raw})
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_add_field_other_key_forbidden(self, client, db_session):
         raw_a, key_a = await _create_key(db_session, "src_field_oa")
         raw_b, _ = await _create_key(db_session, "src_field_ob")
@@ -353,7 +333,6 @@ class TestAddField:
 # ═══════════════════════════════════════════════════════════════
 
 class TestListDictionaries:
-    @pytest.mark.asyncio
     async def test_list_with_item_count(self, client, db_session):
         raw, key = await _create_key(db_session, "dict_list")
         d1 = _make_dict(db_session, key, "地类代码")
@@ -369,7 +348,6 @@ class TestListDictionaries:
         assert items["地类代码"]["item_count"] == 2  # 修复后真值（迁移前恒 0）
         assert items["权属代码"]["item_count"] == 0
 
-    @pytest.mark.asyncio
     async def test_list_search(self, client, db_session):
         raw, key = await _create_key(db_session, "dict_search")
         _make_dict(db_session, key, "地类代码")
@@ -380,7 +358,6 @@ class TestListDictionaries:
         assert resp.status_code == 200
         assert [i["dict_name"] for i in resp.json()] == ["权属代码"]
 
-    @pytest.mark.asyncio
     async def test_list_system_visible_to_others(self, client, db_session):
         raw_a, key_a = await _create_key(db_session, "dict_sys_a")
         raw_b, _ = await _create_key(db_session, "dict_sys_b")
@@ -395,7 +372,6 @@ class TestListDictionaries:
 
 
 class TestGetDictionary:
-    @pytest.mark.asyncio
     async def test_detail_with_items(self, client, db_session):
         raw, key = await _create_key(db_session, "dict_get")
         d = _make_dict(db_session, key, "地类代码")
@@ -410,14 +386,12 @@ class TestGetDictionary:
         assert [(i["item_code"], i["item_name"]) for i in out["items"]] == [
             ("01", "耕地"), ("02", "园地")]
 
-    @pytest.mark.asyncio
     async def test_detail_not_found(self, client, db_session):
         raw, _ = await _create_key(db_session, "dict_get_404")
         resp = await client.get(f"/api/v1/source-dictionaries/{uuid.uuid4()}",
                                 headers={"X-API-Key": raw})
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_detail_private_forbidden_other_key(self, client, db_session):
         raw_a, key_a = await _create_key(db_session, "dict_get_oa")
         raw_b, _ = await _create_key(db_session, "dict_get_ob")
@@ -427,7 +401,6 @@ class TestGetDictionary:
                                 headers={"X-API-Key": raw_b})
         assert resp.status_code == 403
 
-    @pytest.mark.asyncio
     async def test_detail_system_readable_other_key(self, client, db_session):
         raw_a, key_a = await _create_key(db_session, "dict_get_sa")
         raw_b, _ = await _create_key(db_session, "dict_get_sb")
@@ -439,7 +412,6 @@ class TestGetDictionary:
 
 
 class TestCreateDictionary:
-    @pytest.mark.asyncio
     async def test_create_with_items(self, client, db_session):
         raw, _ = await _create_key(db_session, "dict_post")
         resp = await client.post(
@@ -456,7 +428,6 @@ class TestCreateDictionary:
                 DictionaryItem.dict_id == out["id"]))).scalar()
         assert cnt == 1
 
-    @pytest.mark.asyncio
     async def test_create_without_items(self, client, db_session):
         raw, _ = await _create_key(db_session, "dict_post_ni")
         resp = await client.post("/api/v1/source-dictionaries",
@@ -467,7 +438,6 @@ class TestCreateDictionary:
 
 
 class TestAddDictItems:
-    @pytest.mark.asyncio
     async def test_add_items_batch(self, client, db_session):
         raw, key = await _create_key(db_session, "dict_items")
         d = _make_dict(db_session, key, "地类")
@@ -485,7 +455,6 @@ class TestAddDictItems:
                 DictionaryItem.dict_id == d.id))).scalar()
         assert cnt == 2
 
-    @pytest.mark.asyncio
     async def test_add_items_not_found(self, client, db_session):
         raw, _ = await _create_key(db_session, "dict_items_404")
         resp = await client.post(f"/api/v1/source-dictionaries/{uuid.uuid4()}/items",
@@ -493,7 +462,6 @@ class TestAddDictItems:
                                  headers={"X-API-Key": raw})
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_add_items_private_forbidden(self, client, db_session):
         raw_a, key_a = await _create_key(db_session, "dict_items_oa")
         raw_b, _ = await _create_key(db_session, "dict_items_ob")
@@ -506,7 +474,6 @@ class TestAddDictItems:
 
 
 class TestDeleteDictionary:
-    @pytest.mark.asyncio
     async def test_delete_cascade_items(self, client, db_session):
         raw, key = await _create_key(db_session, "dict_del")
         d = _make_dict(db_session, key, "删")
@@ -524,14 +491,12 @@ class TestDeleteDictionary:
                 DictionaryItem.dict_id == d.id))).scalar()
         assert dc == 0 and ic == 0  # 级联删除条目
 
-    @pytest.mark.asyncio
     async def test_delete_not_found(self, client, db_session):
         raw, _ = await _create_key(db_session, "dict_del_404")
         resp = await client.delete(f"/api/v1/source-dictionaries/{uuid.uuid4()}",
                                    headers={"X-API-Key": raw})
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_delete_other_key_404(self, client, db_session):
         raw_a, key_a = await _create_key(db_session, "dict_del_oa")
         raw_b, _ = await _create_key(db_session, "dict_del_ob")
@@ -547,7 +512,6 @@ class TestDeleteDictionary:
 # ═══════════════════════════════════════════════════════════════
 
 class TestFieldDictLinks:
-    @pytest.mark.asyncio
     async def test_link(self, client, db_session):
         raw, key = await _create_key(db_session, "link_ok")
         f, d = _link_setup(db_session, key)
@@ -563,7 +527,6 @@ class TestFieldDictLinks:
             select(FieldDictLink).where(FieldDictLink.field_id == f.id))).scalar_one()
         assert link.dict_id == d.id and link.filter_condition == "a=1"
 
-    @pytest.mark.asyncio
     async def test_link_field_not_found(self, client, db_session):
         raw, _ = await _create_key(db_session, "link_404")
         resp = await client.post("/api/v1/field-dict-links",
@@ -572,7 +535,6 @@ class TestFieldDictLinks:
                                  headers={"X-API-Key": raw})
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_unlink_mask_by_v2(self, client, db_session):
         """路由冲突固化:data_standard_v2 在 source_data 之前注册同名 DELETE,
         HTTP 实际到达 v2 delete_field_dict_link(查询 standard_field_dict_links),
@@ -592,7 +554,6 @@ class TestFieldDictLinks:
                 FieldDictLink.id == link.id))).scalar()
         assert cnt == 1  # 旧表行未被动过
 
-    @pytest.mark.asyncio
     async def test_unlink_legacy_direct(self, db_session):
         """函数级调用被遮蔽的旧实现 unlink_field_dict,覆盖其 DELETE 行。"""
         from app.api.v1.source_data import unlink_field_dict
@@ -608,7 +569,6 @@ class TestFieldDictLinks:
                 FieldDictLink.id == link.id))).scalar()
         assert cnt == 0
 
-    @pytest.mark.asyncio
     async def test_unlink_legacy_not_found(self, db_session):
         from app.api.v1.source_data import unlink_field_dict
         raw, key = await _create_key(db_session, "unlink_direct404")
@@ -617,7 +577,6 @@ class TestFieldDictLinks:
                                     db=db_session, api_key=key)
         assert ei.value.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_unlink_not_found(self, client, db_session):
         """HTTP 层后续 404 由 v2 delete_field_dict_link 兜底,语义一致。"""
         raw, _ = await _create_key(db_session, "unlink_404")

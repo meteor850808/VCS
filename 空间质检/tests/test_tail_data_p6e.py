@@ -230,7 +230,6 @@ class TestParseStandardExcelV2:
 
 class TestAutoCreateStandardFromSchema:
 
-    @pytest.mark.asyncio
     async def test_standard_not_found_raises(self):
         """55-56：标准不存在 → ValueError。"""
         db = AsyncMock()

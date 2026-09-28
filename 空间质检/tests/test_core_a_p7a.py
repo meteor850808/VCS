@@ -89,7 +89,6 @@ class TestTempCleanup:
 
 class TestLoadStandardFields:
 
-    @pytest.mark.asyncio
     async def test_happy(self, db_session):
         key = ApiKey(key_hash="h-9", name="k")
         db_session.add(key)
@@ -109,7 +108,6 @@ class TestLoadStandardFields:
                      "nullable": False, "allowed_values": ["a", "b"]},
         }
 
-    @pytest.mark.asyncio
     async def test_not_found_returns_none(self, db_session):
         assert await load_standard_fields(
             db_session, "no-such-id", "k") is None
@@ -270,7 +268,6 @@ class TestSecurityHeadersMiddleware:
         # dispatch 不依赖 self.app，__new__ 绕过 BaseHTTPMiddleware.__init__(app)
         return SecurityHeadersMiddleware.__new__(SecurityHeadersMiddleware)
 
-    @pytest.mark.asyncio
     async def test_oversize_413(self):
         request = Request(scope={
             "type": "http", "method": "POST", "path": "/",
@@ -281,7 +278,6 @@ class TestSecurityHeadersMiddleware:
             await self._mw().dispatch(request, AsyncMock(return_value=Response()))
         assert ei.value.status_code == 413
 
-    @pytest.mark.asyncio
     async def test_prod_headers_hsts(self, monkeypatch):
         monkeypatch.setattr(settings, "debug", False)
         response = Response()
@@ -294,7 +290,6 @@ class TestSecurityHeadersMiddleware:
         assert out.headers["X-Frame-Options"] == "DENY"
         assert out.headers["Strict-Transport-Security"].startswith("max-age=31536000")
 
-    @pytest.mark.asyncio
     async def test_debug_no_hsts(self, monkeypatch):
         monkeypatch.setattr(settings, "debug", True)
         out = await self._mw().dispatch(
@@ -357,7 +352,6 @@ class TestAuthContext:
         assert self._ctx(super_admin=True).owns(None) is False
         assert self._ctx(super_admin=True).owns(record) is True
 
-    @pytest.mark.asyncio
     async def test_resolve_group(self):
         db = AsyncMock()
 
@@ -370,14 +364,12 @@ class TestAuthContext:
         assert ctx.accessible_key_ids == ["k1", "k2"]
         db.execute.assert_awaited_once()
 
-    @pytest.mark.asyncio
     async def test_resolve_no_group(self):
         db = AsyncMock()
         ctx = await AuthContext.resolve(db, self._key())
         assert ctx.accessible_key_ids == ["k1"]
         db.execute.assert_not_awaited()
 
-    @pytest.mark.asyncio
     async def test_create_super_admin(self):
         db = AsyncMock()
 
@@ -393,7 +385,6 @@ class TestAuthContext:
         assert ctx.id == "00000000-0000-0000-0000-000000000001"
         assert ctx.name == "__admin__"
 
-    @pytest.mark.asyncio
     async def test_resolve_virtual(self):
         """resolve 用于 super admin（无真实行）时 group_id 为 None 路径。"""
         db = AsyncMock()
@@ -419,7 +410,6 @@ class TestAuthenticatedBranches:
         db.execute.return_value = R(key)
         return db
 
-    @pytest.mark.asyncio
     async def test_super_admin_key(self, monkeypatch):
         fake_ctx = MagicMock()
         create = AsyncMock(return_value=fake_ctx)
@@ -429,13 +419,11 @@ class TestAuthenticatedBranches:
         assert ctx is fake_ctx
         create.assert_awaited_once()
 
-    @pytest.mark.asyncio
     async def test_missing_header_401(self):
         with pytest.raises(HTTPException) as ei:
             await deps_mod.authenticated(db=AsyncMock(), api_key=None)
         assert ei.value.status_code == 401
 
-    @pytest.mark.asyncio
     async def test_cache_hit(self, monkeypatch):
         from app.core import cache as cache_mod
         key = ApiKey(key_hash="x", name="k", id="kid-1", is_active=True)
@@ -449,7 +437,6 @@ class TestAuthenticatedBranches:
         assert ctx == "RESOLVED"
         resolve.assert_awaited_once()
 
-    @pytest.mark.asyncio
     async def test_cache_read_failure_falls_back(self, monkeypatch):
         from app.core import cache as cache_mod
         key = ApiKey(key_hash="x", name="k", is_active=True)
@@ -461,7 +448,6 @@ class TestAuthenticatedBranches:
             db=self._db_with_key(key), api_key="anything")
         assert ctx == "DB-OK"
 
-    @pytest.mark.asyncio
     async def test_cache_write_failure_logs(self, monkeypatch, caplog):
         from app.core import cache as cache_mod
         key = ApiKey(key_hash=hash_api_key("raw-key"), name="k",
@@ -478,7 +464,6 @@ class TestAuthenticatedBranches:
         assert "apikey cache write failed" in caplog.text
         cache_r.setex.assert_awaited()
 
-    @pytest.mark.asyncio
     async def test_cache_miss_sets_cache(self, monkeypatch):
         from app.core import cache as cache_mod
         key = ApiKey(key_hash=hash_api_key("raw-key"), name="k",
@@ -492,7 +477,6 @@ class TestAuthenticatedBranches:
         assert ctx == "OK"
         cache_r.setex.assert_awaited_once()
 
-    @pytest.mark.asyncio
     async def test_invalid_key_401(self, monkeypatch):
         from app.core import cache as cache_mod
         monkeypatch.setattr(cache_mod, "get_redis",

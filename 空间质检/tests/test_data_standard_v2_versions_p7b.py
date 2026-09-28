@@ -110,7 +110,6 @@ async def _seed_rich(db_session, std, table_suffix=""):
 
 class TestQcSummaryRich:
 
-    @pytest.mark.asyncio
     async def test_rich_summary(self, client, db_session):
         raw, key = await _key(db_session, "p7b_qs_a")
         s = await _std(db_session, key)
@@ -144,7 +143,6 @@ class TestQcSummaryRich:
         assert any(d["dict_name"] == "全局路况"
                    for d in body["global_dictionaries"])
 
-    @pytest.mark.asyncio
     async def test_404(self, client, db_session):
         raw, key = await _key(db_session, "p7b_qs_b")
         resp = await client.get(
@@ -155,7 +153,6 @@ class TestQcSummaryRich:
 
 class TestPublishTwiceDiffChain:
 
-    @pytest.mark.asyncio
     async def test_second_publish_diffs_naturally(self, client, db_session):
         raw, key = await _key(db_session, "p7b_pb_a")
         s = await _std(db_session, key)
@@ -208,7 +205,6 @@ class TestPublishTwiceDiffChain:
         assert std.version == 3
         assert std.status == "published"
 
-    @pytest.mark.asyncio
     async def test_publish_404(self, client, db_session):
         raw_a, key_a = await _key(db_session, "p7b_pb_b")
         raw_b, key_b = await _key(db_session, "p7b_pb_c")
@@ -228,7 +224,6 @@ class TestPublishTwiceDiffChain:
 
 class TestDiffVersionsRich:
 
-    @pytest.mark.asyncio
     async def test_rich_diff_endpoint(self, client, db_session):
         raw, key = await _key(db_session, "p7b_vd_a")
         s = await _std(db_session, key)
@@ -315,7 +310,6 @@ class TestDiffVersionsRich:
         assert any("items/A" in k for k in body["modified"])
         assert body["stats"]["items"]["modified"] == 1
 
-    @pytest.mark.asyncio
     async def test_v1_exists_v2_missing_404(self, client, db_session):
         raw, key = await _key(db_session, "p7b_vd_b")
         s = await _std(db_session, key)
@@ -399,7 +393,6 @@ class TestDeepDiffUnit:
         assert labels["dictionaries"].get("材") == "材"
         assert labels["items"].get("I1") == "项"
 
-    @pytest.mark.asyncio
     async def test_common_children_delegation(self):
         """C_delete_standard_children 兼容别名需真实执行（覆盖 _common 委托）。"""
         from app.api.v1.data_standard_v2 import versions as V
@@ -417,7 +410,6 @@ class TestDeepDiffUnit:
             C._delete_standard_children = orig
         assert called.get("x") == "S1"
 
-    @pytest.mark.asyncio
     async def test_diff_404_standard(self, client, db_session):
         raw_a, key_a = await _key(db_session, "p7b_vd_c")
         raw_b, key_b = await _key(db_session, "p7b_vd_d")
@@ -431,7 +423,6 @@ class TestDeepDiffUnit:
 
 class TestRollbackRestore:
 
-    @pytest.mark.asyncio
     async def test_rollback_rich_snapshot(self, client, db_session):
         raw, key = await _key(db_session, "p7b_rb_a")
         s = await _std(db_session, key)
@@ -481,7 +472,6 @@ class TestRollbackRestore:
                 DictionaryItem.dict_id == std_dicts[0].id))).scalars().all()
         assert len(items) == 2
 
-    @pytest.mark.asyncio
     async def test_rollback_404_standard_and_version(self, client, db_session):
         raw_a, key_a = await _key(db_session, "p7b_rb_b")
         raw_b, key_b = await _key(db_session, "p7b_rb_c")
@@ -503,7 +493,6 @@ class TestRollbackRestore:
             headers={"X-API-Key": raw_a})
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_rollback_snapshot_restore_failure_500(self, client, db_session):
         """快照缺少 group_name → KeyError → 500 回滚失败。"""
         raw, key = await _key(db_session, "p7b_rb_d")

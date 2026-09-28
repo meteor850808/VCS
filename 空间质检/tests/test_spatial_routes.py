@@ -84,7 +84,6 @@ def _make_result(db, key, **kw):
 # ── GET /spatial/crs/catalog ────────────────────────────────────────────────
 
 class TestCrsCatalog:
-    @pytest.mark.asyncio
     async def test_catalog_groups(self, client):
         """真实 spatial_ref_sys：分组结构 + 常用项 + 自定义置顶。"""
         resp = await client.get("/api/v1/spatial/crs/catalog")
@@ -100,7 +99,6 @@ class TestCrsCatalog:
         srids = {i["srid"] for i in geo["items"]}
         assert 4326 in srids and 4490 in srids
 
-    @pytest.mark.asyncio
     async def test_catalog_custom_resolve_exception_fallback(self, client):
         """自定义 CRS 解析异常 → 回退静态 srid（不阻断目录）。"""
         with patch("app.services.transform_engine.resolve_transform_crs",
@@ -111,7 +109,6 @@ class TestCrsCatalog:
         custom_items = body["catalog"][0]["items"]
         assert len(custom_items) == len(body["custom"])
 
-    @pytest.mark.asyncio
     async def test_catalog_other_fallback(self, client, db_session):
         """兜底\u201c其他\u201d分类可达性：临时把一条 WGS UTM srtext 改脏触发兜底，finally 恢复原值。"""
         from sqlalchemy import text
@@ -136,7 +133,6 @@ class TestCrsCatalog:
                 {"o": orig})
             await db_session.commit()
 
-    @pytest.mark.asyncio
     async def test_catalog_group_members(self, client):
         """真实 spatial_ref_sys 驱动 _categorize 全部分支：各投影带分组与 zone 命名。"""
         resp = await client.get("/api/v1/spatial/crs/catalog")
@@ -172,7 +168,6 @@ class TestTransformSpatialFeatures:
                       AsyncMock(return_value=(features, stats))) as m_trf:
             yield m_trf
 
-    @pytest.mark.asyncio
     async def test_transform_success(self, client, db_session):
         """标准 EPSG 目标 → 200 + TransformResult 落库（crs 成员注入）。"""
         raw, key = await _create_key(db_session, "spatial_transform_ok")
@@ -202,7 +197,6 @@ class TestTransformSpatialFeatures:
         assert tr.api_key_id == key.id
         assert b"urn:ogc:def:crs:EPSG::4490" in tr.output_data
 
-    @pytest.mark.asyncio
     async def test_transform_custom_srid_uses_vcs_namespace(self, client, db_session):
         """自定义 SRID(≥910000) → VCS-CUSTOM 命名空间声明。"""
         raw, key = await _create_key(db_session, "spatial_transform_custom")
@@ -224,7 +218,6 @@ class TestTransformSpatialFeatures:
         assert b"urn:ogc:def:crs:VCS-CUSTOM::918984" in tr.output_data
         assert b"urn:ogc:def:crs:EPSG::918984" not in tr.output_data
 
-    @pytest.mark.asyncio
     async def test_transform_source_fallback_warning(self, client, db_session):
         """显式 source_crs 无法解析(fallback-unparseable) → warnings 列表。"""
         raw, key = await _create_key(db_session, "spatial_transform_warn")
@@ -247,7 +240,6 @@ class TestTransformSpatialFeatures:
         assert any("无法解析" in w for w in warnings)
         assert "w1" in warnings  # stats.warnings 追加
 
-    @pytest.mark.asyncio
     async def test_transform_no_features_400(self, client, db_session):
         """全部要素失败 → 400 可诊断信息。"""
         raw, key = await _create_key(db_session, "spatial_transform_400")
@@ -267,7 +259,6 @@ class TestTransformSpatialFeatures:
         assert "该文件无可转换的几何要素" in resp.json()["detail"]
         assert "3 个要素变换失败" in resp.json()["detail"]
 
-    @pytest.mark.asyncio
     async def test_transform_no_features_with_warning_400(self, client, db_session):
         raw, key = await _create_key(db_session, "spatial_transform_400w")
         sf = _make_file(db_session, key)
@@ -286,14 +277,12 @@ class TestTransformSpatialFeatures:
         detail = resp.json()["detail"]
         assert "；".join(["域外坐标"]) in detail
 
-    @pytest.mark.asyncio
     async def test_transform_not_found(self, client, db_session):
         raw, key = await _create_key(db_session, "spatial_transform_404")
         resp = await client.post("/api/v1/spatial/no-such/transform",
                                  headers={"X-API-Key": raw})
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_transform_other_key_forbidden(self, client, db_session):
         """scope 隔离：他人文件 → 404（不泄露存在性）。"""
         raw, owner = await _create_key(db_session, "spatial_tf_owner")
@@ -305,7 +294,6 @@ class TestTransformSpatialFeatures:
                                  headers={"X-API-Key": other_raw})
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_transform_virtual_admin_key_nulled(self, client, db_session):
         """api_key_id 以 00000000 开头的虚拟管理员 → 落库置 NULL 避免 FK 违规。"""
         raw, key = await _create_key(db_session, "spatial_admin",
@@ -360,7 +348,6 @@ class TestInjectCrsMember:
 # ── GET /spatial/transform-results ──────────────────────────────────────────
 
 class TestListTransformResults:
-    @pytest.mark.asyncio
     async def test_list_with_total(self, client, db_session):
         raw, key = await _create_key(db_session, "spatial_list")
         tr1 = _make_result(db_session, key, output_data=b'{"a":1}')
@@ -375,7 +362,6 @@ class TestListTransformResults:
         assert {i["id"] for i in body["items"]} == {tr1.id, tr2.id}
         assert "output_data" not in body["items"][0]
 
-    @pytest.mark.asyncio
     async def test_list_pagination_and_scope(self, client, db_session):
         raw, key = await _create_key(db_session, "spatial_list_pg")
         other_raw, _ = await _create_key(db_session, "spatial_list_other")
@@ -400,7 +386,6 @@ class TestListTransformResults:
 # ── GET /spatial/transform-results/{id}/download ────────────────────────────
 
 class TestDownloadTransformResult:
-    @pytest.mark.asyncio
     async def test_download_geojson(self, client, db_session):
         raw, key = await _create_key(db_session, "spatial_dl_geojson")
         tr = _make_result(db_session, key, output_data=b'{"type": "FeatureCollection", "features": []}',
@@ -413,7 +398,6 @@ class TestDownloadTransformResult:
         assert resp.headers["content-type"].startswith("application/geo+json")
         assert "road_EPSG:4326_to_EPSG:4490.geojson" in resp.headers["content-disposition"]
 
-    @pytest.mark.asyncio
     async def test_download_shp(self, client, db_session):
         raw, key = await _create_key(db_session, "spatial_dl_shp")
         tr = _make_result(db_session, key, output_data=b"\x50\x4b",
@@ -434,7 +418,6 @@ class TestDownloadTransformResult:
         call_args = m_exp.call_args.args
         assert call_args[1] is not None  # target_wkt
 
-    @pytest.mark.asyncio
     async def test_download_gpkg(self, client, db_session):
         raw, key = await _create_key(db_session, "spatial_dl_gpkg")
         tr = _make_result(db_session, key, output_data=b"\x47\x50",
@@ -451,7 +434,6 @@ class TestDownloadTransformResult:
         assert resp.content == b"gpkgdata"
         assert resp.headers["content-type"].startswith("application/geopackage")
 
-    @pytest.mark.asyncio
     async def test_download_custom_srid_no_wkt(self, client, db_session):
         """自定义 SRID(≥BASE) 且库中无行 → 跳过 pyproj 兜底（wkt=None 仍可导出）。"""
         raw, key = await _create_key(db_session, "spatial_dl_custom")
@@ -476,7 +458,6 @@ class TestDownloadTransformResult:
         assert resp.status_code == 200
         assert m_exp.call_args.args[1] is None  # target_wkt None（无行且跳过 pyproj）
 
-    @pytest.mark.asyncio
     async def test_download_unknown_srid_pyproj_exception(self, client, db_session):
         """srid<BASE 且库中无行 → pyproj 兜底抛异常 → wkt=None 仍可导出。"""
         raw, key = await _create_key(db_session, "spatial_dl_unknown")
@@ -492,7 +473,6 @@ class TestDownloadTransformResult:
         assert resp.status_code == 200
         assert m_exp.call_args.args[1] is None
 
-    @pytest.mark.asyncio
     async def test_download_bad_format(self, client, db_session):
         raw, key = await _create_key(db_session, "spatial_dl_bad")
         tr = _make_result(db_session, key, output_data=b"{}")
@@ -503,7 +483,6 @@ class TestDownloadTransformResult:
             headers={"X-API-Key": raw})
         assert resp.status_code == 400
 
-    @pytest.mark.asyncio
     async def test_download_not_found_and_gone(self, client, db_session):
         raw, key = await _create_key(db_session, "spatial_dl_404")
         resp = await client.get("/api/v1/spatial/transform-results/nope/download",
@@ -521,7 +500,6 @@ class TestDownloadTransformResult:
 # ── DELETE /spatial/transform-results/{id} ──────────────────────────────────
 
 class TestDeleteTransformResult:
-    @pytest.mark.asyncio
     async def test_delete_ok(self, client, db_session):
         raw, key = await _create_key(db_session, "spatial_del")
         tr = _make_result(db_session, key, output_data=b"x")
@@ -537,14 +515,12 @@ class TestDeleteTransformResult:
         )).scalar()
         assert cnt == 0
 
-    @pytest.mark.asyncio
     async def test_delete_not_found(self, client, db_session):
         raw, key = await _create_key(db_session, "spatial_del_404")
         resp = await client.delete("/api/v1/spatial/transform-results/nope",
                                    headers={"X-API-Key": raw})
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_delete_other_key_forbidden(self, client, db_session):
         raw, owner = await _create_key(db_session, "spatial_del_owner")
         other_raw, _ = await _create_key(db_session, "spatial_del_other")
@@ -559,7 +535,6 @@ class TestDeleteTransformResult:
 # ── POST /spatial/{file_id}/repair ──────────────────────────────────────────
 
 class TestRepairSpatialFeatures:
-    @pytest.mark.asyncio
     async def test_repair_ok(self, client, db_session):
         raw, key = await _create_key(db_session, "spatial_repair")
         sf = _make_file(db_session, key)
@@ -577,7 +552,6 @@ class TestRepairSpatialFeatures:
         assert body["repaired"] == 4
         m_repair.assert_awaited_once()
 
-    @pytest.mark.asyncio
     async def test_repair_not_found(self, client, db_session):
         raw, key = await _create_key(db_session, "spatial_repair_404")
         resp = await client.post("/api/v1/spatial/no-such/repair",

@@ -124,7 +124,6 @@ class TestDictConverters:
 class TestRunQualityCheck:
     """94-222 主编排器（真实 vcs_test + monkeypatch checker）。"""
 
-    @pytest.mark.asyncio
     async def test_feature_count_zero_guard(self, db_session):
         """134-152：feature_count=0 → 空失败结论。"""
         from app.models.stored_file import StoredFile
@@ -140,7 +139,6 @@ class TestRunQualityCheck:
         assert res["scores"]["overall"] == 0.0
         assert res["total_violations"] == 0
 
-    @pytest.mark.asyncio
     async def test_file_missing_guard(self, db_session):
         """134：文件不存在 → _sf_row None → 继续流程（不抛错）。"""
         with patch.object(qc, "run_attribute_checks", new=AsyncMock(
@@ -153,7 +151,6 @@ class TestRunQualityCheck:
         assert res["attr_results"] == []
         assert res["scores"]["overall"] == 1.0
 
-    @pytest.mark.asyncio
     async def test_happy_no_standard(self, db_session, monkeypatch):
         """156-165：standard_id=None → attr 空；topo 正常跑。"""
         from app.models.stored_file import StoredFile
@@ -179,7 +176,6 @@ class TestRunQualityCheck:
         assert len(res["violation_samples"]) == 5
         assert res["violation_samples"][0]["feature_index"] == 0
 
-    @pytest.mark.asyncio
     async def test_full_attr_and_topo_violations(self, db_session, monkeypatch):
         """156-212：standard 存在 + attr/topo 都 fail → 双来源样本。"""
         from app.models.stored_file import StoredFile
@@ -212,7 +208,6 @@ class TestRunQualityCheck:
         assert samples[0]["rule_code"] == "31010004" and samples[0]["sample"] == ""
         assert samples[3]["feature_index"] == 7
 
-    @pytest.mark.asyncio
     async def test_pass_only_no_samples(self, db_session, monkeypatch):
         """仅 pass 结果 → 无 violation_samples、total=0。"""
         from app.models.stored_file import StoredFile

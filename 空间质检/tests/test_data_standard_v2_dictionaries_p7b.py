@@ -66,7 +66,6 @@ async def _dict(db_session, std=None, name="材质", key=None, items=None):
 
 class TestStandardDictionaries:
 
-    @pytest.mark.asyncio
     async def test_happy_flow(self, client, db_session):
         raw, key = await _key(db_session, "p7b_dc_a")
         s = await _std(db_session, key)
@@ -100,7 +99,6 @@ class TestStandardDictionaries:
         assert resp.status_code == 200
         assert resp.json()["dict_code"] == "RD_LVL"
 
-    @pytest.mark.asyncio
     async def test_errors(self, client, db_session):
         raw, key = await _key(db_session, "p7b_dc_b")
         raw_x, key_x = await _key(db_session, "p7b_dc_c")
@@ -124,7 +122,6 @@ class TestStandardDictionaries:
             f"/api/v1/data-standards-v2/{s.id}/dictionaries",
             headers=h, json={"dict_name": "材质"})).status_code == 409
 
-    @pytest.mark.asyncio
     async def test_duplicate_race_integrity(self, client, db_session):
         """并发同名创建：一个成功，另一个走 IntegrityError 兜底 409。"""
         raw, key = await _key(db_session, "p7b_dc_d")
@@ -142,7 +139,6 @@ class TestStandardDictionaries:
         assert codes[0] == 201
         assert codes[1] == 409
 
-    @pytest.mark.asyncio
     async def test_update_scope_rules(self, client, db_session):
         raw, key = await _key(db_session, "p7b_dc_e")
         s = await _std(db_session, key)
@@ -165,7 +161,6 @@ class TestStandardDictionaries:
             f"/api/v1/dictionaries/{d.id}", headers=h, json={"scope": "standard"})
         assert resp.status_code == 400
 
-    @pytest.mark.asyncio
     async def test_delete_rules(self, client, db_session):
         raw, key = await _key(db_session, "p7b_dc_f")
         s = await _std(db_session, key)
@@ -191,7 +186,6 @@ class TestStandardDictionaries:
 
 class TestGlobalDictionaries:
 
-    @pytest.mark.asyncio
     async def test_create_list_detail(self, client, db_session):
         raw, key = await _key(db_session, "p7b_dc_g")
         s = await _std(db_session, key)
@@ -222,7 +216,6 @@ class TestGlobalDictionaries:
             "/api/v1/dictionaries/no-such", headers=h,
             json={"dict_name": "x"})).status_code == 404
 
-    @pytest.mark.asyncio
     async def test_errors(self, client, db_session):
         raw, key = await _key(db_session, "p7b_dc_h")
         await _dict(db_session, name="独名全局", key=key)
@@ -239,7 +232,6 @@ class TestGlobalDictionaries:
 
 class TestDictItems:
 
-    @pytest.mark.asyncio
     async def test_items_crud(self, client, db_session):
         raw, key = await _key(db_session, "p7b_dc_i")
         s = await _std(db_session, key)
@@ -280,7 +272,6 @@ class TestDictItems:
             f"/api/v1/dictionaries/{d.id}/items/no-such",
             headers=h)).status_code == 404
 
-    @pytest.mark.asyncio
     async def test_items_404s(self, client, db_session):
         raw, key = await _key(db_session, "p7b_dc_j")
         s = await _std(db_session, key)
@@ -302,7 +293,6 @@ class TestDictItems:
 
 class TestShareDictionary:
 
-    @pytest.mark.asyncio
     async def test_share_and_404(self, client, db_session):
         raw, key = await _key(db_session, "p7b_dc_k")
         s = await _std(db_session, key)

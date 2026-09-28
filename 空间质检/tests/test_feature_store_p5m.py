@@ -173,7 +173,6 @@ class TestEnsurePartitionSync:
 
 class TestEnsurePartitionAsync:
 
-    @pytest.mark.asyncio
     async def test_creates_when_missing(self):
         db = _FakeDB([_FakeResult(scalar_val=None), _FakeResult()])
         await fs._ensure_partition(db, LineFeature, "sid-2")
@@ -181,7 +180,6 @@ class TestEnsurePartitionAsync:
         assert creates and "line_features_p_sid_2" in creates[0]
         assert db.flushed == 1
 
-    @pytest.mark.asyncio
     async def test_skips_when_exists(self):
         db = _FakeDB([_FakeResult(scalar_val="line_features_p_sid_2")])
         await fs._ensure_partition(db, LineFeature, "sid-2")
@@ -192,7 +190,6 @@ class TestEnsurePartitionAsync:
 
 class TestDropPartition:
 
-    @pytest.mark.asyncio
     async def test_drops_all_tables(self):
         # 每表：exists=True → DETACH → DROP；3 表 × 3 次
         db = _FakeDB([_FakeResult(scalar_val="p"), _FakeResult(), _FakeResult()] * 3)
@@ -201,7 +198,6 @@ class TestDropPartition:
         drops = [s for s in db.executed if s.startswith("DROP TABLE")]
         assert len(detaches) == 3 and len(drops) == 3
 
-    @pytest.mark.asyncio
     async def test_none_exist(self):
         db = _FakeDB([_FakeResult(scalar_val=None)] * 3)
         await fs.drop_partition(db, "sid-1")
@@ -265,7 +261,6 @@ class TestWriteFeatureCommon:
 
 class TestWriteFeature:
 
-    @pytest.mark.asyncio
     async def test_ensure_default(self):
         db = _FakeDB([_FakeResult(scalar_val=None), _FakeResult()])
         status = await fs.write_feature(
@@ -275,7 +270,6 @@ class TestWriteFeature:
         assert any("CREATE TABLE" in s for s in db.executed)
         assert len(db.added) == 1
 
-    @pytest.mark.asyncio
     async def test_ensure_false_skips_ddl(self):
         db = _FakeDB()
         status = await fs.write_feature(
@@ -288,7 +282,6 @@ class TestWriteFeature:
 
 class TestWriteFeaturesBatch:
 
-    @pytest.mark.asyncio
     async def test_flush_every_and_stats(self):
         feats = [_pt_feat(), {"properties": {}}, _pt_feat(3.0, 4.0)]
         db = _FakeDB([_FakeResult(scalar_val="exists")] * 3)
@@ -300,7 +293,6 @@ class TestWriteFeaturesBatch:
         }
         assert db.flushed == 1
 
-    @pytest.mark.asyncio
     async def test_empty_input(self):
         db = _FakeDB([_FakeResult(scalar_val=None)] * 3)
         stats = await fs.write_features_batch(db, "sf", "ak", "f", [])
@@ -345,7 +337,6 @@ class TestWriteFeaturesBatchSync:
 
 class TestAggregateLayerStats:
 
-    @pytest.mark.asyncio
     async def test_mixed_and_default_layer(self):
         db = _FakeDB([
             _FakeResult(rows=[_cntrow("L1", 2), _cntrow(None, 1)]),
@@ -365,7 +356,6 @@ class TestAggregateLayerStats:
         assert any("DELETE" in s for s in db.executed)
         assert any("UPDATE" in s for s in db.executed)
 
-    @pytest.mark.asyncio
     async def test_single_geom_type(self):
         db = _FakeDB([
             _FakeResult(rows=[_cntrow("P", 7)]),
@@ -377,7 +367,6 @@ class TestAggregateLayerStats:
         assert out == {"layers": 1, "point": 7, "line": 0, "polygon": 0, "total": 7}
         assert db.added[0].geometry_type == "Point"
 
-    @pytest.mark.asyncio
     async def test_all_empty(self):
         db = _FakeDB([
             _FakeResult(rows=[]), _FakeResult(rows=[]), _FakeResult(rows=[]),
@@ -392,13 +381,11 @@ class TestAggregateLayerStats:
 
 class TestCountByFile:
 
-    @pytest.mark.asyncio
     async def test_with_api_key_filter(self):
         db = _FakeDB([_FakeResult(scalar_val=2), _FakeResult(scalar_val=3),
                       _FakeResult(scalar_val=1)])
         assert await fs.count_by_file(db, "sf", "ak") == 6
 
-    @pytest.mark.asyncio
     async def test_super_admin_no_filter(self):
         db = _FakeDB([_FakeResult(scalar_val=0), _FakeResult(scalar_val=0),
                       _FakeResult(scalar_val=None)])
@@ -409,14 +396,12 @@ class TestCountByFile:
 
 class TestQueryFeaturesByFile:
 
-    @pytest.mark.asyncio
     async def test_empty_file(self):
         db = _FakeDB([_FakeResult(scalar_val=0)] * 3)
         page, total = await fs.query_features_by_file(db, "sf", None)
         assert page == [] and total == 0
         assert len(db.executed) == 3
 
-    @pytest.mark.asyncio
     async def test_sort_and_geojson_parse(self):
         pt = _featrow("p1", 2, geojson='{"type":"Point","coordinates":[1,2]}')
         ln = _featrow("l1", 1, geojson=None)
@@ -430,7 +415,6 @@ class TestQueryFeaturesByFile:
         assert page[0]["geometry"] is None
         assert page[1]["geometry"] == {"type": "Point", "coordinates": [1, 2]}
 
-    @pytest.mark.asyncio
     async def test_offset_limit_paging(self):
         pt_rows = [_featrow(f"p{i}", i) for i in range(3)]
         db = _FakeDB([
@@ -445,7 +429,6 @@ class TestQueryFeaturesByFile:
 
 class TestTransformFeaturesByFile:
 
-    @pytest.mark.asyncio
     async def test_happy_skip_fail_error(self):
         f1, f2 = SimpleNamespace(id="f1", geometry=None), SimpleNamespace(id="f2", geometry=None)
         f3, f4 = SimpleNamespace(id="f3", geometry=None), SimpleNamespace(id="f4", geometry=None)
@@ -490,7 +473,6 @@ def _oneres(wkt, srid=4326):
 
 class TestRepairFeaturesByFile:
 
-    @pytest.mark.asyncio
     async def test_repair_skips_and_fixes(self):
         p1 = SimpleNamespace(id="p1", geometry=None)
         p2 = SimpleNamespace(id="p2", geometry=None)
@@ -509,7 +491,6 @@ class TestRepairFeaturesByFile:
         assert p2.geometry is not None and p4.geometry is not None
         assert p6.geometry is not None and p6.geometry.srid == 4490
 
-    @pytest.mark.asyncio
     async def test_exception_swallowed(self, monkeypatch):
         """loads 产物 buffer 抛异常 → except 吞掉继续（482-484）。"""
         class _ExplodingGeom:
@@ -531,7 +512,6 @@ class TestRepairFeaturesByFile:
         assert out == {"repaired": 0, "total": 3}
         assert all(f.geometry is None for f in (e1, e2, e3))
 
-    @pytest.mark.asyncio
     async def test_make_valid_fallback(self, monkeypatch):
         """buffer(0) 产物仍 invalid → 478 make_valid 兜底修复。
 
@@ -565,7 +545,6 @@ class TestRepairFeaturesByFile:
 
 class TestRealSmoke:
 
-    @pytest.mark.asyncio
     async def test_write_query_aggregate_drop(self, test_db, api_key_header):
         from tests.conftest import _TestSession
         from app.models.api_key import ApiKey

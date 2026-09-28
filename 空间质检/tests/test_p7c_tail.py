@@ -44,7 +44,6 @@ async def _create_key(db_session, name):
 # ══════════════════════════════════════════════════════════════════════════════
 
 class TestPopulateTableSchemaExcept:
-    @pytest.mark.asyncio
     async def test_poison_xlsx(self, monkeypatch):
         """_parse_xlsx_schema 抛错（坏文件/解析器异常）→ 最外层 except 兜底。"""
         monkeypatch.setattr(
@@ -57,7 +56,6 @@ class TestPopulateTableSchemaExcept:
         assert sf.data_type == "table"
         assert sf.field_schema is None
 
-    @pytest.mark.asyncio
     async def test_poison_csv(self, monkeypatch):
         """_parse_csv_schema 抛错 → 最外层 except 兜底（表级防御）。"""
         monkeypatch.setattr(
@@ -77,7 +75,6 @@ class TestPopulateTableSchemaExcept:
 class TestShpGroupShpCompanion:
     _FEAT = [{"geometry": {"type": "Point", "coordinates": [1, 2]}, "properties": {}}]
 
-    @pytest.mark.asyncio
     async def test_companion_contains_shp(self, monkeypatch):
         """伴生文件 dict 含 .shp 自身 → 循环 2129 continue，不重复写同名文件。"""
         monkeypatch.setattr(data_module, "AsyncSessionLocal", _TestSession)
@@ -118,7 +115,6 @@ _SAMPLE_RESULT = {
 
 
 class TestQualityS4Release:
-    @pytest.mark.asyncio
     async def test_count_zero_but_features_exist(self, client, db_session):
         """feature_count=0 但 point 分表实际有要素 → 放行并以实际要素质检（200）。"""
         raw, key = await _create_key(db_session, "p7c_s4")

@@ -134,7 +134,6 @@ class TestGenerateRulesFromField:
 
 class TestGenerateRulesForStandard:
 
-    @pytest.mark.asyncio
     async def test_generates_for_all_fields(self, db_session):
         raw, hashed = generate_api_key()
         key = ApiKey(key_hash=hashed, name="rg_std_a", is_active=True)

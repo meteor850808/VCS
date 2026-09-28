@@ -42,7 +42,6 @@ async def _autouse_test_db(test_db):
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class TestHealth:
-    @pytest.mark.asyncio
     async def test_health_ok(self, client):
         resp = await client.get("/health")
         assert resp.status_code == 200
@@ -51,24 +50,20 @@ class TestHealth:
 
 
 class TestAuth:
-    @pytest.mark.asyncio
     async def test_missing_api_key(self, client):
         resp = await client.get("/api/v1/jobs")
         assert resp.status_code == 401
 
-    @pytest.mark.asyncio
     async def test_invalid_api_key(self, client):
         resp = await client.get("/api/v1/jobs", headers={"X-API-Key": "invalid_key"})
         assert resp.status_code == 401
 
-    @pytest.mark.asyncio
     async def test_valid_api_key(self, client, api_key_header):
         resp = await client.get("/api/v1/capabilities", headers=api_key_header)
         assert resp.status_code == 200
 
 
 class TestAdmin:
-    @pytest.mark.asyncio
     async def test_create_api_key(self, client, admin_init_header):
         resp = await client.post(
             "/api/v1/admin/apikeys",
@@ -80,7 +75,6 @@ class TestAdmin:
         assert data["name"] == "new_key"
         assert data["api_key"].startswith("vcs_")
 
-    @pytest.mark.asyncio
     async def test_create_api_key_unauthorized(self, client):
         resp = await client.post(
             "/api/v1/admin/apikeys",
@@ -88,7 +82,6 @@ class TestAdmin:
         )
         assert resp.status_code == 403
 
-    @pytest.mark.asyncio
     async def test_list_api_keys(self, client, admin_init_header):
         resp = await client.get("/api/v1/admin/apikeys", headers=admin_init_header)
         assert resp.status_code == 200
@@ -106,7 +99,6 @@ class TestConversion:
         }]
     }
 
-    @pytest.mark.asyncio
     async def test_capabilities(self, client, api_key_header):
         resp = await client.get("/api/v1/capabilities", headers=api_key_header)
         assert resp.status_code == 200
@@ -114,7 +106,6 @@ class TestConversion:
         assert "GeoJSON" in data["output_formats"]
         assert "SHP" in data["input_formats"]
 
-    @pytest.mark.asyncio
     async def test_submit_conversion(self, client, api_key_header):
         content = json.dumps(self.SAMPLE_GEOJSON).encode()
         resp = await client.post(
@@ -128,7 +119,6 @@ class TestConversion:
         assert "job_id" in data
         assert data["status"] == "pending"
 
-    @pytest.mark.asyncio
     async def test_reject_dangerous_filename(self, client, api_key_header):
         resp = await client.post(
             "/api/v1/convert",
@@ -138,7 +128,6 @@ class TestConversion:
         )
         assert resp.status_code == 400
 
-    @pytest.mark.asyncio
     async def test_reject_exe_upload(self, client, api_key_header):
         resp = await client.post(
             "/api/v1/convert",
@@ -148,13 +137,11 @@ class TestConversion:
         )
         assert resp.status_code == 400
 
-    @pytest.mark.asyncio
     async def test_list_jobs(self, client, api_key_header):
         resp = await client.get("/api/v1/jobs", headers=api_key_header)
         assert resp.status_code == 200
         assert isinstance(resp.json(), list)
 
-    @pytest.mark.asyncio
     async def test_batch_delete_terminal_jobs(self, client, db_session):
         """批量硬删除仅允许终态任务：success/failed/cancelled 可删，running 拒绝。"""
         from app.models.api_key import ApiKey
@@ -201,7 +188,6 @@ class TestConversion:
         assert "ok.geojson" not in remaining
         assert "fail.geojson" not in remaining
 
-    @pytest.mark.asyncio
     async def test_detect_format(self, client, api_key_header):
         content = json.dumps(self.SAMPLE_GEOJSON).encode()
         resp = await client.post(
@@ -238,7 +224,6 @@ class TestQuality:
         }]
     }
 
-    @pytest.mark.asyncio
     async def test_quality_check(self, client, api_key_header):
         content = json.dumps(self.SAMPLE_GEOJSON_COMPLETE).encode()
         resp = await client.post(
@@ -252,7 +237,6 @@ class TestQuality:
         assert data["detected_format"] == "GeoJSON"
         assert data["total_features"] == 2
 
-    @pytest.mark.asyncio
     async def test_quality_check_incomplete(self, client, api_key_header):
         content = json.dumps(self.SAMPLE_GEOJSON_INCOMPLETE).encode()
         resp = await client.post(
@@ -264,7 +248,6 @@ class TestQuality:
         data = resp.json()
         assert data["completeness_score"] < 1.0
 
-    @pytest.mark.asyncio
     async def test_list_quality_reports(self, client, api_key_header):
         resp = await client.get("/api/v1/quality", headers=api_key_header)
         assert resp.status_code == 200
@@ -403,7 +386,6 @@ class TestQualityChecker:
 class TestStandardV2Stats:
     """数据标准 v2 统计端点（任务看板汇总）：scope 隔离 + 各类计数。"""
 
-    @pytest.mark.asyncio
     async def test_standard_v2_stats(self, client, db_session):
         from app.models.api_key import ApiKey
         from app.models.data_standard import DataStandard
@@ -468,7 +450,6 @@ class TestStandardV2Stats:
         assert data["dict_items_total"] == 2
         assert data["versions_total"] == 1
 
-    @pytest.mark.asyncio
     async def test_standard_v2_stats_scope_isolated(self, client, db_session):
         """其他 Key 的标准不计入本 Key 的统计。"""
         from app.models.api_key import ApiKey

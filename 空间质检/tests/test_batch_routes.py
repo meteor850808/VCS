@@ -76,7 +76,6 @@ def _make_child(db, key, batch_id, filename="a.shp", status=JobStatus.PENDING,
 # ── _redis_available（Redis 可用性探测，打桩 redis 客户端）───────────────────
 
 class TestRedisAvailable:
-    @pytest.mark.asyncio
     async def test_redis_available_true(self):
         from app.api.v1.batch import _redis_available
         fake = MagicMock()
@@ -85,7 +84,6 @@ class TestRedisAvailable:
             assert _redis_available() is True
         m_from_url.assert_called_once()
 
-    @pytest.mark.asyncio
     async def test_redis_available_false_on_ping_error(self):
         from app.api.v1.batch import _redis_available
         fake = MagicMock()
@@ -93,7 +91,6 @@ class TestRedisAvailable:
         with patch("redis.from_url", return_value=fake):
             assert _redis_available() is False
 
-    @pytest.mark.asyncio
     async def test_redis_available_false_on_import_error(self):
         from app.api.v1.batch import _redis_available
         with patch("builtins.__import__", side_effect=ImportError("no module")):
@@ -103,7 +100,6 @@ class TestRedisAvailable:
 # ── POST /batch/convert ─────────────────────────────────────────────────────
 
 class TestSubmitBatchConversion:
-    @pytest.mark.asyncio
     async def test_submit_with_redis(self, client, db_session, tmp_path):
         """Redis 可用 → apply_async 并行提交 → 202 + RUNNING + 子任务落库。"""
         raw, key = await _create_key(db_session, "batch_submit_ok")
@@ -141,7 +137,6 @@ class TestSubmitBatchConversion:
         submitted_ids = {kw["task_id"] for _, kw in m_apply.call_args_list}
         assert submitted_ids == {r.id for r in rows}
 
-    @pytest.mark.asyncio
     async def test_submit_redis_unavailable_fallback(self, client, db_session, tmp_path):
         """Redis 不可用 → 降级进程内 apply 同步执行，max_retries 保存/恢复。"""
         from app.workers.tasks import run_conversion
@@ -173,7 +168,6 @@ class TestSubmitBatchConversion:
         assert batch is not None
         assert batch.status == "running"
 
-    @pytest.mark.asyncio
     async def test_submit_fallback_apply_exception(self, client, db_session, tmp_path):
         """降级执行中 apply 抛异常 → 内部 except 捕获，不中断 202。"""
         raw, key = await _create_key(db_session, "batch_submit_exc")
@@ -189,7 +183,6 @@ class TestSubmitBatchConversion:
         assert resp.status_code == 202
         assert "已进程内执行" in resp.json()["message"]
 
-    @pytest.mark.asyncio
     async def test_submit_exceeds_max_batch(self, client, db_session):
         """超过 max_batch_size → 413。"""
         raw, key = await _create_key(db_session, "batch_submit_413")
@@ -210,7 +203,6 @@ class TestSubmitBatchConversion:
 # ── GET /batch/{batch_id} ───────────────────────────────────────────────────
 
 class TestGetBatchJob:
-    @pytest.mark.asyncio
     async def test_get_detail(self, client, db_session):
         raw, key = await _create_key(db_session, "batch_get_ok")
         batch = _make_batch(db_session, key, status=BatchJobStatus.RUNNING,
@@ -226,14 +218,12 @@ class TestGetBatchJob:
         assert body["success_count"] == 3
         assert "duration_seconds" in body
 
-    @pytest.mark.asyncio
     async def test_get_not_found(self, client, db_session):
         raw, key = await _create_key(db_session, "batch_get_404")
         resp = await client.get("/api/v1/batch/no-such",
                                 headers={"X-API-Key": raw})
         assert resp.status_code == 404
 
-    @pytest.mark.asyncio
     async def test_get_other_key_forbidden(self, client, db_session):
         """scope 隔离：他人批量 → 404。"""
         raw, key = await _create_key(db_session, "batch_owner")
@@ -249,7 +239,6 @@ class TestGetBatchJob:
 # ── GET /batch（列表）───────────────────────────────────────────────────────
 
 class TestListBatchJobs:
-    @pytest.mark.asyncio
     async def test_list_desc_order(self, client, db_session):
         raw, key = await _create_key(db_session, "batch_list")
         now = datetime.now(timezone.utc)
@@ -266,7 +255,6 @@ class TestListBatchJobs:
         assert set(names) == {"A", "B"}
         assert data[0]["name"] == "B"  # created_at 倒序（更新的在前）
 
-    @pytest.mark.asyncio
     async def test_list_pagination(self, client, db_session):
         raw, key = await _create_key(db_session, "batch_list_pg")
         for i in range(3):
@@ -282,7 +270,6 @@ class TestListBatchJobs:
 # ── DELETE /batch/{batch_id} ────────────────────────────────────────────────
 
 class TestCancelBatchJob:
-    @pytest.mark.asyncio
     async def test_cancel_with_running_child(self, client, db_session):
         """取消 RUNNING + celery_task_id 子任务 → revoke + 全量 CANCELLED。"""
         raw, key = await _create_key(db_session, "batch_cancel")
@@ -305,7 +292,6 @@ class TestCancelBatchJob:
         assert batch.status == "cancelled"
         assert child.status == "cancelled"
 
-    @pytest.mark.asyncio
     async def test_cancel_child_not_running_no_revoke(self, client, db_session):
         """子任务非 RUNNING 或无限 → 不调 revoke。"""
         raw, key = await _create_key(db_session, "batch_cancel_nr")
@@ -326,7 +312,6 @@ class TestCancelBatchJob:
         assert resp.status_code == 204
         m_celery.control.revoke.assert_not_called()
 
-    @pytest.mark.asyncio
     async def test_cancel_not_found(self, client, db_session):
         raw, key = await _create_key(db_session, "batch_cancel_404")
         resp = await client.delete("/api/v1/batch/no-such",
@@ -337,7 +322,6 @@ class TestCancelBatchJob:
 # ── GET /batch/{batch_id}/jobs ──────────────────────────────────────────────
 
 class TestListBatchSubJobs:
-    @pytest.mark.asyncio
     async def test_list_sub_jobs(self, client, db_session):
         raw, key = await _create_key(db_session, "batch_subjobs")
         batch = _make_batch(db_session, key)
@@ -354,7 +338,6 @@ class TestListBatchSubJobs:
         assert {j["original_filename"] for j in data} == {"a.shp", "b.shp"}
         assert data[0]["id"] in (c1.id, c2.id)
 
-    @pytest.mark.asyncio
     async def test_list_sub_jobs_empty(self, client, db_session):
         raw, key = await _create_key(db_session, "batch_subjobs_empty")
         batch = _make_batch(db_session, key)

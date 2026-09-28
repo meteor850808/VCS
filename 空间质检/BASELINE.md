@@ -1,7 +1,7 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-24 · **v2.22.0 Lane② — data.py 收口批次（p5k2 纯函数迁移 + except-swallow 治理 + Redis 测试环境闭环）**：> ① p5k2 纯函数域迁移：`_empty_feature_stats` / `_collect_sub_task_results` 并入 `app/services/data_format_helpers.py`（Lane② 第一批次，见 `docs/revision_v2_22_0.md`）。② data.py except-swallow 治理：`except Exception:` 静默吞异常（pass）全部收口为 `logger.warning(..., exc_info)` —— **LINES:2552 / BARE_EXCEPT_PASS:0 / LOGGED_WARNING:24 / PARSE_OK:True**（提交前复扫帧，含清理/探测路径 7 处漏网补日志）。③ 契约守卫 `tests/test_data_p5k2.py` + `test_data_p5k3.py` 全绿。④ 测试环境闭环：本机拉起项目自带 `Redis8/redis-server.exe`（6379），修复 `test_submit_conversion` Redis 降级路径断言红；全量回归 **1541 passed in 44.66s**（对比 Redis 缺失时 1540 passed + 1 环境红 / 2h40m 时长）。
+> **最后更新**: 2026-09-28 · **v2.22.1 架构优化批次（孤儿模块清除 + pytest 基建现代化）**：> ① 删除孤儿模块 `app/services/quality/scoring.py`（五维评分，生产零引用；真实路径 `quality_checker._calculate_score_legacy` + `reporter._score_color`），`tests/test_scoring.py`（16 例）一并移除。② pytest.ini 开启 `asyncio_mode=auto`，全仓删除 629 处 `@pytest.mark.asyncio`（git diff 复核 629/0）。③ "45 例漏跑"复核为 AST 脚本误报（类级装饰器），HEAD 基线 0 缺漏。④ conftest `client(test_db)` 审计为有意设计，审慎放弃加固。⑤ 全量回归 **1525 passed**（= 1541 − 16 对齐）。
 > **最后更新**（历史）：2026-09-21 · **v2.21.0 报告→预览定位联动批次（方案A 评估）**：> ① 报告违规样本 → 预览页定位联动（方案A）：`app/frontend/app.js` 新增 `locateReportSample(reportId, sampleIndex)` 与 `locatePvByFeatureIndex(pvId, featureIdx)` 两条定位链路（StoredPreview 坐标/要素索引契约）；`TestReportLocateContract` 契约守卫入库（报告 HTML 段 ↔ 预览定位契约）。
 > **最后更新**（历史）：2026-09-20 · **v2.20.0 架构收敛批次（C7/C2/C3/C1/C4 评估）**：> ① C7 切片大小漂移修复：`data.py` 内联 `CHUNK_SIZE_MB=2` vs `settings.file_chunk_size_mb=10`（v2.1 起技术方案权威值）→ 统一到 settings，`expected_max`/413 消息/`MAX_CHUNKS` 注释同步（10MB×500=5GB）；oversize 契约测试更新为 16MB payload。
 > ② C2 secret_key 死配置：全仓零引用（认证走 API Key SHA-256 + admin_init_key 引导，无签名密钥），**非安全漏洞**；保留字段以兼容存量 .env（pydantic-settings extra_forbidden 严格模式），标注 v2.20 弃用，`.env.example` 移除该行；欠债见 §17。
@@ -9,7 +9,7 @@
 > ④ C1 评分权重收敛：`quality_checker.WEIGHTS` 定为唯一权威；`score_overall` 列（库中早已存在但从未写入/映射）补 ORM 映射并落库；`GET /quality/{id}`、`GET /quality/{id}/html`、三条 `QualityReportDetail` 构造路径统一经 `quality._overall_from_scores(WEIGHTS)`；前端 app.js 删除 3 处硬编码权重改用后端 `score_overall`；权重归一化 + 前端无硬编码守卫 + GET 0.815 契约测试。
 > ⑤ C4 评估：data.py 4 个内联助手（`_guess_mime`/`_is_vector_file`/`_extract_layer_name`/`_ingest_srid`）均**无跨模块调用方**，抽取到 file_utils 属无价值重构，放弃（ADR-0001 路由拆分仍需 test-first 专项）；删除生产死代码 `_extract_layer_name`（连同其 3 个测试与留档引用）。
 > 全量 **1537 passed**（v2.19.6 的 1536 基准 +4 新契约测试 −3 死代码测试）。
-> **当前版本**: v2.22.0 · Lane② data.py 收口批次（p5k2 纯函数迁移 + except-swallow 治理 + Redis 测试环境闭环，详见 `docs/revision_v2_22_0.md`）+ v2.21.0 报告→预览定位联动（方案A）· 数据导出 v2.19.0 + 混合几何分组 v2.19.1 + 依赖补全 v2.19.2 + 真实数据导出根因修复 v2.19.3 + MDB Jet4 格式修复 v2.19.4 + File Geodatabase 导出 v2.19.5 + 压缩包自动清理修复 v2.19.6 + 架构收敛批次（C7 切片漂移/C2 死配置弃用/C3 日志轮转/C1 权重收敛）v2.20.0
+> **当前版本**: v2.22.1 · 架构优化批次（孤儿模块清除 + pytest 基建现代化，详见 `docs/revision_v2_22_1.md`）+ v2.22.0 Lane② data.py 收口批次（p5k2 纯函数迁移 + except-swallow 治理，详见 `docs/revision_v2_22_0.md`）+ v2.21.0 报告→预览定位联动（方案A）· 数据导出 v2.19.0 + 混合几何分组 v2.19.1 + 依赖补全 v2.19.2 + 真实数据导出根因修复 v2.19.3 + MDB Jet4 格式修复 v2.19.4 + File Geodatabase 导出 v2.19.5 + 压缩包自动清理修复 v2.19.6 + 架构收敛批次（C7 切片漂移/C2 死配置弃用/C3 日志轮转/C1 权重收敛）v2.20.0
 
 ---
 
@@ -80,12 +80,11 @@
 │   │   ├── spatial.py       # 空间操作 (5 endpoints) — v2.11 transform_results
 │   │   ├── source_data.py   # 源数据管理 (13 endpoints) — P5f 100%
 │   │   └── ws.py            # WebSocket 实时推送 (1 endpoint)
-│   ├── services/            # 32 个服务模块 (顶层 26 + quality 子包 6)
-│   │   ├── quality/         # 质检子包 (6 files)
+│   ├── services/            # 31 个服务模块 (顶层 26 + quality 子包 5)
+│   │   ├── quality/         # 质检子包 (5 files)
 │   │   │   ├── rule_engine.py    # 规则执行引擎
 │   │   │   ├── rule_generator.py # 规则自动生成 — P5i 服务级 100%
 │   │   │   ├── attribute_checker.py # 属性检查器 — P5i 服务级 100%
-│   │   │   ├── scoring.py        # 五维评分
 │   │   │   ├── reporter.py       # 报告生成
 │   │   │   └── models.py         # 质检数据模型
 │   │   ├── format_detection.py   # 格式自动检测
@@ -878,9 +877,10 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 | `rule_engine.py` | 规则执行引擎 — 加载规则、逐条检查、汇总结果 |
 | `rule_generator.py` | 规则自动生成 — 从数据标准字段推导质检规则 |
 | `attribute_checker.py` | 属性检查 — 空值/类型/枚举/长度/格式校验 |
-| `scoring.py` | 五维评分 — 完整性/准确性/一致性/唯一性/拓扑 |
 | `reporter.py` | 报告生成 — HTML/JSON 报告输出 |
 | `models.py` | 质检数据模型 — Pydantic schema |
+
+> **v2.22.1 移除**：`scoring.py`（五维评分孤儿模块）删除——生产零引用，真实评分路径为 `quality_checker._calculate_score_legacy` 单维通用评分 + `reporter._score_color`，16 例专属测试一并移除。
 
 ### 5.2 核心服务 `services/`
 | 模块 | 职责 |
@@ -1497,10 +1497,11 @@ DEBUG: "true"
 
 ### 当前版本
 
-- **CONTEXT.md**: v2.22.0
-- **deploy_linux.sh**: v2.22.0
-- **deploy_windows.bat**: v2.22.0
-- **restart.bat**: v2.22.0
+- **app/main.py**: 2.22.1
+- **CONTEXT.md**: v2.22.1
+- **deploy_linux.sh**: v2.22.1
+- **deploy_windows.bat**: v2.22.1
+- **restart.bat**: v2.22.1
 
 ### 版本追踪位置
 

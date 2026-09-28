@@ -47,7 +47,6 @@ def _exec_main_without(name: str, blocked: set[str]):
 
 class TestGetDb:
 
-    @pytest.mark.asyncio
     async def test_commits_and_closes(self, monkeypatch):
         from app.db import session as mod
 
@@ -66,7 +65,6 @@ class TestGetDb:
         fake.commit.assert_awaited_once()
         fake.close.assert_awaited_once()
 
-    @pytest.mark.asyncio
     async def test_rollback_on_error(self, monkeypatch):
         from app.db import session as mod
 
@@ -92,7 +90,6 @@ class TestGetDb:
 
 class TestMainRoot:
 
-    @pytest.mark.asyncio
     async def test_root(self):
         from app import main as m
         out = await m.root()
@@ -118,7 +115,6 @@ class TestMainOptionalDeps:
 
 class TestMainLifespan:
 
-    @pytest.mark.asyncio
     async def test_normal_lifecycle(self, monkeypatch):
         from app import main as m
 
@@ -130,7 +126,6 @@ class TestMainLifespan:
             assert m._redis_client is fake_redis
         fake_redis.aclose.assert_awaited_once()
 
-    @pytest.mark.asyncio
     async def test_redis_connect_failure_warns(self, monkeypatch, caplog):
         from app import main as m
 
@@ -144,7 +139,6 @@ class TestMainLifespan:
 
 class TestMainHealth:
 
-    @pytest.mark.asyncio
     async def test_cache_hit_skips_db(self, monkeypatch):
         from app import main as m
 
@@ -160,7 +154,6 @@ class TestMainHealth:
         out = await m.health_check()
         assert out == data
 
-    @pytest.mark.asyncio
     async def test_full_ok_and_caches(self, monkeypatch):
         from app import main as m
 
@@ -174,7 +167,6 @@ class TestMainHealth:
         assert m._health_cache["data"] is out
         assert m._health_cache["expires_at"] > time.time() + 5
 
-    @pytest.mark.asyncio
     async def test_redis_ping_error(self, monkeypatch):
         from app import main as m
 
@@ -186,7 +178,6 @@ class TestMainHealth:
         assert out.status == "degraded"
         assert out.redis == "error: timeout"
 
-    @pytest.mark.asyncio
     async def test_redis_unavailable(self, monkeypatch):
         from app import main as m
 

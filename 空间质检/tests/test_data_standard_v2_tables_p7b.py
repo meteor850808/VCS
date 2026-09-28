@@ -102,7 +102,6 @@ async def _table(db_session, std, layer, name="道路面", code="RD", with_dict=
 
 class TestListTables:
 
-    @pytest.mark.asyncio
     async def test_403_stranger(self, client, db_session):
         raw_o, key_o = await _key(db_session, "p7b_tb_a")
         raw_x, key_x = await _key(db_session, "p7b_tb_b")
@@ -122,7 +121,6 @@ class TestListTables:
         assert resp.status_code == 200
         assert resp.json() == []
 
-    @pytest.mark.asyncio
     async def test_with_links(self, client, db_session):
         raw, key = await _key(db_session, "p7b_tb_c")
         s = await _std(db_session, key)
@@ -157,7 +155,6 @@ class TestListTables:
 
 class TestCreateGetTable:
 
-    @pytest.mark.asyncio
     async def test_create_with_fields_and_get(self, client, db_session):
         raw, key = await _key(db_session, "p7b_tb_d")
         s = await _std(db_session, key)
@@ -191,7 +188,6 @@ class TestCreateGetTable:
         assert resp.status_code == 200
         assert resp.json()["table_code"] == "POI"
 
-    @pytest.mark.asyncio
     async def test_404s(self, client, db_session):
         raw, key = await _key(db_session, "p7b_tb_e")
         s = await _std(db_session, key)
@@ -205,7 +201,6 @@ class TestCreateGetTable:
         assert (await client.get(
             "/api/v1/tables/no-such", headers=h)).status_code == 404
 
-    @pytest.mark.asyncio
     async def test_get_with_dict_links(self, client, db_session):
         raw, key = await _key(db_session, "p7b_tb_f")
         s = await _std(db_session, key)
@@ -222,7 +217,6 @@ class TestCreateGetTable:
 
 class TestAttachTable:
 
-    @pytest.mark.asyncio
     async def test_full_attach_flow(self, client, db_session):
         raw, key = await _key(db_session, "p7b_tb_g")
         s = await _std(db_session, key)
@@ -277,7 +271,6 @@ class TestAttachTable:
         assert resp.json()["is_primary"] is True
         assert resp.json()["ordering"] == 7
 
-    @pytest.mark.asyncio
     async def test_cross_standard_400_and_ctx_errors(self, client, db_session):
         raw_o, key_o = await _key(db_session, "p7b_tb_h")
         raw_x, key_x = await _key(db_session, "p7b_tb_i")
@@ -318,7 +311,6 @@ class TestAttachTable:
 
 class TestDetachTable:
 
-    @pytest.mark.asyncio
     async def test_detach_secondary_and_errors(self, client, db_session):
         raw, key = await _key(db_session, "p7b_tb_j")
         s = await _std(db_session, key)
@@ -363,7 +355,6 @@ class TestDetachTable:
 
 class TestListTableLayers:
 
-    @pytest.mark.asyncio
     async def test_primary_then_secondary(self, client, db_session):
         raw, key = await _key(db_session, "p7b_tb_l")
         s = await _std(db_session, key)
@@ -385,7 +376,6 @@ class TestListTableLayers:
         assert links[0]["layer_group"]["id"] == root1.id
         assert links[1]["layer_group"]["id"] == root2.id
 
-    @pytest.mark.asyncio
     async def test_404_403(self, client, db_session):
         raw_o, key_o = await _key(db_session, "p7b_tb_m")
         raw_x, key_x = await _key(db_session, "p7b_tb_n")
@@ -403,7 +393,6 @@ class TestListTableLayers:
 
 class TestUpdateDeleteTable:
 
-    @pytest.mark.asyncio
     async def test_update_table(self, client, db_session):
         raw, key = await _key(db_session, "p7b_tb_o")
         s = await _std(db_session, key)
@@ -418,7 +407,6 @@ class TestUpdateDeleteTable:
         assert resp.json()["table_name"] == "改名表"
         assert resp.json()["geometry_type"] == "MultiPolygon"
 
-    @pytest.mark.asyncio
     async def test_delete_and_404s(self, client, db_session):
         raw, key = await _key(db_session, "p7b_tb_p")
         s = await _std(db_session, key)
@@ -437,7 +425,6 @@ class TestUpdateDeleteTable:
 
 class TestGetLayerDepthMissing:
 
-    @pytest.mark.asyncio
     async def test_nonexistent_layer_returns_zero(self, db_session):
         """_get_layer_depth 对不存在层组返回 0（141 行）。"""
         from app.api.v1.data_standard_v2 import _common as C
