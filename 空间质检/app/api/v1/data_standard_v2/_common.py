@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import urllib.parse
 import uuid
 from typing import Optional
@@ -32,6 +33,65 @@ from app.schemas.data_standard_v2 import (
 MAX_LAYER_DEPTH = 5  # 最大嵌套深度
 
 logger = logging.getLogger("vcs")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# 约束冲突 → 用户可读文案
+# ══════════════════════════════════════════════════════════════════════════════
+
+# PG 把违反的约束名放在 UniqueViolationError 的文本里（asyncpg 不暴露
+# 结构化属性，sqlstate=23505 只能区分「唯一冲突」不能说明是哪一条）。
+# 这里按实测的 UniqueConstraint 名称建映射：把「撞了哪个实体、哪个字段」
+# 说出来，而不是一律报「标准名称已存在」——后者会把用户引向错误的字段。
+_CONSTRAINT_ENTITY: dict[str, str] = {
+    "uq_ds_api_name": "标准名称",
+    "uq_ds_api_code": "标准编码",
+    "uq_slg_std_parent_name": "层组名称",
+    "uq_slg_std_parent_code": "层组编码",
+    "uq_st_layer_name": "数据表名称",
+    "uq_st_layer_code": "数据表编码",
+    "uq_sf_table_field": "字段名称",
+    "uq_sd_standard_name": "字典名称",
+    "uq_di_dict_code": "字典项编码",
+    "uq_slgt_layer_table": "层组与数据表的关联",
+    "uq_sfdl_field_dict": "字段与字典的绑定",
+}
+
+_CONSTRAINT_RE = re.compile(r'唯一约束\s*"([^"]+)"')
+
+
+def _extract_constraint_name(err: IntegrityError) -> str | None:
+    """从 IntegrityError 里取出 PG 唯一约束名；取不到返回 None。
+
+    asyncpg 的错误对象没有 `constraint_name` 属性，约束名只在 `str(e)` 里，
+    因此走文本匹配。这不是理想方案，但比谎报冲突原因安全得多 —— 取不到
+    时上层会退到通用文案。
+    """
+    text = str(err.orig) if getattr(err, "orig", None) is not None else str(err)
+    m = _CONSTRAINT_RE.search(text)
+    return m.group(1) if m else None
+
+
+def _conflict_detail(constraint: str | None, value: str | None = None) -> str:
+    """把约束冲突翻译成指明实体与字段值的文案。
+
+    未知约束**绝不**猜测成「标准名称已存在」——那会让用户去改一个没冲突的
+    字段，改到天荒地老也改不通。退回通用文案并回显约束名，便于排查。
+    """
+    shown = f"「{value}」" if value else ""
+    if constraint is None:
+        return "存在约束冲突（唯一性/外键），创建失败，请检查是否有重名或编码重复"
+    entity = _CONSTRAINT_ENTITY.get(constraint)
+    if entity is None:
+        return f"存在约束冲突（数据库约束 {constraint}），创建失败"
+    return f"{entity}{shown}已存在或重复（数据库约束 {constraint}），创建失败"
+
+
+def _raise_conflict(err: IntegrityError, value: str | None = None) -> HTTPException:
+    """IntegrityError → 精确 409。记日志保留原始 DB 报错，便于排查。"""
+    constraint = _extract_constraint_name(err)
+    logger.warning("约束冲突 constraint=%s value=%r: %s", constraint, value, err.orig)
+    return HTTPException(status_code=409, detail=_conflict_detail(constraint, value))
 
 
 # ══════════════════════════════════════════════════════════════════════════════

@@ -165,9 +165,11 @@ async def import_standard_json(
     try:
         tables_count, fields_count, dicts_count = await _create_json_children(db, std.id, body, warnings, api_key.owner_id)
         await db.flush()
-    except IntegrityError:
+    except IntegrityError as e:
+        # 子实体冲突（字段重名/表重名/字典重名）不得报成「标准名称已存在」——
+        # 那是另一个实体，按提示改标准名解决不了。按实际约束说话。
         await db.rollback()
-        raise HTTPException(409, f"标准名称 '{name}' 已存在（或标准编码 '{code}' 已被使用），导入失败")
+        raise C._raise_conflict(e, name or code)
     return ImportResult(
         standard_id=std.id, name=std.name, mode=mode, updated=False, version=None,
         layer_groups_count=tables_count, tables_count=tables_count,
@@ -401,9 +403,9 @@ async def import_standard_excel(
     try:
         tables_count, fields_count = await _create_flat_children(db, std.id, result.sheets)
         await db.flush()
-    except IntegrityError:
+    except IntegrityError as e:
         await db.rollback()
-        raise HTTPException(409, f"标准名称 '{name}' 已存在，导入失败")
+        raise C._raise_conflict(e, name)
 
     return ImportResult(
         standard_id=std.id,
@@ -507,12 +509,9 @@ async def _import_from_v2(db, api_key, mode, name, description, category, filena
     try:
         counts = await _create_v2_children(db, std.id, v2_result, api_key.owner_id)
         await db.flush()
-    except IntegrityError:
+    except IntegrityError as e:
         await db.rollback()
-        raise HTTPException(
-            409,
-            f"标准名称 '{import_name}' 已存在" + (f"（或标准编码 '{code}' 已被使用）" if code else "") + "，导入失败",
-        )
+        raise C._raise_conflict(e, import_name or code)
 
     return ImportResult(
         standard_id=std.id, name=std.name, mode=mode,
@@ -849,9 +848,9 @@ async def import_standard_csv(
     try:
         tables_count, fields_count, warnings = await _build(std.id)
         await db.flush()
-    except IntegrityError:
+    except IntegrityError as e:
         await db.rollback()
-        raise HTTPException(409, f"标准名称 '{name}' 已存在，导入失败")
+        raise C._raise_conflict(e, name)
 
     return ImportResult(
         standard_id=std.id, name=std.name, mode=mode,

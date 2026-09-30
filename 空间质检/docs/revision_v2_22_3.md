@@ -161,7 +161,7 @@ _field_dict_codes / _duplicate_codes / _manifest_bytes / _build_csv_archive
 
 ## §四 测试
 
-`tests/test_imp_exp_dict_roundtrip.py`（76 例，含 1 例断言卫生守卫）+ `tests/test_csv_upload_edge_cases.py`（2 例）+ `tests/test_import_export_routes.py` 新六角色模板契约。
+`tests/test_imp_exp_dict_roundtrip.py`（76 例，含 1 例断言卫生守卫）+ `tests/test_import_conflict_messages.py`（6 例，约束冲突文案） + `tests/test_csv_upload_edge_cases.py`（2 例）+ `tests/test_import_export_routes.py` 新六角色模板契约。
 
 | 分组 | 覆盖 |
 |------|------|
@@ -178,8 +178,8 @@ _field_dict_codes / _duplicate_codes / _manifest_bytes / _build_csv_archive
 ### 回归
 
 ```
-全量：1695 passed，0 失败
-覆盖：100.00%（11418 stmts / 0 miss，124 文件满覆盖）
+全量：1701 passed，0 失败
+覆盖：100.00%（11439 stmts / 0 miss，124 文件满覆盖）
 前端契约：tests/test_frontend_imp_exp_ui.py 30 passed
 Playwright：scripts/smoke_imp_exp_ui.py 31/31
 node --check app/frontend/app.js：OK
@@ -259,10 +259,68 @@ M11 首次运行为「存活」。追查后确认**不是实现有洞，而是�
 ## §六 未做 / 已知技术债
 
 - **知识图谱**仍为调研结论，未实施。建议纯视图（ORM → nodes/edges + Cytoscape.js/ECharts），不引入图数据库。
-- **CSV 创建路径的宽泛 `IntegrityError` 处理**仍把任何约束冲突都显示为「标准名称已存在」，错误信息会误导。本轮未扩大范围。
 - **Excel 空字典导出问题**：Excel 侧 `if d.items` 会静默丢弃空字典（CSV 归档已能表达）。本轮未改。
 - `update/upsert` 三格式统一返回 201（沿用既有跨格式契约，非本版引入）。
 - `_delete_standard_children` 保持全删重建（见 Q3）。
+
+---
+
+## §六·补 约束冲突错误信息纠偏（已收口）
+
+§六 开头记录的「宽泛 `IntegrityError` 误报」在本轮追加收口。
+
+### 缺陷实证
+
+新建标准时**编码**已被占用（名称全新），接口返回：
+
+```
+409 标准名称 '全新的名字' 已存在（或标准编码 'TAKEN' 已被使用），创建失败
+```
+
+**名字根本没冲突。** 用户按提示去改名字永远改不通 —— 这是比崩溃更糟的失败：
+接口给出可执行建议，但那个建议是错的。
+
+根因：6 处 `except IntegrityError:` 丢弃异常内容，一律套用「标准名称已存在」文案。
+`dictionaries.py` 的同名分支反而正确（该路径已预查重，且记了 `e.orig` 日志）。
+
+### 修复
+
+1. `_common.py` 新增约束名 → 实体的映射，覆盖 8 张表 11 条唯一约束
+   （约束名从 `models/*.py` 的 `UniqueConstraint` 实测导出，不靠猜）：
+
+   | 约束 | 实体 |
+   |------|------|
+   | `uq_ds_api_name` / `uq_ds_api_code` | 标准名称 / 标准编码 |
+   | `uq_slg_std_parent_name` / `uq_slg_std_parent_code` | 层组名称 / 层组编码 |
+   | `uq_st_layer_name` / `uq_st_layer_code` | 数据表名称 / 数据表编码 |
+   | `uq_sf_table_field` | 字段名称 |
+   | `uq_sd_standard_name` / `uq_di_dict_code` | 字典名称 / 字典项编码 |
+   | `uq_slgt_layer_table` / `uq_sfdl_field_dict` | 层组-表关联 / 字段-字典绑定 |
+
+2. `_extract_constraint_name()` 从 `IntegrityError` 取 PG 约束名。
+   **注意**：asyncpg 的错误对象**没有** `constraint_name` 属性，`sqlstate=23505`
+   只能区分「唯一冲突」不能说明是哪一条 —— 约束名只在 `str(e.orig)` 文本里，
+   故走正则匹配。这是当前驱动下的次优解（换 `psycopg` 可拿到结构化字段）。
+3. `_conflict_detail()` 生成文案。**未知约束绝不猜测成「标准名称已存在」**，
+   退回通用文案并回显约束名，便于排查。
+4. `_raise_conflict()` 统一入口，补上此前完全缺失的 `logger.warning`。
+5. 接入 5 处：`standards.py` 2 处（create / update）、`import_export.py` 4 处
+   （json / excel / csv / v2 模板导入）。`standards.py` 的 create 按约束类型
+   决定回显 `code` 还是 `name` —— 编码冲突不该回显名称，反之亦然。
+
+### 修复前后
+
+| 场景 | 修复前 | 修复后 |
+|------|--------|--------|
+| 编码撞车（名称全新） | `标准名称 '全新的名字' 已存在` ❌ | `标准编码「TAKEN」已存在或重复（uq_ds_api_code）` ✅ |
+| 名称撞车（编码全新） | 扯上无辜的编码 ⚠️ | `标准名称「X」已存在或重复（uq_ds_api_name）` ✅ |
+| 子实体冲突（字段重名等） | 报「标准名称已存在」 ❌ | 报「字段名称…已存在（uq_sf_table_field）」 ✅ |
+
+### 回归
+
+`tests/test_import_conflict_messages.py`（6 例）：3 个 HTTP 端点级 + 3 个纯函数级
+（含 9 条约束的映射表逐条断言、未知约束与缺失约束的兜底）。
+全量 **1701 passed**，覆盖 **100.00%**（11439 stmts / 0 miss），随机序与固定序均通过。
 
 ---
 
@@ -271,6 +329,10 @@ M11 首次运行为「存活」。追查后确认**不是实现有洞，而是�
 **「导出自己认自己」不是往返测试**。往返测试的「给定」必须由 ORM 直搭源状态（不依赖被测导入路径），否则测的是「导入认得导出」而非「结构真的等价」。
 
 **导出格式的每一列都要有消费方**。写了但没人读的列 = 静默数据丢失，比没写更难发现。
+
+**笼统的异常兜底会把「诊断」变成「误导」**。`except IntegrityError` + 固定文案
+看似处理了异常，实则把根因替换成了猜测；而猜测又恰好可执行，用户的信任被引导向
+错误方向。宁可给「约束 `uq_xxx` 冲突」这种不友好但真实的文案。
 
 ---
 

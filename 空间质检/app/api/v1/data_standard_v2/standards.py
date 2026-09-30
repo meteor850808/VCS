@@ -23,6 +23,8 @@ from app.schemas.data_standard_v2 import (
     PaginatedResponse, DataStandardV2Stats,
 )
 
+from app.api.v1.data_standard_v2._common import _raise_conflict, _extract_constraint_name
+
 router = APIRouter()
 
 
@@ -162,9 +164,13 @@ async def create_standard(
     db.add(std)
     try:
         await db.flush()
-    except IntegrityError:
+    except IntegrityError as e:
+        # 按实际撞的约束说话：编码冲突不能说「名称已存在」，否则用户
+        # 改名字永远改不通（v2.22.3 前的已知债）。回显值与约束对齐 ——
+        # 名称冲突回显 name，编码冲突回显 code。
         await db.rollback()
-        raise HTTPException(409, f"标准名称 '{body.name}' 已存在" + (f"（或标准编码 '{body.code}' 已被使用）" if body.code else "") + "，创建失败")
+        shown = body.code if _extract_constraint_name(e) == "uq_ds_api_code" else body.name
+        raise _raise_conflict(e, shown)
 
     return DataStandardBrief.model_validate(std)
 
@@ -215,9 +221,9 @@ async def update_standard(
 
     try:
         await db.flush()
-    except IntegrityError:
+    except IntegrityError as e:
         await db.rollback()
-        raise HTTPException(409, "标准名称或标准编码与现有标准冲突，更新失败")
+        raise _raise_conflict(e, body.name)
     return DataStandardBrief.model_validate(std)
 
 
