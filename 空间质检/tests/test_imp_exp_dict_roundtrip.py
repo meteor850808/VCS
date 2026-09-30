@@ -831,9 +831,13 @@ class TestImportCsvArchive:
         assert any("NOPE" in w for w in r2.json()["warnings"]), r2.json()["warnings"]
 
     async def test_archive_duplicate_code_warns_on_import(self, client, db_session):
-        """用户手改 CSV 引入重复编码 → 导入侧也要检出（首次出现生效）。"""
+        """用户手改 CSV 引入重复编码 → 导入侧也要检出（首次出现生效）。
+
+        断言必须锚定「表编码重复」+ 编码本身，不能用裸「重复」：
+        种子/导入名一旦含「重复」，导入必发的标准名称冲突告警就会满足它。
+        """
         raw, key = await _key(db_session, "rt_i5")
-        std_id = await _seed_rich_standard(db_session, key, "导入侧重复")
+        std_id = await _seed_rich_standard(db_session, key, "手改归档")
         r1 = await client.post(f"/api/v1/data-standards-v2/{std_id}/export?format=csv",
                                headers={"X-API-Key": raw})
         with zipfile.ZipFile(io.BytesIO(r1.content)) as zf:
@@ -852,9 +856,10 @@ class TestImportCsvArchive:
             files = _upload_all(zipfile.ZipFile(buf))
         r2 = await client.post("/api/v1/data-standards-v2/import/csv",
                                headers={"X-API-Key": raw},
-                               data={"name": "导入侧重复副本", "mode": "create"}, files=files)
+                               data={"name": "手改归档副本", "mode": "create"}, files=files)
         assert r2.status_code == 201, r2.text
-        assert any("重复" in w for w in r2.json()["warnings"]), r2.json()["warnings"]
+        assert any("表编码重复" in w and "SURF" in w for w in r2.json()["warnings"]), \
+            r2.json()["warnings"]
         # 「首次出现生效」= 重复行不落库（DB 上有 uq_st_layer_code / uq_st_layer_name）
         assert r2.json()["tables_count"] == 2, r2.json()["tables_count"]
 
@@ -1132,13 +1137,20 @@ class TestArchiveDegradation:
 class TestArchiveDuplicateCodes:
 
     async def test_duplicate_layer_group_code_skipped(self, client, db_session):
+        """重复层组编码必须跳过。
+
+        样本刻意用「编码相同、名称不同」：若复制整行，name 检查会兜住，
+        去重逻辑的回归就不会被本用例发现（名称去重是另一条独立分支）。
+        另外种子名不能包含「层组编码重复」，否则导入必发的标准名称冲突告警
+        会以子串方式满足断言，形成假阳性。
+        """
         raw, key = await _key(db_session, "rt_l1")
-        std_id = await _seed_rich_standard(db_session, key, "层组编码重复")
+        std_id = await _seed_rich_standard(db_session, key, "组码撞车")
         raw_csv = await _export_csv(client, raw, std_id)
         rows = _csv_rows(zipfile.ZipFile(io.BytesIO(raw_csv)).read(_CSV_ROLES["layer_groups"]))
-        rows.append(list(rows[1]))                # 整行复制 → 层组编码 RD 重复
+        rows.append(["另一个名字", rows[1][1], "", "同码不同名"])   # 编码 RD 重复，名称不同
         patched = _repack(raw_csv, rows={"layer_groups": rows})
-        r = await _import_csv(client, raw, _files_from_zip(patched), "层组编码重复副本")
+        r = await _import_csv(client, raw, _files_from_zip(patched), "组码撞车副本")
         assert r.status_code == 201, r.text
         assert len((await _snapshot(db_session, r.json()["standard_id"]))["groups"]) == 2
         assert any("层组编码重复" in w for w in r.json()["warnings"]), r.json()["warnings"]
@@ -1159,14 +1171,18 @@ class TestArchiveDuplicateCodes:
         assert any("同一层组下重复" in w for w in r.json()["warnings"]), r.json()["warnings"]
 
     async def test_duplicate_dict_code_warns_but_keeps_both_rows(self, client, db_session):
-        """字典无唯一约束：重复行保留（不丢用户数据），但绑定只认首次出现。"""
+        """字典无唯一约束：重复行保留（不丢用户数据），但绑定只认首次出现。
+
+        种子名不能包含「字典编码重复」：导入必发的标准名称冲突告警会带出这个名字，
+        以子串方式满足下面的 warnings 断言，形成假阳性。
+        """
         raw, key = await _key(db_session, "rt_l3")
-        std_id = await _seed_rich_standard(db_session, key, "字典编码重复")
+        std_id = await _seed_rich_standard(db_session, key, "两本材料表")
         raw_csv = await _export_csv(client, raw, std_id)
         rows = _csv_rows(zipfile.ZipFile(io.BytesIO(raw_csv)).read(_CSV_ROLES["dictionaries"]))
         rows.append(["MAT", "另一个面层材料", "standard", "同码不同名"])
         patched = _repack(raw_csv, rows={"dictionaries": rows})
-        r = await _import_csv(client, raw, _files_from_zip(patched), "字典编码重复副本")
+        r = await _import_csv(client, raw, _files_from_zip(patched), "两本材料表副本")
         assert r.status_code == 201, r.text
         assert any("字典编码重复" in w for w in r.json()["warnings"]), r.json()["warnings"]
 
@@ -1438,15 +1454,19 @@ class TestArchiveStandardRole:
         assert std.category == "national"
 
     async def test_standard_role_only_first_row_is_used(self, client, db_session):
-        """`标准信息.csv` 是单行语义；多出来的行告警而不是静默吞掉。"""
+        """`标准信息.csv` 是单行语义；多出来的行告警而不是静默吞掉。
+
+        种子名不能含「标准信息」：导入必发的标准名称冲突告警会带出它，
+        以子串方式满足下面的 warnings 断言，形成假阳性。
+        """
         raw, key = await _key(db_session, "rt_meta6")
-        std_id = await _seed_rich_standard(db_session, key, "多行标准信息")
+        std_id = await _seed_rich_standard(db_session, key, "单值角色")
         patched = _repack(await _export_csv(client, raw, std_id), rows={"standard": [
             ["标准名称", "标准描述", "分类"],
-            ["多行标准信息", "第一行描述", "custom"],
+            ["单值角色", "第一行描述", "custom"],
             ["第二行", "不该被用", "custom"]]})
 
-        r = await _import_csv(client, raw, _files_from_zip(patched), "多行标准信息副本")
+        r = await _import_csv(client, raw, _files_from_zip(patched), "单值角色副本")
         assert r.status_code == 201, r.text
         assert any("标准信息" in w and "行" in w for w in r.json()["warnings"]), r.json()["warnings"]
         imported = await db_session.get(DataStandard, r.json()["standard_id"])
@@ -1499,3 +1519,52 @@ class TestLinksFeedQualityRules:
         value_in_set = [ru for ru in rules if ru.rule_type == "VALUE_IN_SET"]
         assert value_in_set, "绑定导入后未生成 VALUE_IN_SET 规则，值域质检仍会失效"
         assert value_in_set[0].params["allowed_values"] == ["A"]
+
+
+class TestWarningAssertionsAreNotFooledByNames:
+    """守卫：`any("<文案>" in w ...)` 不能被标准名称冲突告警顺手满足。
+
+    导入时只要归档名与表单名不同，就必发一条
+    「标准名称为「X」，与导入名称「Y」不一致」告警，其中带出 X 和 Y。
+    若断言文案是 X/Y 的子串（如断言「重复」而种子名叫「导入侧重复」），
+    这条无关告警就会让断言恒真 —— 变异测试里表现为「变异存活」，但根因是
+    测试本身没在测想测的东西。
+
+    这里做静态扫描，把这类隐患挡在 review 之前。
+    """
+
+    #: 导入必发的名称冲突告警格式（见 import_export._merge_standard_meta）
+    _NAME_CONFLICT = "标准名称为「{name}」"
+
+    def test_no_warning_assertion_is_a_substring_of_a_test_fixture_name(self):
+        import re as _re
+        from pathlib import Path as _Path
+
+        src = _Path(__file__).read_text(encoding="utf-8")
+        lines = src.splitlines()
+
+        blocks, name, start = [], None, 0
+        for i, ln in enumerate(lines):
+            m = _re.match(r"\s*async def (test_\w+)", ln)
+            if m:
+                if name:
+                    blocks.append((name, start, i))
+                name, start = m.group(1), i
+        if name:
+            blocks.append((name, start, len(lines)))
+
+        problems: list[str] = []
+        for tname, s, e in blocks:
+            body = "\n".join(lines[s:e])
+            fixtures = (_re.findall(r'_seed_rich_standard\(db_session,\s*key,\s*"([^"]+)"', body)
+                        + _re.findall(r'_import_csv\([^,]+,\s*[^,]+,\s*[^,]+,\s*"([^"]+)"', body))
+            needles = (_re.findall(r'any\(\s*"([^"]+)"\s+in\s+w', body)
+                       + _re.findall(r"any\(\s*'([^']+)'\s+in\s+w", body))
+            for needle in needles:
+                for fx in fixtures:
+                    if needle and needle in fx:
+                        problems.append(
+                            f"{tname} (line {s + 1}): 断言文案 {needle!r} 是 fixture 名 "
+                            f"{fx!r} 的子串，会被名称冲突告警 {self._NAME_CONFLICT.format(name=fx)} 满足")
+
+        assert not problems, "warnings 断言存在子串假阳性：\n  " + "\n  ".join(problems)

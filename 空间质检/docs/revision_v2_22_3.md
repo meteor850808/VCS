@@ -161,7 +161,7 @@ _field_dict_codes / _duplicate_codes / _manifest_bytes / _build_csv_archive
 
 ## §四 测试
 
-`tests/test_imp_exp_dict_roundtrip.py`（75 例）+ `tests/test_csv_upload_edge_cases.py`（2 例）+ `tests/test_import_export_routes.py` 新六角色模板契约。
+`tests/test_imp_exp_dict_roundtrip.py`（76 例，含 1 例断言卫生守卫）+ `tests/test_csv_upload_edge_cases.py`（2 例）+ `tests/test_import_export_routes.py` 新六角色模板契约。
 
 | 分组 | 覆盖 |
 |------|------|
@@ -172,17 +172,67 @@ _field_dict_codes / _duplicate_codes / _manifest_bytes / _build_csv_archive
 | CSV 降级 | 无 manifest 走 legacy、精简归档不告警、缺层组合成兜底组、未知层组/父级/表/字典引用、重复层组与表跳过、重复字典保留、代码留空可用 |
 | `标准信息.csv` | 往返恢复 description/category、表单优先、名称冲突告警不静默改名、角色缺席时只用表单、update 模式生效、多行告警、**导出必须带表头行**（回归守卫） |
 | 质检联动 | 导入建链后 `generate_rules_for_standard` 能生成 `VALUE_IN_SET` 规则 |
+| 断言卫生 | 守卫用例：禁止 warnings 断言文案成为 fixture 名的子串（假阳性） |
+| 变异测试 | 11 条语义变异全部被捕获（见下） |
 
 ### 回归
 
 ```
-全量：1694 passed，0 失败
+全量：1695 passed，0 失败
 覆盖：100.00%（11418 stmts / 0 miss，124 文件满覆盖）
 前端契约：tests/test_frontend_imp_exp_ui.py 30 passed
 Playwright：scripts/smoke_imp_exp_ui.py 31/31
 node --check app/frontend/app.js：OK
 归档人工校验：scripts/verify_csv_archive.py
+变异测试：scripts/mutation_check.py 11/11 全部捕获（0 存活）
 ```
+
+### 变异测试
+
+`scripts/mutation_check.py` 对 `import_export.py` 的关键契约逐条注入语义变异，跑
+`tests/test_imp_exp_dict_roundtrip.py` 验证「测试真的会红」。11 条全部被捕获，
+且每次运行结束自动还原源文件、复跑基线确认 PASS。
+
+| # | 变异意图 |
+|---|----------|
+| M1 | 必需角色判断反转：`tables`/`fields` 缺席不报 400 |
+| M2 | 「名称永不覆盖」被去掉：归档名称直接改写导入名称 |
+| M3 | 空字典又被过滤掉（回退到 Excel 侧 `if d.items` 的旧行为） |
+| M4 | 重复编码检测失效：`diagnostics` 永远为空 |
+| M5 | 未知字典编码不告警（静默跳过绑定） |
+| M6 | `standard` 角色的 `description` 不消费（回到 §五 修复前） |
+| M7 | BOM 被移除（中文用户在 Excel 里双击会乱码） |
+| M8 | 必需角色缺席只告警不报错（静默建空标准） |
+| M9 | `standard` 角色回到 §五 的错位 bug（首格表头文字 + 3 个数据值） |
+| M10 | legacy 降级失效：有 manifest 也走 legacy（外部作者的旧 ZIP 会静默丢结构） |
+| M11 | 重复层组编码不再跳过（撞 DB 唯一约束 → 500） |
+
+### 变异测试暴露的测试缺陷
+
+M11 首次运行为「存活」。追查后确认**不是实现有洞，而是测试在假阳性**：
+
+- `test_duplicate_layer_group_code_skipped` 用整行复制制造重复，
+  于是「编码重复」和「名称重复」两个分支**同时**命中；变异掉 code 分支后
+  name 分支兜住，落库结果不变，code 分支从未被真正考验。
+- 该用例的种子标准名叫「层组编码重复」，导入时必发
+  「标准名称为「层组编码重复」，与导入名称…不一致」告警，
+  而断言正是 `any("层组编码重复" in w ...)` —— 被这条**无关告警**以子串满足。
+
+同类隐患在全文件扫出 3 处，全部修掉：
+
+| 用例 | 问题 | 修法 |
+|------|------|------|
+| `test_duplicate_layer_group_code_skipped` | 种子名含断言文案；样本同时触发两个分支 | 改名「组码撞车」；重复行改成**同码不同名**，让 name 分支兜不住 |
+| `test_duplicate_dict_code_warns_but_keeps_both_rows` | 种子名「字典编码重复」= 断言文案 | 改名「两本材料表」 |
+| `test_archive_duplicate_code_warns_on_import` | 断言文案是裸「重复」，种子名「导入侧重复」含之 | 改名「手改归档」；断言锚定 `表编码重复` + `SURF` |
+| `test_standard_role_only_first_row_is_used` | 断言「标准信息」，种子名「多行标准信息」含之 | 改名「单值角色」 |
+
+并新增永久守卫 `TestWarningAssertionsAreNotFooledByNames` —— 静态扫描本文件，
+禁止任何 `any("<文案>" in w ...)` 的文案成为 fixture 名的子串。
+（守卫自身已做注入验证：临时塞入假阳性 → 用例转红。）
+
+> 教训：变异测试的价值不只在「发现实现有洞」，同样在「发现测试没在测它声称的东西」。
+> 一条恒真的断言比没有断言更危险 —— 它让覆盖率报告说谎。
 
 ### 新增/修改的既有测试
 

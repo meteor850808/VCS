@@ -28,7 +28,7 @@
 │   ├── frontend/        # SPA前端
 │   └── workers/         # Celery任务
 ├── alembic/             # 数据库迁移
-├── scripts/             # 初始化/迁移/修复/冒烟脚本 (17 files: 15 py + ps1/bat 等)
+├── scripts/             # 初始化/迁移/修复/冒烟脚本 (18 files: 16 py + ps1/bat 等)
 ├── tests/               # pytest 测试套件 (75 个 test_*.py, 1617 例)
 └── docs/                # 设计文档（revision_history + 主目录 15 个 revision_v*.md + archive/ 30 个归档文件）
 ```
@@ -71,5 +71,5 @@ docker-compose up -d
 - **32** 数据库物理表
 - **27** 服务模块
 - **21** ORM 模型
-- **18** 脚本文件（15 个 .py + ps1/bat 等，含 v2.22.3 新增 `verify_csv_archive.py`）
-- **77** `tests/test_*.py`，**1694** 测试用例（100% 覆盖，11418 stmts / 0 miss）
+- **19** 脚本文件（16 个 .py + ps1/bat 等，含 v2.22.3 新增 `verify_csv_archive.py` 与 `mutation_check.py`）
+- **77** `tests/test_*.py`，**1695** 测试用例（100% 覆盖，11418 stmts / 0 miss）
