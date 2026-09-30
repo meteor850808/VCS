@@ -392,6 +392,69 @@ if d_def.dict_code:                     # 有编码才注册字段绑定
 
 ---
 
+## §六·补三 版本回滚快照保真度（已收口）
+
+知识图谱方案取证（图数据库 vs 纯视图）时顺带发现的**静默丢数据**，优先级高于图谱本身。
+
+### 缺陷链
+
+`rollback_version` 的流程是「先全删、再从快照重建」：
+
+```
+_delete_standard_children   →  删 FieldDictLink/Field/Table/LayerGroup/Item/Dict
+_restore_from_snapshot      →  按 snapshot_data 重建
+```
+
+但 `_build_standard_snapshot` 只存了实体主干 —— **两张「边」表压根不在快照里**，
+一批列也没存。于是回滚等于：
+
+| 丢失项 | 后果 |
+|---|---|
+| `StandardFieldDictLink`（整个实体） | **字段-字典绑定全丢** → 值域质检（`VALUE_IN_SET` / A5 值域 31010005）整链失效 |
+| `StandardDictionary.dict_code` | v2.22.3 刚确立的绑定主键没了 |
+| `DictionaryItem.parent_code` | 字典层级塌成平铺 |
+| S9 次归属（`StandardLayerGroupTableLink`） | 只恢复主归属，多分类丢失 |
+| 层组/表/字典项的 `description`/`ordering` | 元信息丢失 |
+| `StandardDictionary.description`/`is_system`、表的 `description` | 同上 |
+
+另有两个**幽灵字段**：快照写入 `field_code` / `table_type_ext`，但 ORM 里没有
+这两列 —— 写了又不会被恢复，纯虚假安全感。
+
+### 修法
+
+**快照端**（`_build_standard_snapshot`）：
+- 补 `selectinload(table_links)` / `selectinload(field_links)` 两张边表的加载
+- 补 `field_dict_links` + `layer_group_table_links` 两个顶层键（含次归属、
+  `is_primary` / `filter_condition` / `ordering`）
+- 字典补 `dict_code` / `description` / `is_system`；字典项补 `parent_code` /
+  `description` / `ordering`；层组与表补 `description` / `ordering`
+- 删两个幽灵字段
+
+**恢复端**（`_restore_from_snapshot`）：
+- 顺序改为**先建完所有实体，再建边** —— 边两端都是 FK，实体没落库插边会撞约束
+- `_restore_layer` 不再顺手 `_primary_table_link`（显式边存在时会与快照里的
+  主归属行撞 `uq_slgt_layer_table`）；主归属统一在边段恢复
+- **老快照兼容**：没有边表的旧版本快照 → 按 `layer_id` 兜底补一条主归属，
+  保证「每表恰有一主归属」不变量；缺列键走默认值，不 KeyError
+
+### 回归与变异
+
+`tests/test_version_snapshot_fidelity.py`（9 例）：边保真 4（绑定含
+`is_primary`/`filter_condition`/`ordering`、dict_code、字典层级、S9 次归属）+
+列保真 2（层/表/字段元信息）+ 幽灵字段 1 + 老快照兼容 2（无边表回滚、缺键不炸）。
+
+变异 **14/14 捕获**：逐条还原各丢失项（不重建绑定、不重建 S9、丢 dict_code、
+丢 parent_code、丢各 description/ordering、老快照不补主归属、幽灵字段写回等）。
+首轮 M14「S9 ordering」漏过 —— 揪出一个**测试自身的假绿缺陷**：
+
+> 回滚用快照里的**相同 id** 重建实体，而测试全程共用一个 `db_session` ——
+> 查询命中 identity map 里破坏前的旧对象，断言的其实是「没变过」而非
+> 「被还原了」。修复：断言前 `db_session.expire_all()`。
+
+全量 **1718 passed**，覆盖 **100.00%**（11465 stmts / 0 miss），随机序与固定序均通过。
+
+---
+
 ## §七 教训
 
 **「导出自己认自己」不是往返测试**。往返测试的「给定」必须由 ORM 直搭源状态（不依赖被测导入路径），否则测的是「导入认得导出」而非「结构真的等价」。
@@ -410,6 +473,15 @@ if d_def.dict_code:                     # 有编码才注册字段绑定
 **「下游已经准备好」是最强的修法依据**。发现某类输入被丢弃时，先看消费方是否
 已经写好了处理逻辑 —— 若 `_create_v2_children` 早就按「可以没有编码」写，
 那解析器的丢弃就是单点 bug，照下游契约回填即可，不必另立语义。
+
+**「删除」与「快照」必须成对审计**。任何「先删后建」的路径，删除清单里的
+每一项都要能回答「快照记了它吗？」—— 本缺陷正是 `_delete_standard_children`
+删了绑定与 S9 边，而快照构造者根本不知道有这些东西要记。删了但没记 = 回滚即丢。
+
+**同 id 重建会让断言读到内存里的旧世界**。回滚/恢复类测试若全程共用一个
+session，重建的实体与旧实体主键相同，查询会命中 identity map 里的陈旧对象 ——
+变异测试是发现这种「假绿」的最有效手段：实现怎么改测试都绿，说明断言根本
+没落在数据库上。`expire_all()` 应成为此类测试的标准动作。
 
 ---
 

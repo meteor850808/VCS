@@ -322,14 +322,26 @@ async def rollback_version(
 # ══════════════════════════════════════════════════════════════════════════════
 
 async def _build_standard_snapshot(db: AsyncSession, standard_id: str) -> dict:
-    """构建标准的完整快照。"""
+    """构建标准的完整快照。
+
+    **保真度约定**：凡回滚后应恢复的列，这里都必须写进去。早前这个函数
+    只存了实体主干，漏掉「边」（字段-字典绑定、S9 次归属）和一批列
+    （`dict_code` / `parent_code` / 各 `description` / `ordering`），而
+    `_delete_standard_children` 会把它们全删 —— 于是回滚 = 静默丢数据。
+    绑定一丢，值域质检（`VALUE_IN_SET` / A5 值域）整链失效。
+    """
     q = select(DataStandard).where(DataStandard.id == standard_id).options(
         selectinload(DataStandard.layer_groups).selectinload(StandardLayerGroup.children),
         selectinload(DataStandard.layer_groups).selectinload(StandardLayerGroup.tables)
             .selectinload(StandardTable.fields),
+        selectinload(DataStandard.layer_groups).selectinload(StandardLayerGroup.table_links),
         selectinload(DataStandard.standard_dictionaries).selectinload(StandardDictionary.items),
+        selectinload(DataStandard.standard_dictionaries)
+            .selectinload(StandardDictionary.field_links),
     ).execution_options(populate_existing=True)
     result = await db.execute(q)
+    # 调用方（publish_standard）已先 db.get + 404，这里必命中；
+    # 不做 None 分支 —— 那是测不到的防御代码，scalar_one 语义更诚实。
     std = result.scalar_one()
 
     def layer_to_dict(layer):
@@ -338,6 +350,8 @@ async def _build_standard_snapshot(db: AsyncSession, standard_id: str) -> dict:
             "group_name": layer.group_name,
             "group_code": layer.group_code,
             "parent_id": layer.parent_id,
+            "description": layer.description,
+            "ordering": layer.ordering,
             "tables": [
                 {
                     "id": t.id,
@@ -345,22 +359,22 @@ async def _build_standard_snapshot(db: AsyncSession, standard_id: str) -> dict:
                     "table_code": t.table_code,
                     "table_type": t.table_type,
                     "geometry_type": t.geometry_type,
-                    "table_type_ext": None,
+                    "description": t.description,
+                    "ordering": t.ordering,
                     "fields": [
                         {
                             "id": f.id,
                             "field_name": f.field_name,
-                            "field_alias": getattr(f, "field_alias", None),
-                            "field_code": getattr(f, "field_code", None),
+                            "field_alias": f.field_alias,
                             "data_type": f.data_type,
-                            "length": getattr(f, "length", None),
-                            "precision": getattr(f, "precision", None),
-                            "nullable": getattr(f, "nullable", True),
-                            "is_primary_key": getattr(f, "is_primary_key", False),
-                            "is_required": getattr(f, "is_required", False),
-                            "default_value": getattr(f, "default_value", None),
-                            "description": getattr(f, "description", None),
-                            "ordering": getattr(f, "ordering", None),
+                            "length": f.length,
+                            "precision": f.precision,
+                            "nullable": f.nullable,
+                            "is_primary_key": f.is_primary_key,
+                            "is_required": f.is_required,
+                            "default_value": f.default_value,
+                            "description": f.description,
+                            "ordering": f.ordering,
                         }
                         for f in t.fields
                     ],
@@ -370,21 +384,60 @@ async def _build_standard_snapshot(db: AsyncSession, standard_id: str) -> dict:
             "children": [layer_to_dict(c) for c in layer.children],
         }
 
+    # S9 层组-表关联：含次归属。仅靠 layer.tables 只能还原主归属那条边。
+    table_links = [
+        {
+            "id": lk.id,
+            "layer_group_id": lk.layer_group_id,
+            "table_id": lk.table_id,
+            "is_primary": lk.is_primary,
+            "ordering": lk.ordering,
+        }
+        for lg in std.layer_groups
+        for lk in (lg.table_links or [])
+    ]
+
     return {
         "standard": {
             "name": std.name, "code": std.code,
             "category": std.category, "version": std.version,
+            "description": getattr(std, "description", None),
         },
         "layer_groups": [
             layer_to_dict(lg) for lg in std.layer_groups if lg.parent_id is None
         ],
         "dictionaries": [
             {
-                "id": d.id, "dict_name": d.dict_name, "scope": d.scope,
-                "items": [{"item_code": i.item_code, "item_name": i.item_name} for i in d.items],
+                "id": d.id, "dict_name": d.dict_name, "dict_code": d.dict_code,
+                "scope": d.scope, "description": d.description,
+                "is_system": getattr(d, "is_system", False),
+                "items": [
+                    {
+                        "item_code": i.item_code,
+                        "item_name": i.item_name,
+                        # 字典层级靠 parent_code 表达，丢了就是平铺列表
+                        "parent_code": i.parent_code,
+                        "description": i.description,
+                        "ordering": i.ordering,
+                    }
+                    for i in d.items
+                ],
             }
             for d in std.standard_dictionaries
         ],
+        "field_dict_links": [
+            {
+                "id": lk.id,
+                "field_id": lk.field_id,
+                "dict_id": lk.dict_id,
+                "is_primary": lk.is_primary,
+                "filter_condition": lk.filter_condition,
+                "ordering": lk.ordering,
+            }
+            for d in std.standard_dictionaries
+            for lk in (d.field_links or [])
+        ],
+        "layer_group_table_links": table_links,
     }
 
 
@@ -614,7 +667,11 @@ async def C_delete_standard_children(db: AsyncSession, standard_id: str):
 
 
 async def _restore_from_snapshot(db: AsyncSession, standard_id: str, snapshot: dict):
-    """从快照恢复标准数据。"""
+    """从快照恢复标准数据。
+
+    顺序要求：**先建完所有实体，再建边**（字段-字典绑定、S9 关联）——
+    边两端都是外键，实体没落库就插边会撞 FK。
+    """
 
     def _restore_layer(lg_data: dict, parent_id: str | None = None):
         layer = StandardLayerGroup(
@@ -623,6 +680,8 @@ async def _restore_from_snapshot(db: AsyncSession, standard_id: str, snapshot: d
             parent_id=parent_id or lg_data.get("parent_id"),
             group_name=lg_data["group_name"],
             group_code=lg_data.get("group_code"),
+            description=lg_data.get("description"),
+            ordering=lg_data.get("ordering") or 0,
         )
         db.add(layer)
 
@@ -635,9 +694,13 @@ async def _restore_from_snapshot(db: AsyncSession, standard_id: str, snapshot: d
                 table_code=t_data.get("table_code"),
                 table_type=t_data.get("table_type", "spatial"),
                 geometry_type=t_data.get("geometry_type"),
+                description=t_data.get("description"),
+                ordering=t_data.get("ordering") or 0,
             )
             db.add(table)
-            db.add(C._primary_table_link(table))
+            # 注意：这里**不**建主归属边。S9 关联统一在下方「边」段恢复 ——
+            # 建两处会导致同一 (layer_group_id, table_id) 出现两条主归属，
+            # 撞 uq_slgt_layer_table。
 
             for f_data in t_data.get("fields", []):
                 field = StandardField(
@@ -645,6 +708,7 @@ async def _restore_from_snapshot(db: AsyncSession, standard_id: str, snapshot: d
                     table_id=table.id,
                     standard_id=standard_id,
                     field_name=f_data["field_name"],
+                    field_alias=f_data.get("field_alias"),
                     data_type=f_data.get("data_type", "string"),
                     length=f_data.get("length"),
                     precision=f_data.get("precision"),
@@ -653,7 +717,7 @@ async def _restore_from_snapshot(db: AsyncSession, standard_id: str, snapshot: d
                     is_required=f_data.get("is_required", False),
                     default_value=f_data.get("default_value"),
                     description=f_data.get("description"),
-                    ordering=f_data.get("ordering"),
+                    ordering=f_data.get("ordering") or 0,
                 )
                 db.add(field)
 
@@ -668,7 +732,11 @@ async def _restore_from_snapshot(db: AsyncSession, standard_id: str, snapshot: d
             id=d_data["id"],
             standard_id=standard_id,
             dict_name=d_data["dict_name"],
+            # dict_code 是 v2.22.3 的字段绑定主键，丢它等于废掉绑定能力
+            dict_code=d_data.get("dict_code"),
+            description=d_data.get("description"),
             scope=d_data.get("scope", "standard"),
+            is_system=d_data.get("is_system", False),
         )
         db.add(dict_obj)
 
@@ -677,5 +745,48 @@ async def _restore_from_snapshot(db: AsyncSession, standard_id: str, snapshot: d
                 dict_id=dict_obj.id,
                 item_code=i_data["item_code"],
                 item_name=i_data["item_name"],
+                # 字典层级：parent_code 丢了父子关系就没了
+                parent_code=i_data.get("parent_code"),
+                description=i_data.get("description"),
+                ordering=i_data.get("ordering") or 0,
             )
             db.add(item)
+
+    # ── 边：字段-字典绑定 ──────────────────────────────────────────────
+    # 整张表在回滚前已被 _delete_standard_children 清空，不重建就等于
+    # 绑定全丢 → 值域质检（VALUE_IN_SET / A5 值域）失效。
+    for lk_data in snapshot.get("field_dict_links", []):
+        db.add(StandardFieldDictLink(
+            id=lk_data["id"],
+            field_id=lk_data["field_id"],
+            dict_id=lk_data["dict_id"],
+            is_primary=lk_data.get("is_primary", False),
+            filter_condition=lk_data.get("filter_condition"),
+            ordering=lk_data.get("ordering") or 0,
+        ))
+
+    # ── 边：S9 层组-表关联（含次归属）─────────────────────────────────
+    # 放在最后：边依赖实体已 db.add，否则撞 FK。
+    explicit_links = snapshot.get("layer_group_table_links")
+    if explicit_links:
+        for lk_data in explicit_links:
+            db.add(StandardLayerGroupTableLink(
+                id=lk_data["id"],
+                layer_group_id=lk_data["layer_group_id"],
+                table_id=lk_data["table_id"],
+                is_primary=lk_data.get("is_primary", False),
+                ordering=lk_data.get("ordering") or 0,
+            ))
+    else:
+        # 老快照没有这张边表 —— 按表的主归属（layer_id）补一条，
+        # 保证「每表恰有一个主归属」这条不变量仍然成立。
+        for lg_data in snapshot.get("layer_groups", []):
+            stack = [lg_data]
+            while stack:
+                cur = stack.pop()
+                for t_data in cur.get("tables", []):
+                    db.add(C._primary_table_link(StandardTable(
+                        id=t_data["id"], layer_id=cur["id"],
+                        ordering=t_data.get("ordering"),
+                    )))
+                stack.extend(cur.get("children", []))
