@@ -28,9 +28,11 @@ from app.models.standard_table import StandardTable
 from app.models.standard_field import StandardField
 from app.models.standard_dictionary import StandardDictionary
 from app.models.dictionary_item import DictionaryItem
+from app.models.standard_field_dict_link import StandardFieldDictLink
 from app.models.standard_layer_group_table_link import StandardLayerGroupTableLink
 
 from app.schemas.data_standard_v2 import ImportResult
+from app.services.data_standard_parser import _split_dict_codes
 
 from . import _common as C
 from .versions import (
@@ -178,16 +180,19 @@ async def import_standard_json(
 async def _create_json_children(
     db, standard_id: str, body: dict, warnings: list[str], api_key_id: str | None = None,
 ) -> tuple[int, int, int]:
-    """在指定标准下按 JSON 结构创建层组/表/字段/字典。"""
+    """在指定标准下按 JSON 结构创建层组/表/字段/字典/字段-字典关联。"""
     tables_count = 0
     fields_count = 0
+    # 字典在层组之后创建，故字段的 dict_codes 先攒着，等 dict_code→id 可解析了再建链。
+    pending_links: list[tuple[StandardField, list[str]]] = []
 
     for lg_data in body.get("layer_groups", []):
-        layer = await _create_layer_from_json(db, standard_id, lg_data, None)
+        await _create_layer_from_json(db, standard_id, lg_data, None, pending_links)
         tables_count += _count_tables(lg_data)
         fields_count += _count_fields(lg_data)
 
     dicts_count = 0
+    dict_id_by_code: dict[str, str] = {}
     for d_data in body.get("dictionaries", []):
         dict_obj = StandardDictionary(
             id=str(_uuid.uuid4()),
@@ -199,6 +204,8 @@ async def _create_json_children(
             scope=d_data.get("scope", "standard"),
         )
         db.add(dict_obj)
+        if d_data.get("dict_code"):
+            dict_id_by_code[d_data["dict_code"]] = dict_obj.id
 
         for item_data in d_data.get("items", []):
             item = DictionaryItem(
@@ -211,14 +218,35 @@ async def _create_json_children(
             db.add(item)
         dicts_count += 1
 
+    # 字段-字典关联（v2.22.3）—— 语义与 Excel v2 路径一致：首个编码为主字典。
+    for field_obj, codes in pending_links:
+        for i, code in enumerate(codes):
+            dict_id = dict_id_by_code.get(code)
+            if not dict_id:
+                warnings.append(
+                    f"字段 '{field_obj.field_name}' 的字典编码 '{code}' 未在 dictionaries 中声明，该绑定已跳过"
+                )
+                continue
+            db.add(StandardFieldDictLink(
+                id=str(_uuid.uuid4()),
+                field_id=field_obj.id,
+                dict_id=dict_id,
+                is_primary=(i == 0),
+                ordering=i,
+            ))
+
     return tables_count, fields_count, dicts_count
 
 
 async def _create_layer_from_json(
     db: AsyncSession, standard_id: str,
-    lg_data: dict, parent_id: str | None
+    lg_data: dict, parent_id: str | None,
+    pending_links: list[tuple[StandardField, list[str]]] | None = None,
 ) -> StandardLayerGroup:
-    """从 JSON 数据创建层组（递归）。"""
+    """从 JSON 数据创建层组（递归）。
+
+    pending_links：跨层组/跨表累积的待建链字段，交给调用方在字典创建后统一处理。
+    """
     layer = StandardLayerGroup(
         id=str(_uuid.uuid4()),
         standard_id=standard_id,
@@ -257,9 +285,12 @@ async def _create_layer_from_json(
                 is_required=f_data.get("is_required", False),
             )
             db.add(field)
+            codes = _split_dict_codes(f_data.get("dict_codes"))
+            if codes and pending_links is not None:
+                pending_links.append((field, codes))
 
     for child_data in lg_data.get("children", []):
-        await _create_layer_from_json(db, standard_id, child_data, layer.id)
+        await _create_layer_from_json(db, standard_id, child_data, layer.id, pending_links)
 
     return layer
 
@@ -561,6 +592,7 @@ async def _create_v2_children(db, standard_id: str, v2_result, api_key_id: str |
         table_map[t_def.table_code] = table
         tables_count += 1
 
+    pending_links: list[tuple[StandardField, list[str]]] = []
     for f_def in v2_result.fields:
         table = table_map.get(f_def.table_code)
         if not table:
@@ -586,9 +618,12 @@ async def _create_v2_children(db, standard_id: str, v2_result, api_key_id: str |
         )
         db.add(field)
         fields_count += 1
+        if f_def.dict_codes:
+            pending_links.append((field, f_def.dict_codes))
 
     dict_count = 0
     item_count = 0
+    dict_id_by_code: dict[str, str] = {}
     for d_def in v2_result.dictionaries:
         dict_obj = StandardDictionary(
             id=str(_uuid.uuid4()),
@@ -601,6 +636,8 @@ async def _create_v2_children(db, standard_id: str, v2_result, api_key_id: str |
         )
         db.add(dict_obj)
         dict_count += 1
+        if d_def.dict_code:
+            dict_id_by_code[d_def.dict_code] = dict_obj.id
         for i, (item_code, item_name) in enumerate(d_def.items):
             db.add(DictionaryItem(
                 id=str(_uuid.uuid4()),
@@ -611,13 +648,121 @@ async def _create_v2_children(db, standard_id: str, v2_result, api_key_id: str |
             ))
             item_count += 1
 
+    # 字段-字典关联（v2.22.3）—— 必须排在字典创建之后：编码→dict_id 才能解析。
+    # 列表首个编码记为 is_primary（主字典）；filter_condition 不表达
+    # （该列全仓 0 处消费，属死字段，不臆造语义）。
+    links_count = 0
+    for field_obj, codes in pending_links:
+        for i, code in enumerate(codes):
+            dict_id = dict_id_by_code.get(code)
+            if not dict_id:
+                v2_result.warnings.append(
+                    f"字段 '{field_obj.field_name}' 的字典编码 '{code}' 未在「字典定义」中声明，该绑定已跳过"
+                )
+                continue
+            db.add(StandardFieldDictLink(
+                id=str(_uuid.uuid4()),
+                field_id=field_obj.id,
+                dict_id=dict_id,
+                is_primary=(i == 0),
+                ordering=i,
+            ))
+            links_count += 1
+
     return {"groups": len(v2_result.groups), "tables": tables_count,
-            "fields": fields_count, "dicts": dict_count, "items": item_count}
+            "fields": fields_count, "dicts": dict_count, "items": item_count,
+            "links": links_count}
 
 
 # ══════════════════════════════════════════════════════════════════════════════
 # CSV 导入
 # ══════════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════════════
+# CSV 归档格式（v2.22.3）
+#
+# 形态：_manifest.json + 6 个规范化角色 CSV。manifest 只做**格式标识**（format /
+# version / encoding / roles / diagnostics），**不含任何结构数据** —— CSV 本身
+# 是唯一数据源，因此可在 Excel 里改 CSV 再导回，且不存在双源不一致。
+#
+# 为什么不按「一表一文件」：表名在标准内不唯一（实测存在两个层组下各一张「路面」），
+# 靠文件名单独标识无法消歧；且表 CSV 装不下层组层级/表编码/字段类型/字典项/绑定。
+#
+# 连接键与 Excel 模板同构：层组编码 / 表编码 / 字典编码；行顺序即 ordering。
+# 缺 manifest 的普通 CSV 走 legacy 路径（每文件一张表、字段取首行），零破坏。
+# ══════════════════════════════════════════════════════════════════════════════
+
+_CSV_FORMAT = "vcs-standard-csv"
+_CSV_VERSION = 1
+_CSV_ENCODING = "utf-8-sig"
+_CSV_MANIFEST_NAME = "_manifest.json"
+_CSV_BOM = b"\xef\xbb\xbf"
+
+_CSV_ROLES = {
+    "standard": "标准信息.csv",
+    "layer_groups": "层组.csv",
+    "tables": "数据表.csv",
+    "fields": "字段.csv",
+    "dictionaries": "字典.csv",
+    "dictionary_items": "字典项.csv",
+}
+
+# 列名与 Excel 模板刻意保持一致，让两个格式只需学一次。
+# 字典/字典项拆两个文件：Excel 是合并表，拆开后同一字典名称不可能在多行里互相冲突。
+# 字段表比 Excel 多一列「默认值」—— Excel 模板没有该列，往返会丢 StandardField.default_value。
+_CSV_HEADERS = {
+    "standard": ["标准名称", "标准描述", "分类"],
+    "layer_groups": ["层组名", "层组编码", "父级编码", "描述"],
+    "tables": ["层组编码", "表名", "表编码", "表类型", "几何类型", "描述"],
+    "fields": ["表编码", "字段名", "中文名", "数据类型", "长度", "精度",
+               "必填", "主键", "描述", "字典编码", "默认值"],
+    "dictionaries": ["字典编码", "字典名称", "适用范围", "字典描述"],
+    "dictionary_items": ["字典编码", "字典项编码", "字典项名称", "父级编码", "字典项描述", "排序"],
+}
+
+# 缺这两个角色 → 归档结构非法，直接 400。缺字典只降级不报错（可能是纯结构标准）。
+_CSV_REQUIRED_ROLES = ("tables", "fields")
+_CSV_TRUE_TOKENS = {"是", "y", "yes", "true", "1"}
+
+
+def _csv_bytes(rows) -> bytes:
+    """序列化为带 BOM 的 UTF-8 字节。
+
+    BOM 是必需的：中文用户在 Excel 里双击无 BOM 的 CSV 会看到乱码。
+    """
+    out = io.StringIO()
+    csv.writer(out).writerows(rows)
+    return _CSV_BOM + out.getvalue().encode("utf-8")
+
+
+def _csv_cell(row, index) -> str:
+    """安全取单元格（越界/None → 空串）。"""
+    try:
+        value = row[index]
+    except IndexError:
+        return ""
+    return "" if value is None else str(value).strip()
+
+
+def _csv_flag(row, index) -> bool:
+    return _csv_cell(row, index).lower() in _CSV_TRUE_TOKENS
+
+
+def _csv_int(row, index):
+    """整数列，空/非法 → None（而不是 0，避免把「没填」变成「零」）。"""
+    text = _csv_cell(row, index)
+    if not text:
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
+def _sorted_by_ordering(rows) -> list:
+    """按 ordering 稳定排序；ordering 缺失/并列时保持关系返回的原始次序。"""
+    return sorted(rows, key=lambda r: r.ordering if r.ordering is not None else 0)
+
 
 @router.post(
     "/data-standards-v2/import/csv",
@@ -634,12 +779,46 @@ async def import_standard_csv(
     db: AsyncSession = Depends(get_db),
     api_key: ApiKey = Depends(authenticated),
 ):
-    """从 CSV 文件导入数据标准。"""
+    """从 CSV 导入数据标准。
+
+    两条路径（v2.22.3 起）：
+    - **归档路径**：ZIP 内含 `_manifest.json` → 按 roles 映射读 6 个规范化 CSV，
+      可无损还原层组/表/字段/字典/字典项/字段-字典绑定。
+    - **legacy 路径**：没有 manifest 的普通 CSV → 每个文件一张表、字段取首行，
+      保持 v2.22.2 之前的行为，外部作者零破坏。
+    """
     if mode not in VALID_IMPORT_MODES:
         raise HTTPException(400, f"mode 必须是 {'/'.join(VALID_IMPORT_MODES)} 之一")
 
+    blobs, unnamed = await _read_upload_blobs(files)
+
+    manifest = None
+    if _CSV_MANIFEST_NAME in blobs:
+        try:
+            manifest = json.loads(blobs.pop(_CSV_MANIFEST_NAME).decode("utf-8-sig"))
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise HTTPException(400, f"{_CSV_MANIFEST_NAME} 不是合法 JSON: {exc}")
+        manifest = _validated_manifest(manifest)
+
+    # 标准信息.csv 提供 name/description/category 的默认值，表单显式值优先。
+    # 放在 _resolve_import_target 之前：description/category 要在建标准前定下来。
+    meta_warnings: list[str] = []
+    if manifest is not None:
+        name, description, category = _merge_standard_meta(
+            name, description, category,
+            _archive_standard_meta(blobs, manifest, meta_warnings), meta_warnings)
+
     target = await _resolve_import_target(db, api_key, mode, None, name)
     is_update = target is not None
+
+    async def _build(standard_id: str):
+        if manifest is not None:
+            return await _create_csv_children_from_archive(
+                db, standard_id, manifest, blobs, api_key)
+        return await _create_csv_children_legacy(db, standard_id, blobs, unnamed)
+
+    def _prepend_warnings(warnings: list[str]) -> list[str]:
+        return [*meta_warnings, *warnings]
 
     if is_update:
         std = target
@@ -647,14 +826,15 @@ async def import_standard_csv(
         std.description = description if description is not None else std.description
         std.category = category if category != "custom" else std.category
         await C._delete_standard_children(db, std.id)
-        tables_count, fields_count, warnings = await _create_csv_children(db, std.id, files)
+        tables_count, fields_count, warnings = await _build(std.id)
         await db.flush()
-        version = await _import_version_snapshot(db, api_key, std, f"CSV 导入更新（{mode}）")
+        version_no = await _import_version_snapshot(db, api_key, std, f"CSV 导入更新（{mode}）")
         await db.flush()
         return ImportResult(
-            standard_id=std.id, name=std.name, mode=mode, updated=True, version=version,
-            tables_count=tables_count, fields_count=fields_count, warnings=warnings,
-            message=f"更新成功：{tables_count} 个表，{fields_count} 个字段（版本 v{version}）",
+            standard_id=std.id, name=std.name, mode=mode, updated=True, version=version_no,
+            tables_count=tables_count, fields_count=fields_count,
+            warnings=_prepend_warnings(warnings),
+            message=f"更新成功：{tables_count} 个表，{fields_count} 个字段（版本 v{version_no}）",
         )
 
     std = DataStandard(
@@ -667,7 +847,7 @@ async def import_standard_csv(
     db.add(std)
 
     try:
-        tables_count, fields_count, warnings = await _create_csv_children(db, std.id, files)
+        tables_count, fields_count, warnings = await _build(std.id)
         await db.flush()
     except IntegrityError:
         await db.rollback()
@@ -675,32 +855,40 @@ async def import_standard_csv(
 
     return ImportResult(
         standard_id=std.id, name=std.name, mode=mode,
-        tables_count=tables_count, fields_count=fields_count, warnings=warnings,
+        tables_count=tables_count, fields_count=fields_count,
+        warnings=_prepend_warnings(warnings),
         message=f"导入成功：{tables_count} 个表，{fields_count} 个字段",
     )
 
 
-async def _create_csv_children(db, standard_id: str, files) -> tuple[int, int, list[str]]:
-    """CSV 导入：每个 CSV 文件 → 层组 + 表 + 字段。"""
+async def _create_csv_children_legacy(
+    db, standard_id: str, blobs: dict[str, bytes], unnamed: int = 0,
+) -> tuple[int, int, list[str]]:
+    """legacy CSV 导入：无 manifest 的普通 CSV，每个文件 → 层组 + 表 + 字段。
+
+    行为与 v2.22.2 之前完全一致（外部作者零破坏）：表名取文件名，字段取首行，
+    字段类型恒为 string，没有字典/编码/绑定概念。
+    """
     tables_count = 0
     fields_count = 0
     warnings = []
+    for _ in range(unnamed):
+        warnings.append("跳过无文件名文件: <未命名>")
 
-    for file in files:
-        if not file.filename or not file.filename.endswith('.csv'):
-            warnings.append(f"跳过非 CSV 文件: {file.filename}")
+    for filename, content in blobs.items():
+        if not filename.endswith('.csv'):
+            warnings.append(f"跳过非 CSV 文件: {filename}")
             continue
 
-        content = await file.read()
         text = content.decode('utf-8-sig')
         reader = csv.reader(io.StringIO(text))
         rows = list(reader)
 
         if not rows:
-            warnings.append(f"空文件: {file.filename}")
+            warnings.append(f"空文件: {filename}")
             continue
 
-        table_name = file.filename.replace('.csv', '')
+        table_name = filename.replace('.csv', '')
         field_names = rows[0] if rows else []
 
         layer = StandardLayerGroup(
@@ -738,6 +926,301 @@ async def _create_csv_children(db, standard_id: str, files) -> tuple[int, int, l
     return tables_count, fields_count, warnings
 
 
+async def _read_upload_blobs(files) -> tuple[dict[str, bytes], int]:
+    """把上传流读成 {文件名: 字节}，并返回无文件名的 part 数量。
+
+    分派需要先看文件名才知道走归档还是 legacy，而流只能读一次，所以统一先落盘到内存。
+    无文件名的 part 计数后透传给 legacy 出告警（multipart 里 filename 为空实际会被
+    FastAPI 先判 422，这个分支只在服务层直调时可达）。
+    """
+    blobs: dict[str, bytes] = {}
+    unnamed = 0
+    for file in files:
+        if not file.filename:
+            unnamed += 1
+            continue
+        blobs[file.filename] = await file.read()
+    return blobs, unnamed
+
+
+def _validated_manifest(manifest) -> dict:
+    """校验 marker manifest 的格式标识，坏了就是 400 —— 不能猜用户的归档是什么格式。"""
+    if not isinstance(manifest, dict) or manifest.get("format") != _CSV_FORMAT:
+        actual = (manifest.get("format") if isinstance(manifest, dict)
+                  else type(manifest).__name__)
+        raise HTTPException(400, f"{_CSV_MANIFEST_NAME} 的 format 应为 {_CSV_FORMAT}，实际 {actual}")
+    version = manifest.get("version")
+    if not isinstance(version, int) or isinstance(version, bool):
+        raise HTTPException(400, f"{_CSV_MANIFEST_NAME} 缺少整数 version 字段")
+    if version > _CSV_VERSION:
+        raise HTTPException(
+            400, f"CSV 归档版本 {version} 高于本服务支持的 {_CSV_VERSION}，请升级服务后再导入")
+    return manifest
+
+
+def _archive_rows(blobs: dict[str, bytes], manifest: dict, role: str, warnings: list[str]):
+    """按 manifest.roles 定位并读取某个角色的 CSV 数据行。
+
+    返回 None 表示该角色在归档里缺席（调用方决定降级还是报错）。
+    """
+    roles = manifest.get("roles")
+    if not isinstance(roles, dict) or role not in roles:
+        if role in _CSV_REQUIRED_ROLES:
+            # 必需角色既没声明也没文件 → 归档不是有效的 v1 归档，不能静默建空标准
+            raise HTTPException(400, f"CSV 归档缺少必需角色 {role}（manifest.roles 未声明）")
+        return None
+    filename = roles[role]
+    if filename not in blobs:
+        if role in _CSV_REQUIRED_ROLES:
+            raise HTTPException(400, f"CSV 归档缺少必需角色 {role}（声明的文件 {filename} 不存在）")
+        warnings.append(f"归档未提供角色 {role}（{filename}），按空处理")
+        return None
+    try:
+        text = blobs[filename].decode(_CSV_ENCODING)
+    except UnicodeDecodeError as exc:
+        raise HTTPException(400, f"{filename} 不是合法 UTF-8: {exc}")
+    rows = list(csv.reader(io.StringIO(text)))
+    if rows and rows[0] == _CSV_HEADERS[role]:
+        rows = rows[1:]           # 去掉表头
+    return rows
+
+
+def _archive_declared_files(manifest: dict) -> set[str]:
+    roles = manifest.get("roles")
+    return set(roles.values()) if isinstance(roles, dict) else set()
+
+
+def _archive_standard_meta(
+    blobs: dict[str, bytes], manifest: dict, warnings: list[str],
+) -> dict[str, str]:
+    """读 `标准信息.csv` → {'name','description','category'}（缺项不出现）。
+
+    归档里带着这个角色却没人消费 = 往返丢元信息。表单仍然优先：
+    这里是**默认值来源**，不是权威值。
+    """
+    rows = _archive_rows(blobs, manifest, "standard", warnings)
+    if not rows:
+        return {}
+    if len(rows) > 1:
+        warnings.append(
+            f"归档的 {_CSV_ROLES['standard']} 有 {len(rows)} 行数据，"
+            f"标准信息是单行语义，仅取首行（{_csv_cell(rows[0], 0) or '空'}）")
+    return {
+        "name": _csv_cell(rows[0], 0),
+        "description": _csv_cell(rows[0], 1),
+        "category": _csv_cell(rows[0], 2),
+    }
+
+
+def _merge_standard_meta(
+    form_name: str, form_description: str | None, form_category: str,
+    meta: dict[str, str], warnings: list[str],
+) -> tuple[str, str | None, str]:
+    """把归档里的标准信息当默认值，表单显式值覆盖它。
+
+    名称**永不**被归档覆盖：名称是导入目标解析键（update/upsert 靠它找标准），
+    归档改名会让 update 打到一个用户没指定的记录上。冲突只告警。
+    """
+    archive_name = meta.get("name") or ""
+    if archive_name and archive_name != form_name:
+        warnings.append(
+            f"归档 {_CSV_ROLES['standard']} 的标准名称为「{archive_name}」，"
+            f"与导入名称「{form_name}」不一致，以导入名称为准")
+
+    description = form_description if form_description is not None else (meta.get("description") or None)
+    # category 的表单默认值是 'custom'，无法区分「显式传 custom」与「没传」。
+    # 沿用本模块既有约定：非 'custom' 视为显式指定，否则回落到归档值。
+    category = form_category if form_category != "custom" else (meta.get("category") or "custom")
+    return form_name, description, category
+
+
+async def _create_csv_children_from_archive(
+    db, standard_id: str, manifest: dict, blobs: dict[str, bytes], api_key: ApiKey,
+) -> tuple[int, int, list[str]]:
+    """归档路径导入：按编码连接键重建全部结构，做到往返无损。
+
+    顺序有讲究：
+    1. 层组先全建，再回填 parent（父级编码可能指向后面才出现的行）；
+    2. 字典先建，字典项才能挂上去；
+    3. 字段-字典关联最后建 —— 字段和字典此时才都有 id。
+    """
+    warnings: list[str] = list(manifest.get("diagnostics") or [])
+
+    # 必需角色：tables / fields，缺席即 400（归档结构非法，硬建空标准没有意义）
+    for role in _CSV_REQUIRED_ROLES:
+        _archive_rows(blobs, manifest, role, warnings)
+
+    declared = _archive_declared_files(manifest) | {_CSV_MANIFEST_NAME}
+    for filename in blobs:
+        if filename not in declared:
+            warnings.append(f"归档未声明该文件，已忽略: {filename}")
+
+    # ── 层组 ──────────────────────────────────────────────
+    group_rows = _archive_rows(blobs, manifest, "layer_groups", warnings)
+    group_by_code: dict[str, StandardLayerGroup] = {}
+    created_groups: list[tuple[StandardLayerGroup, list]] = []
+    fallback_group = None
+
+    def _fallback():
+        """层组缺失或编码对不上时的兜底组：宁可落进兜底组，也不静默丢表。"""
+        nonlocal fallback_group
+        if fallback_group is None:
+            fallback_group = StandardLayerGroup(
+                id=str(_uuid.uuid4()), standard_id=standard_id,
+                group_name="导入层组 - 未匹配层组编码", ordering=len(group_by_code))
+            db.add(fallback_group)
+        return fallback_group
+
+    if group_rows is None:
+        group = StandardLayerGroup(
+            id=str(_uuid.uuid4()), standard_id=standard_id, group_name="导入层组", ordering=0)
+        db.add(group)
+        # 登记为兜底组：归档里所有表引用的层组编码都已无从解析，应全部落进这一个组，
+        # 而不是每张表各建一个「未匹配层组」。
+        fallback_group = group
+        warnings.append("归档未提供 layer_groups，已合成默认层组「导入层组」")
+    else:
+        # 先建全部层组（父级编码可能指向后面才出现的行），建完再回填 parent_id。
+        # 重复行直接跳过而不只是告警：DB 上有 uq_slg_std_parent_code / uq_slg_std_parent_name，
+        # 插入重复行会撞约束把整个导入打成 500/409。跳过才符合「首次出现生效」。
+        seen_codes: set[str] = set()
+        seen_names: set[tuple[str, str]] = set()
+        for idx, row in enumerate(group_rows):
+            code = _csv_cell(row, 1)
+            name = _csv_cell(row, 0) or code or f"层组{idx + 1}"
+            parent_code = _csv_cell(row, 2)
+            if code and code in seen_codes:
+                warnings.append(f"层组编码重复: {code}（第 {idx + 1} 行），已按首次出现跳过")
+                continue
+            if (parent_code, name) in seen_names:
+                warnings.append(f"层组 {name} 在同一父级下重复（第 {idx + 1} 行），已按首次出现跳过")
+                continue
+            seen_codes.add(code)
+            seen_names.add((parent_code, name))
+            group = StandardLayerGroup(
+                id=str(_uuid.uuid4()), standard_id=standard_id,
+                group_name=name, group_code=code,
+                description=_csv_cell(row, 3) or None, ordering=idx)
+            db.add(group)
+            created_groups.append((group, row))
+            if code:
+                group_by_code[code] = group
+        for group, row in created_groups:
+            parent_code = _csv_cell(row, 2)
+            if parent_code:
+                parent = group_by_code.get(parent_code)
+                if parent is not None:
+                    group.parent_id = parent.id
+                else:
+                    warnings.append(f"层组 {_csv_cell(row, 1)} 的父级编码 {parent_code} 未声明，已按顶级层组处理")
+
+    # ── 字典（含空字典）────────────────────────────────────
+    dict_rows = _archive_rows(blobs, manifest, "dictionaries", warnings)
+    dict_by_code: dict[str, StandardDictionary] = {}
+    if dict_rows is not None:
+        for idx, row in enumerate(dict_rows):
+            code = _csv_cell(row, 0)
+            if not code:
+                warnings.append(f"字典第 {idx + 1} 行缺少字典编码，已跳过")
+                continue
+            dictionary = StandardDictionary(
+                id=str(_uuid.uuid4()), standard_id=standard_id, api_key_id=api_key.id,
+                dict_code=code, dict_name=_csv_cell(row, 1) or code,
+                scope=_csv_cell(row, 2) or "standard",
+                description=_csv_cell(row, 3) or None)
+            db.add(dictionary)
+            if code in dict_by_code:
+                warnings.append(f"字典编码重复: {code}（第 {idx + 1} 行），字段绑定按首次出现生效")
+            else:
+                dict_by_code[code] = dictionary
+
+    item_rows = _archive_rows(blobs, manifest, "dictionary_items", warnings)
+    if item_rows is not None:
+        for idx, row in enumerate(item_rows):
+            code = _csv_cell(row, 0)
+            dictionary = dict_by_code.get(code)
+            if dictionary is None:
+                warnings.append(f"字典项第 {idx + 1} 行的字典编码 {code or '(空)'} 无对应字典，已跳过")
+                continue
+            db.add(DictionaryItem(
+                id=str(_uuid.uuid4()), dict_id=dictionary.id,
+                item_code=_csv_cell(row, 1), item_name=_csv_cell(row, 2),
+                parent_code=_csv_cell(row, 3) or None,
+                description=_csv_cell(row, 4) or None,
+                ordering=_csv_int(row, 5) if _csv_int(row, 5) is not None else idx))
+
+    # ── 表 ────────────────────────────────────────────────
+    table_rows = _archive_rows(blobs, manifest, "tables", warnings) or []
+    table_by_code: dict[str, StandardTable] = {}
+    tables_count = 0
+    # 与层组同理：uq_st_layer_name / uq_st_layer_code 都在 DB 上，重复行必须跳过。
+    # 去重键用**实际落到的层组 id**而不是层组编码：多张表编码对不上时会共用兜底层组，
+    # 此时同名的表在 DB 眼里仍在同一层组内，必须去重。
+    seen_table_codes: set[tuple[str, str]] = set()
+    seen_table_names: set[tuple[str, str]] = set()
+    for idx, row in enumerate(table_rows):
+        group_code = _csv_cell(row, 0)
+        group = group_by_code.get(group_code) or _fallback()
+        if group_code and group_code not in group_by_code and group_rows is not None:
+            warnings.append(f"表 {_csv_cell(row, 2) or _csv_cell(row, 1)} 的层组编码 {group_code} 未声明，"
+                            f"已归入兜底层组「{group.group_name}」")
+        code = _csv_cell(row, 2)
+        name = _csv_cell(row, 1) or code or f"表{idx + 1}"
+        if code and (group.id, code) in seen_table_codes:
+            warnings.append(f"表编码重复: {code}（第 {idx + 1} 行），已按首次出现跳过")
+            continue
+        if (group.id, name) in seen_table_names:
+            warnings.append(f"表 {name} 在同一层组下重复（第 {idx + 1} 行），已按首次出现跳过")
+            continue
+        seen_table_codes.add((group.id, code))
+        seen_table_names.add((group.id, name))
+        table = StandardTable(
+            id=str(_uuid.uuid4()), standard_id=standard_id, layer_id=group.id,
+            table_name=name, table_code=code, table_type=_csv_cell(row, 3) or "attribute",
+            geometry_type=_csv_cell(row, 4) or None,
+            description=_csv_cell(row, 5) or None, ordering=idx)
+        db.add(table)
+        db.add(C._primary_table_link(table))
+        if code:
+            table_by_code.setdefault(code, table)
+        tables_count += 1
+
+    # ── 字段 + 绑定 ────────────────────────────────────────
+    field_rows = _archive_rows(blobs, manifest, "fields", warnings) or []
+    fields_count = 0
+    pending_links: list[tuple[StandardField, StandardDictionary, bool, int]] = []
+    for idx, row in enumerate(field_rows):
+        table_code = _csv_cell(row, 0)
+        table = table_by_code.get(table_code)
+        if table is None:
+            warnings.append(f"字段 {_csv_cell(row, 1) or '(空)'} 的表编码 "
+                            f"{table_code or '(空)'} 无对应表，已跳过")
+            continue
+        field = StandardField(
+            id=str(_uuid.uuid4()), standard_id=standard_id, table_id=table.id,
+            field_name=_csv_cell(row, 1), field_alias=_csv_cell(row, 2) or None,
+            data_type=_csv_cell(row, 3) or "string",
+            length=_csv_int(row, 4), precision=_csv_int(row, 5),
+            is_required=_csv_flag(row, 6), is_primary_key=_csv_flag(row, 7),
+            description=_csv_cell(row, 8) or None,
+            default_value=_csv_cell(row, 10) or None, ordering=idx)
+        db.add(field)
+        fields_count += 1
+        for order, code in enumerate(_split_dict_codes(_csv_cell(row, 9))):
+            dictionary = dict_by_code.get(code)
+            if dictionary is None:
+                warnings.append(f"字段 {field.field_name} 的字典编码 {code} 未在字典中声明，已忽略")
+                continue
+            pending_links.append((field, dictionary, order == 0, order))
+
+    for field, dictionary, is_primary, order in pending_links:
+        db.add(StandardFieldDictLink(
+            id=str(_uuid.uuid4()), field_id=field.id, dict_id=dictionary.id,
+            is_primary=is_primary, ordering=order))
+
+    return tables_count, fields_count, warnings
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # 模板下载
 # ══════════════════════════════════════════════════════════════════════════════
@@ -767,7 +1250,8 @@ async def download_json_template():
                         "fields": [
                             {"field_name": "pt_id", "field_alias": "点号", "data_type": "string", "length": 20, "nullable": False, "is_primary_key": True},
                             {"field_name": "pt_name", "field_alias": "点名", "data_type": "string", "length": 50, "nullable": False},
-                            {"field_name": "pt_type", "field_alias": "点类型", "data_type": "string", "length": 10, "nullable": False},
+                            {"field_name": "pt_type", "field_alias": "点类型", "data_type": "string", "length": 10, "nullable": False,
+                             "dict_codes": ["CTRL_TYPE"]},
                         ]
                     }
                 ],
@@ -822,14 +1306,20 @@ async def download_excel_template():
     ws3.append(["BG", "控制点", "CTRL_PT", "spatial", "Point", "各级控制点"])
 
     ws4 = wb.create_sheet("字段定义")
-    ws4.append(["表编码", "字段名", "中文名", "数据类型", "长度", "精度", "必填", "主键", "描述"])
-    ws4.append(["CTRL_PT", "pt_id", "点号", "string", "20", "", "是", "是", "唯一标识"])
-    ws4.append(["CTRL_PT", "pt_name", "点名", "string", "50", "", "是", "", "控制点名称"])
+    ws4.append(["表编码", "字段名", "中文名", "数据类型", "长度",
+                "精度", "必填", "主键", "描述", "字典编码"])
+    ws4.append(["CTRL_PT", "pt_id", "点号", "string", "20", "", "是", "是", "唯一标识", ""])
+    ws4.append(["CTRL_PT", "pt_name", "点名", "string", "50", "", "是", "", "控制点名称", ""])
+    ws4.append(["CTRL_PT", "pt_type", "点类型", "string", "10", "", "是", "", "",
+                "PT_TYPE,PT_LEVEL"])   # 多个字典编码用逗号分隔；首个即主字典
+    ws4.append(["", "", "", "", "", "", "", "", "",
+                "编码须与「字典定义」Sheet 的字典编码一致；多个用逗号分隔，顺序即主次。"])
 
     ws5 = wb.create_sheet("字典定义")
     ws5.append(["字典编码", "字典名称", "适用范围", "字典项编码", "字典项名称", "描述"])
     ws5.append(["PT_TYPE", "点类型", "standard", "A", "平面点", "点类型字典"])
     ws5.append(["PT_TYPE", "点类型", "standard", "B", "高程点", ""])
+    ws5.append(["PT_LEVEL", "点等级", "standard", "1", "一级", ""])
 
     buffer = io.BytesIO()
     wb.save(buffer)
@@ -842,25 +1332,148 @@ async def download_excel_template():
     )
 
 
+def _field_dict_codes(field) -> list[str]:
+    """字段绑定的字典编码，顺序即主次（与 Excel / JSON 导出同构）。"""
+    return [
+        link.dictionary.dict_code
+        for link in sorted(field.dict_links or [], key=lambda l: l.ordering)
+        if link.dictionary and link.dictionary.dict_code
+    ]
+
+
+def _duplicate_codes(codes: list[str]) -> list[str]:
+    """返回重复出现的编码（去重、保序）。
+
+    编码在归档里是连接键，重复会让「字段 → 表」「字段 → 字典」指向不确定。
+    导出侧无法在二进制 ZIP 之外传告警，所以写进 manifest.diagnostics 供导入期回放。
+    """
+    seen, dupes = set(), []
+    for code in codes:
+        if not code:
+            continue
+        if code in seen and code not in dupes:
+            dupes.append(code)
+        seen.add(code)
+    return dupes
+
+
+def _manifest_bytes(roles: dict[str, str], diagnostics: list[str] | None = None) -> bytes:
+    """序列化 marker manifest。刻意只含格式元信息，不含任何结构数据。"""
+    manifest = {
+        "format": _CSV_FORMAT,
+        "version": _CSV_VERSION,
+        "encoding": _CSV_ENCODING,
+        "generator": "VCS 空间质检 2.22.3",
+        "roles": dict(roles),
+        "diagnostics": list(diagnostics or []),
+    }
+    return json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
+
+
+def _build_csv_archive(std) -> io.BytesIO:
+    """构建 CSV 归档 ZIP：manifest + 6 个规范化角色 CSV。
+
+    编码是唯一的连接键（层组编码 / 表编码 / 字典编码），行顺序即 ordering ——
+    因此归档不依赖任何服务端 id，导到别的环境再导回来结构不变。
+    """
+    groups = _sorted_by_ordering(std.layer_groups)
+    code_by_group_id = {g.id: (g.group_code or "") for g in groups}
+
+    group_rows = [_CSV_HEADERS["layer_groups"]]
+    table_rows = [_CSV_HEADERS["tables"]]
+    field_rows = [_CSV_HEADERS["fields"]]
+    all_table_codes: list[str] = []
+
+    for group in groups:
+        parent_code = code_by_group_id.get(group.parent_id, "") if group.parent_id else ""
+        group_rows.append([group.group_name, group.group_code or "",
+                           parent_code, group.description or ""])
+        for table in _sorted_by_ordering(group.tables):
+            all_table_codes.append(table.table_code or "")
+            table_rows.append([group.group_code or "", table.table_name,
+                               table.table_code or "", table.table_type or "attribute",
+                               table.geometry_type or "", table.description or ""])
+            for field in _sorted_by_ordering(table.fields):
+                field_rows.append([
+                    table.table_code or "", field.field_name, field.field_alias or "",
+                    field.data_type or "string",
+                    "" if field.length is None else field.length,
+                    "" if field.precision is None else field.precision,
+                    "是" if field.is_required else "", "是" if field.is_primary_key else "",
+                    field.description or "", " ".join(_field_dict_codes(field)),
+                    field.default_value or "",
+                ])
+
+    # 字典按编码排序导出：StandardDictionary 没有 ordering 列，而字典项挂在
+    # dict_code 之下，稳定的字典顺序让 CSV 在版本间 diff 稳定。
+    dictionaries = sorted(std.standard_dictionaries or [],
+                          key=lambda d: (d.dict_code or "", d.dict_name or ""))
+    dict_rows = [_CSV_HEADERS["dictionaries"]]
+    item_rows = [_CSV_HEADERS["dictionary_items"]]
+    for dictionary in dictionaries:
+        dict_rows.append([dictionary.dict_code or "", dictionary.dict_name,
+                          dictionary.scope or "", dictionary.description or ""])
+        # 不加 `if d.items` —— 空字典必须出现在归档里，否则往返会悄悄丢掉它
+        for item in _sorted_by_ordering(dictionary.items or []):
+            item_rows.append([dictionary.dict_code or "", item.item_code, item.item_name,
+                              item.parent_code or "", item.description or "",
+                              "" if item.ordering is None else item.ordering])
+
+    diagnostics: list[str] = []
+    for label, dupes in (
+        ("层组编码", _duplicate_codes([g.group_code or "" for g in groups])),
+        ("表编码", _duplicate_codes(all_table_codes)),
+        ("字典编码", _duplicate_codes([d.dict_code or "" for d in dictionaries])),
+    ):
+        for code in dupes:
+            diagnostics.append(f"{label}重复: {code}，字段/绑定导入时按首次出现生效")
+
+    payloads = {
+        # 表头 + 单行数据（DataStandard 的 name/description/category 也要能往返）
+        "standard": [_CSV_HEADERS["standard"],
+                     [std.name or "", std.description or "", std.category or ""]],
+        "layer_groups": group_rows,
+        "tables": table_rows,
+        "fields": field_rows,
+        "dictionaries": dict_rows,
+        "dictionary_items": item_rows,
+    }
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        for role, filename in _CSV_ROLES.items():
+            zf.writestr(filename, _csv_bytes(payloads[role]))
+        zf.writestr(_CSV_MANIFEST_NAME, _manifest_bytes(_CSV_ROLES, diagnostics))
+    buffer.seek(0)
+    return buffer
+
+
 @router.get(
     "/data-standards-v2/template/csv",
     summary="下载 CSV 导入模板",
 )
 async def download_csv_template():
-    """下载 CSV 格式的导入模板（ZIP 压缩包）。"""
+    """下载 CSV 归档模板（ZIP）。
+
+    模板 = 空表头的 6 个角色 CSV + manifest + 每角色一行自洽示例。
+    示例行刻意做成一条完整链路（层组 → 表 → 字段 → 字典 → 字典项 + 绑定），
+    这样新作者能一眼看出编码该怎么互相引用，也能直接导入验证。
+    """
+    samples = {
+        "standard": [["城市道路检查标准", "示例描述：改完直接导入即可", "custom"]],
+        "layer_groups": [["道路设施", "RD", "", "道路相关层组"]],
+        "tables": [["RD", "路面", "SURF", "attribute", "polygon", "路面要素表"]],
+        "fields": [["SURF", "mat", "材料", "string", "32", "", "是", "",
+                    "面层材料", "MAT", "沥青"]],
+        "dictionaries": [["MAT", "面层材料", "standard", "路面材料字典"]],
+        "dictionary_items": [["MAT", "AC", "沥青混凝土", "", "", "0"]],
+    }
+
     zip_buffer = io.BytesIO()
     with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zf:
-        ctrl_csv = io.StringIO()
-        writer = csv.writer(ctrl_csv)
-        writer.writerow(["pt_id", "pt_name", "pt_type", "x_coord", "y_coord"])
-        writer.writerow(["001", "控制点1", "GPS", "123.456", "45.678"])
-        zf.writestr("控制点.csv", ctrl_csv.getvalue())
-
-        bm_csv = io.StringIO()
-        writer = csv.writer(bm_csv)
-        writer.writerow(["bm_id", "bm_name", "bm_level", "elevation"])
-        writer.writerow(["001", "水准点1", "一等", "123.456"])
-        zf.writestr("水准点.csv", bm_csv.getvalue())
+        for role, filename in _CSV_ROLES.items():
+            zf.writestr(filename, _csv_bytes([_CSV_HEADERS[role], *samples[role]]))
+        zf.writestr(_CSV_MANIFEST_NAME, _manifest_bytes(_CSV_ROLES))
 
     zip_buffer.seek(0)
 
@@ -893,7 +1506,11 @@ async def export_standard(
     q = select(DataStandard).where(DataStandard.id == standard_id).options(
         selectinload(DataStandard.layer_groups).selectinload(StandardLayerGroup.children),
         selectinload(DataStandard.layer_groups).selectinload(StandardLayerGroup.tables)
-            .selectinload(StandardTable.fields),
+            .selectinload(StandardTable.fields)
+            # v2.22.3：导出需带出字段的字典编码，必须显式预加载 dict_links
+            # 及其 dictionary —— async 下隐式 selectin 会抛 MissingGreenlet。
+            .selectinload(StandardField.dict_links)
+            .selectinload(StandardFieldDictLink.dictionary),
         selectinload(DataStandard.standard_dictionaries).selectinload(StandardDictionary.items),
     )
     result = await db.execute(q)
@@ -924,7 +1541,6 @@ async def export_standard(
             media_type="application/json",
             headers={"Content-Disposition": _content_disposition(f"{std.name}.json")},
         )
-
     elif format == "excel":
         import openpyxl
         wb = openpyxl.Workbook()
@@ -955,13 +1571,21 @@ async def export_standard(
                             t.table_type, t.geometry_type or "", t.description or ""])
 
         ws4 = wb.create_sheet("字段定义")
-        ws4.append(["表编码", "字段名", "中文名", "数据类型", "长度", "精度", "必填", "主键", "描述"])
+        ws4.append(["表编码", "字段名", "中文名", "数据类型", "长度", "精度",
+                    "必填", "主键", "描述", "字典编码"])
         for lg in std.layer_groups:
             for t in lg.tables:
                 for f in t.fields:
+                    # 字典编码（v2.22.3）：逗号分隔多值，顺序即主次，与导入侧对称。
+                    codes = [
+                        link.dictionary.dict_code
+                        for link in sorted(f.dict_links or [], key=lambda l: l.ordering)
+                        if link.dictionary and link.dictionary.dict_code
+                    ]
                     ws4.append([t.table_code or "", f.field_name, f.field_alias or "", f.data_type,
-                               f.length or "", f.precision or "", "是" if f.is_required else "",
-                               "是" if f.is_primary_key else "", f.description or ""])
+                                f.length or "", f.precision or "", "是" if f.is_required else "",
+                                "是" if f.is_primary_key else "", f.description or "",
+                                ",".join(codes)])
 
         ws5 = wb.create_sheet("字典定义")
         ws5.append(["字典编码", "字典名称", "适用范围", "字典项编码", "字典项名称", "描述"])
@@ -981,6 +1605,16 @@ async def export_standard(
             buffer,
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             headers={"Content-Disposition": _content_disposition(f"{std.name}.xlsx")},
+        )
+
+    elif format == "csv":
+        # v2.22.3 归档形态：manifest + 6 个规范化 CSV，与 template/csv（ZIP）、
+        # import/csv（files: list）三方对称，且与 Excel/JSON 一样可无损往返
+        # （层组层级 / 表编码 / 字段类型 / 字典 / 字典项 / 字段-字典绑定）。
+        return StreamingResponse(
+            _build_csv_archive(std),
+            media_type="application/zip",
+            headers={"Content-Disposition": _content_disposition(f"{std.name}.zip")},
         )
 
     else:
@@ -1020,6 +1654,13 @@ def _export_layer(layer) -> dict:
                         "nullable": f.nullable,
                         "is_primary_key": f.is_primary_key,
                         "is_required": f.is_required,
+                        # 字典绑定（v2.22.3）—— 按 ordering 还原主次顺序，
+                        # 首个即主字典，与导入侧 _split_dict_codes 语义对称。
+                        "dict_codes": [
+                            link.dictionary.dict_code
+                            for link in sorted(f.dict_links or [], key=lambda l: l.ordering)
+                            if link.dictionary and link.dictionary.dict_code
+                        ],
                     }
                     for f in t.fields
                 ],

@@ -109,9 +109,13 @@ body{font-family:var(--sans);background:var(--bg-0);color:var(--t0);display:flex
 .v2-dict-tab{flex:1;padding:5px 8px;font-size:11px;border-radius:var(--r6);cursor:pointer;background:transparent;color:var(--t2);border:1px solid var(--border);transition:var(--tr);}
 .v2-dict-tab:hover{color:var(--t1);}
 .v2-dict-tab.active{background:var(--aglow);color:var(--accent);border-color:var(--accent);font-weight:600;}
-.v2-ie-tab{padding:8px 16px;font-size:13px;cursor:pointer;background:transparent;color:var(--t2);border:none;border-bottom:2px solid transparent;transition:var(--tr);font-weight:500;}
-.v2-ie-tab:hover{color:var(--t1);}
-.v2-ie-tab.active{color:var(--accent);border-bottom-color:var(--accent);font-weight:600;}
+/* v2.22.2 导入/导出/模板 单框三段：唯一格式选择器 + 三个动作段 */
+.v2-ie-fmt{padding:5px 14px;font-size:12px;cursor:pointer;background:transparent;color:var(--t2);border:1px solid var(--border);border-radius:var(--r6);transition:var(--tr);font-weight:500;}
+.v2-ie-fmt:hover{color:var(--t1);border-color:var(--border-hi);}
+.v2-ie-fmt.active{background:var(--aglow);color:var(--accent);border-color:var(--accent);font-weight:600;}
+.v2-ie-sec{margin-top:14px;padding-top:14px;border-top:1px solid var(--border);}
+#v2IeSecImport{margin-top:0;padding-top:0;border-top:none;}
+.v2-ie-sec-h{font-size:13px;font-weight:600;color:var(--t1);margin-bottom:10px;}
 .bgml{background:rgba(63,185,80,.1);color:#56d364;}
 .bother{background:var(--bg-3);color:var(--t1);}
 .bb{background:var(--pdim);color:var(--purple);}
@@ -1387,82 +1391,73 @@ body{font-family:var(--sans);background:var(--bg-0);color:var(--t0);display:flex
   </div>
 </section>
 
-<!-- ═══ Import/Export Modal ══════════════════════════════════════ -->
+<!-- ═══ Import/Export Modal（v2.22.2 单框三段：唯一格式选择器 + 导入/导出/模板） ══════════════ -->
 <div id="v2ImportModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:300;overflow-y:auto;backdrop-filter:blur(3px);">
-  <div style="background:var(--bg-2);border:1px solid var(--border);border-radius:var(--r12);max-width:640px;margin:60px auto;padding:28px;position:relative;">
+  <div style="background:var(--bg-2);border:1px solid var(--border);border-radius:var(--r12);max-width:600px;margin:48px auto;padding:24px;position:relative;">
     <button onclick="document.getElementById('v2ImportModal').style.display='none'" style="position:absolute;right:20px;top:20px;background:none;border:none;color:var(--t1);font-size:22px;cursor:pointer;">✕</button>
-    <h3 style="font-size:17px;margin-bottom:20px;">📂 数据标准 — 导入 / 导出</h3>
-    <!-- 主 Tab：导入 | 导出 | 模板 -->
-    <div style="display:flex;gap:0;margin-bottom:20px;border-bottom:2px solid var(--border);">
-      <button class="v2-ie-tab active" onclick="v2IETab('import')" id="v2IETabImport">⬆ 导入</button>
-      <button class="v2-ie-tab" onclick="v2IETab('export')" id="v2IETabExport">⬇ 导出</button>
-      <button class="v2-ie-tab" onclick="v2IETab('template')" id="v2IETabTemplate">📄 模板</button>
+    <h3 style="font-size:16px;margin-bottom:16px;">📂 数据标准 — 导入 / 导出 / 模板</h3>
+
+    <!-- 唯一格式选择器：导入 / 导出 / 模板 三处共用 -->
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px;">
+      <span style="font-size:12px;color:var(--t1);">格式</span>
+      <div id="v2IeFmtBar" style="display:flex;gap:6px;">
+        <button class="v2-ie-fmt" data-fmt="json" id="v2IeFmtJson" onclick="v2IeFmt('json')">JSON</button>
+        <button class="v2-ie-fmt active" data-fmt="excel" id="v2IeFmtExcel" onclick="v2IeFmt('excel')">Excel</button>
+        <button class="v2-ie-fmt" data-fmt="csv" id="v2IeFmtCsv" onclick="v2IeFmt('csv')">CSV</button>
+      </div>
+      <span style="font-size:11px;color:var(--t2);">↓ 下方三段共用所选格式</span>
     </div>
 
-    <!-- ═══ 导入面板 ═══ -->
-    <div id="v2IEImport">
-      <!-- 子 Tab：JSON / Excel / CSV -->
-      <div style="display:flex;gap:8px;margin-bottom:16px;">
-        <button class="btn btn-sm" onclick="v2ImpTab('json')" id="v2ImpTabJson" style="border-bottom:2px solid var(--accent);">JSON</button>
-        <button class="btn btn-sm" onclick="v2ImpTab('excel')" id="v2ImpTabExcel">Excel</button>
-        <button class="btn btn-sm" onclick="v2ImpTab('csv')" id="v2ImpTabCsv">CSV</button>
-      </div>
-      <!-- JSON Import -->
-      <div id="v2ImpJson" style="margin-bottom:16px;">
-        <div class="fg" style="margin-bottom:12px;"><label>标准名称</label><input type="text" id="v2ImpJsonName" placeholder="输入标准名称..."></div>
-        <div class="fg" style="margin-bottom:12px;"><label>JSON 数据</label><textarea id="v2ImpJsonData" rows="8" style="background:var(--bg-1);border:1px solid var(--border-hi);color:var(--t0);padding:10px;border-radius:var(--r8);font-family:var(--mono);font-size:12px;width:100%;resize:vertical;" placeholder='{"name":"标准名称","layer_groups":[...],"dictionaries":[...]}'></textarea></div>
-        <button class="btn btn-p" onclick="v2ImpJson()">⬆ 导入 JSON</button>
-      </div>
-      <!-- Excel Import -->
-      <div id="v2ImpExcel" style="display:none;margin-bottom:16px;">
-        <div class="fg" style="margin-bottom:12px;"><label>标准名称</label><input type="text" id="v2ImpExcelName" placeholder="输入标准名称..."></div>
-        <div class="uz" id="v2ExcelZone" style="padding:20px;margin-bottom:12px;">
-          <div class="ui" style="font-size:24px;">📄</div>
-          <h3 style="font-size:13px;">点击或拖拽 Excel 文件到此处</h3>
-          <p style="font-size:11px;">.xlsx / .xls 格式</p>
-          <input type="file" id="v2ExcelInput" accept=".xlsx,.xls">
+    <!-- ① 导入 -->
+    <div id="v2IeSecImport" class="v2-ie-sec">
+      <div class="v2-ie-sec-h">⬆ 导入</div>
+      <div style="display:flex;gap:10px;margin-bottom:10px;">
+        <div class="fg" style="flex:1;margin-bottom:0;">
+          <label>标准名称 <span style="color:var(--red);">*</span></label>
+          <input type="text" id="v2IeName" placeholder="输入标准名称...">
         </div>
-        <button class="btn btn-p" onclick="v2ImpExcel()">⬆ 导入 Excel</button>
-      </div>
-      <!-- CSV Import -->
-      <div id="v2ImpCsv" style="display:none;margin-bottom:16px;">
-        <div class="fg" style="margin-bottom:12px;"><label>标准名称</label><input type="text" id="v2ImpCsvName" placeholder="输入标准名称..."></div>
-        <div class="uz" id="v2CsvZone" style="padding:20px;margin-bottom:12px;">
-          <div class="ui" style="font-size:24px;">📄</div>
-          <h3 style="font-size:13px;">点击或拖拽 CSV 文件到此处</h3>
-          <p style="font-size:11px;">每个 CSV 对应一个数据表（可多选）</p>
-          <input type="file" id="v2CsvInput" accept=".csv" multiple>
+        <div class="fg" style="width:132px;margin-bottom:0;">
+          <label>模式</label>
+          <select id="v2IeMode" title="create=始终新建（重名报 409）；upsert=按编码/名称命中则更新，否则新建；update=必须命中已有标准">
+            <option value="create">新建</option>
+            <option value="upsert">新建/更新</option>
+            <option value="update">仅更新</option>
+          </select>
         </div>
-        <button class="btn btn-p" onclick="v2ImpCsv()">⬆ 导入 CSV</button>
       </div>
+      <!-- JSON：文本框（替代 dropzone） -->
+      <div id="v2IeJsonBox" style="display:none;margin-bottom:10px;">
+        <textarea id="v2IeJsonData" rows="7" style="background:var(--bg-1);border:1px solid var(--border-hi);color:var(--t0);padding:10px;border-radius:var(--r8);font-family:var(--mono);font-size:12px;width:100%;resize:vertical;" placeholder='{"code":"STD_CODE","name":"标准名称","layer_groups":[...],"dictionaries":[...]}'></textarea>
+      </div>
+      <!-- Excel/CSV：唯一 dropzone -->
+      <div id="v2IeDropZone" class="uz" style="padding:16px;margin-bottom:10px;">
+        <div class="ui" style="font-size:22px;">📄</div>
+        <h3 style="font-size:12px;" id="v2IeDropTitle">点击或拖拽文件到此处</h3>
+        <p style="font-size:11px;" id="v2IeDropHint">.xlsx 格式，单个文件</p>
+        <input type="file" id="v2IeFile" style="display:none;">
+      </div>
+      <button class="btn btn-p" onclick="v2IeImport()">⬆ 导入</button>
     </div>
 
-    <!-- ═══ 导出面板 ═══ -->
-    <div id="v2IEExport" style="display:none;">
-      <div style="padding:12px;background:var(--bg-1);border:1px solid var(--border);border-radius:var(--r8);margin-bottom:16px;">
-        <div style="font-size:13px;color:var(--t1);margin-bottom:8px;">导出当前选中的数据标准</div>
-        <div id="v2ExpStdInfo" style="font-size:11px;color:var(--t2);margin-bottom:12px;">请先在左侧选择一个标准</div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn btn-g btn-sm" onclick="v2ExportStd('json')">📥 JSON</button>
-          <button class="btn btn-g btn-sm" onclick="v2ExportStd('excel')">📥 Excel</button>
-          <button class="btn btn-g btn-sm" onclick="v2ExportStd('csv')">📥 CSV</button>
-        </div>
+    <!-- ② 导出 -->
+    <div id="v2IeSecExport" class="v2-ie-sec">
+      <div class="v2-ie-sec-h">⬇ 导出</div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div id="v2IeExpInfo" style="font-size:11px;color:var(--t2);flex:1;">请先在左侧选择一个标准</div>
+        <button class="btn btn-g btn-sm" id="v2IeExportBtn" onclick="v2IeExport()">⬇ 导出为 Excel</button>
       </div>
     </div>
 
-    <!-- ═══ 模板面板 ═══ -->
-    <div id="v2IETemplate" style="display:none;">
-      <div style="padding:12px;background:var(--bg-1);border:1px solid var(--border);border-radius:var(--r8);">
-        <div style="font-size:13px;color:var(--t1);margin-bottom:12px;">下载空白模板，按格式填写后导入</div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <a href="/api/v1/data-standards-v2/template/json" style="text-decoration:none;"><button class="btn btn-g btn-sm">📥 JSON 模板</button></a>
-          <a href="/api/v1/data-standards-v2/template/excel" style="text-decoration:none;"><button class="btn btn-g btn-sm">📥 Excel 模板</button></a>
-          <a href="/api/v1/data-standards-v2/template/csv" style="text-decoration:none;"><button class="btn btn-g btn-sm">📥 CSV 模板 (ZIP)</button></a>
-        </div>
+    <!-- ③ 模板 -->
+    <div id="v2IeSecTemplate" class="v2-ie-sec">
+      <div class="v2-ie-sec-h">📄 模板</div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div style="font-size:11px;color:var(--t2);flex:1;">下载空白模板，按格式填写后导入</div>
+        <button class="btn btn-g btn-sm" id="v2IeTplBtn" onclick="v2IeTemplate()">📥 下载 Excel 模板</button>
       </div>
     </div>
 
-    <div id="v2ImpResult"></div>
+    <div id="v2ImpResult" style="margin-top:14px;"></div>
   </div>
 </div>
 

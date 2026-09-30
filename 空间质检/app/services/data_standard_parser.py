@@ -1,8 +1,8 @@
 """Excel 数据标准解析 — 读取 .xlsx 中的字段定义，支持中英文表头。"""
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
-
 from openpyxl import load_workbook
 
 
@@ -188,6 +188,13 @@ class V2FieldDef:
     default_value: str | None = None
     description: str | None = None
     ordering: int = 0
+    dict_codes: list[str] = field(default_factory=list)
+    """绑定的字典编码列表（v2.22.3 新增）。
+
+    来自「字段定义」Sheet 第 10 列「字典编码」，逗号/中文逗号/分号/空白分隔，
+    顺序即书写顺序 —— 首个编码落库时记为 is_primary=True（主字典）。
+    匹配 `StandardFieldDictLink` 的 UniqueConstraint(field_id, dict_id) N:M 语义。
+    """
 
 
 @dataclass
@@ -242,6 +249,36 @@ def _to_int(val) -> int | None:
         return int(float(s))
     except ValueError:
         return None
+
+
+# 「字典编码」单元格的分隔符：半角/全角逗号、分号、竖线、空白。
+# 中文 Excel 里用户习惯用「，」，手输常用「;」，全角分号也一并接受。
+_DICT_CODE_SEPARATORS = re.compile(r"[,，;；|\s]+")
+
+
+def _split_dict_codes(val) -> list[str]:
+    """拆分「字典编码」单元格为编码列表（保序、去重、去空）。
+
+    v2.22.3 新增。容忍多种分隔符是因为该列由人在 Excel 里手填，
+    与其余按固定下标解析的列不同，格式噪声必须在这里吸收掉。
+    """
+    if val is None:
+        return []
+    if isinstance(val, (list, tuple)):
+        raw = [str(v) for v in val]
+    else:
+        raw = _DICT_CODE_SEPARATORS.split(str(val))
+    seen: set[str] = set()
+    codes: list[str] = []
+    for item in raw:
+        code = item.strip()
+        if not code or code in ("字典编码", "dict_code"):
+            continue
+        if code in seen:          # 同格重复编码不该产生两条关联（会撞 uq_sfdl_field_dict）
+            continue
+        seen.add(code)
+        codes.append(code)
+    return codes
 
 
 def parse_standard_excel_v2(file_path: str) -> V2StandardParseResult:
@@ -309,6 +346,9 @@ def parse_standard_excel_v2(file_path: str) -> V2StandardParseResult:
             ))
 
     # 4. 字段定义（模板）/ 字段（导出）
+    #    列: 表编码|字段名|中文名|数据类型|长度|精度|必填|主键|描述[|字典编码]
+    #    第 10 列「字典编码」为 v2.22.3 新增的可选列 —— 旧 9 列模板 len(row) <= 9，
+    #    走「留空即无绑定」分支，向后兼容不报错。
     f_sheet = next((s for s in ("字段定义", "字段") if s in sheet_names), None)
     if f_sheet:
         order = 0
@@ -316,6 +356,11 @@ def parse_standard_excel_v2(file_path: str) -> V2StandardParseResult:
             if len(row) < 2 or row[1] is None or str(row[1]).strip() in ("字段名", "field_name"):
                 continue
             fname = str(row[1]).strip()
+            if not fname:
+                # 模板末尾的填写说明行（只在末列有文字）不是字段定义，跳过。
+                # 少了这行会被当成 field_name="" 的幽灵字段，再因表编码为空报一条
+                # 「未在数据表定义中声明」的噪音告警。
+                continue
             dtype = str(row[3]).strip().lower() if len(row) > 3 and row[3] is not None else "string"
             if dtype not in _VALID_TYPES:
                 result.warnings.append(f"字段 '{fname}' 类型 '{dtype}' 不可识别，使用默认 string")
@@ -331,6 +376,7 @@ def parse_standard_excel_v2(file_path: str) -> V2StandardParseResult:
                 is_primary_key=_to_bool(row[7] if len(row) > 7 else None),
                 description=str(row[8]).strip() if len(row) > 8 and row[8] is not None else None,
                 ordering=order,
+                dict_codes=_split_dict_codes(row[9] if len(row) > 9 else None),
             ))
             order += 1
 

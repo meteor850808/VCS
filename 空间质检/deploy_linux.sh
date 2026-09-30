@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env bash
+#!/usr/bin/env bash
 # ============================================================
 #  VCS 矢量转换服务 — Linux 一键部署 / 重启
 #  功能：检查/安装 Redis + PostgreSQL + GDAL → venv → 依赖
@@ -24,7 +24,7 @@ err()  { echo -e "  ${RED}ERROR${NC} - $1"; }
 
 echo ""
 echo "========================================"
-  echo "  VCS v2.22.1 One-Click Deploy (Linux)"
+  echo "  VCS v2.22.3 One-Click Deploy (Linux)"
 echo "  Code : $APP_DIR/app"
 echo "  Port : $PORT"
 echo "========================================"

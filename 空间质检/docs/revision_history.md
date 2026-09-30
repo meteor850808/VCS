@@ -1,8 +1,39 @@
 # VCS 空间质检 — 版本修订记录汇总
 
 > **维护规则**: 每次发版追加新版本段落，不修改旧段落。  
-> **最后更新**: 2026-09-28  
-> **当前版本**: v2.22.1
+> **最后更新**: 2026-09-29  
+> **当前版本**: v2.22.3
+
+---
+
+## v2.22.3 批 · CSV 无损归档往返 + 字段-字典绑定模板往返 (2026-09-29)
+
+**变更**: 闭环 v2.22.2 留档的两条技术债，详见 `docs/revision_v2_22_3.md`。
+- **绑定随模板往返（A 方案）**：「字段定义」Sheet 新增第 10 列「字典编码」，多值分隔 `,，;；`/空白，保序去重，首个编码落 `is_primary=True`；JSON 字段对象同构 `dict_codes`；导入侧 `pending_links` 待字典建完再统一建链；未知编码跳过并告警；**旧 9 列模板兼容**
+- **CSV 升级为 A2-1 无损归档**：`export?format=csv` / `template/csv` / `import/csv` 三端统一为 **ZIP 归档** —— `_manifest.json`（仅 format/version/encoding/generator/roles/diagnostics，**不含结构数据**）+ 6 个规范化角色 CSV（标准信息/层组/数据表/字段/字典/字典项），全部 UTF-8 with BOM。**层组编码/表编码/字典编码为连接键，行顺序即 ordering**，因此不依赖服务端 id，跨环境往返结构不变
+- **CSV 也能带字典与绑定往返**（本版核心变化）：字典拆两个文件避免同名字段冲突；**空字典也能表达**（Excel 侧 `if d.items` 会丢弃）；字段表比 Excel 多一列「默认值」，避免丢 `StandardField.default_value`
+- **保留 legacy 路径**：ZIP 内无 `_manifest.json` → 走「每文件一表、字段取首行」旧行为，外部作者零破坏
+- **降级与容错**：`tables`/`fields` 缺席 400，其余角色缺席按空处理；未知层组/父级/表/字典引用、重复编码、额外未声明文件、单元格容错均告警而非失败；角色文件非 UTF-8 → 400（静默按空 = 删数据）
+- **`标准信息.csv` 真正被消费**：`DataStandard.description/category` 往返恢复；表单显式值优先，**名称永不覆盖**（它是 update/upsert 的目标解析键），冲突只告警
+- **修掉一个静默 bug**：`标准信息.csv` 原导出成「首格是表头文字 + 3 个数据值」的 4 列形态（无表头行），导入时整列错位一列 —— 只有真的消费该角色才会暴露
+- **`update/upsert` 保持全删重建**（`_delete_standard_children`）—— 既有的「模板为权威状态」语义
+- **守卫**：`tests/test_imp_exp_dict_roundtrip.py` **75 例** + `tests/test_csv_upload_edge_cases.py` **2 例**（TDD 全程，RED → GREEN 逐个闭环）
+- 全量回归 **1694 passed**，覆盖率 **100.00%** 保持（11418 stmts / 0 miss）；前端契约 30 passed，Playwright **31/31**，`node --check` OK
+- **未做/已知债**：知识图谱（仍为调研结论，建议纯视图不引入图数据库）；CSV 创建路径的宽泛 `IntegrityError` 仍误报为「标准名称已存在」；Excel 侧空字典导出仍会丢弃；`update/upsert` 三格式统一返回 201（既有契约）
+
+---
+
+## v2.22.2 批 · 数据标准导入/导出/模板单框三段重构 (2026-09-29)
+
+**变更**: UI 重构 + mode 暴露 + 链路缺陷定位，详见 `docs/revision_v2_22_2.md`。
+- **UI 重构**：`index.html` + `app.js` 把「3 主 Tab + 3 子 Tab + 2 dropzone」共 **6 个切换按钮**收敛为「**唯一格式选择器 + ①导入 ②导出 ③模板 三段同框**」；新增 `V2_IE_FMT`（`label`/`accept`/`multiple`/`tpl` 三源同构），删除 6 个旧函数，**后端零改动**
+- **mode 暴露**：后端 `VALID_IMPORT_MODES`（`import_export.py:44`）此前**前端从不下发**，恒 `create`；现 UI 暴露 `create`/`upsert`/`update`
+- **CSV 导出禁用**：`export_standard` 只有 json/excel 分支，csv 必 400 → UI 显式 `disabled` + tooltip（原按钮点了必然报错）
+- **字典绑定链路查实缺陷（未修，留档）**：Excel 5 Sheet 确含「字典定义」可导入，但**绑定零覆盖**（模板无字典列、`_create_v2_children` 从不建 `StandardFieldDictLink`、无批量绑定端点）；而绑定是质检 `VALUE_IN_SET` 规则 + A5 值域的真实数据源 → 导入不绑定则值域质检整链失效；`update/upsert` 导入更会删除已绑定
+- **知识图谱**：全仓 0 命中，GitHub 无现成产品；分档建议 A 纯视图（`GET /{id}/graph` + Cytoscape.js，**不引入图数据库**）起步
+- **三层守卫**：`tests/test_frontend_imp_exp_ui.py`（新建 30 例，含 `node --check` 语法关卡）+ `scripts/smoke_imp_exp_ui.py`（新建 28 例 Playwright 真实 DOM 冒烟）；**4 次变异测试自证用例有效**
+- **过程中修掉 3 处静默失效**：`app.js` 残留裸 `}` 无法解析、`var(--t3)` 不存在、`.v2-ie-sec:first-of-type` 被 fmt bar 抢先匹配
+- 全量回归 **1617 passed**（1587 基线 + 30 新增，0 回归），覆盖率 **100.00%** 保持
 
 ---
 

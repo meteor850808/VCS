@@ -10,6 +10,7 @@ auto-create-table（ok/404/无 schema/ValueError/越权）。
 （纯中文 fallback）。
 """
 import io
+import json
 import uuid
 import zipfile
 from unittest.mock import AsyncMock, patch
@@ -550,11 +551,17 @@ class TestTemplatesAndExport:
         assert "standard_template.xlsx" in r.headers["content-disposition"]
 
     async def test_download_csv_template(self, client):
+        """模板 = manifest + 6 个角色 CSV（v2.22.3 起不再是一表一文件的示例包）。"""
         r = await client.get("/api/v1/data-standards-v2/template/csv")
         assert r.status_code == 200
         assert r.content[:4] == b"PK\x03\x04"
         with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
-            assert "控制点.csv" in zf.namelist()
+            names = zf.namelist()
+            manifest = json.loads(zf.read("_manifest.json").decode("utf-8"))
+        assert manifest["format"] == "vcs-standard-csv"
+        assert manifest["version"] == 1
+        for filename in manifest["roles"].values():
+            assert filename in names, f"模板缺少角色文件: {filename}"
 
     async def test_export_excel_full(self, client, db_session):
         raw, _ = await _key(db_session, "ie_x1_a")
@@ -607,12 +614,17 @@ class TestTemplatesAndExport:
         assert r2.status_code == 404
 
     async def test_export_bad_format(self, client, db_session):
+        """真正不支持的格式仍 400。
+
+        v2.22.2 此处曾以 `csv` 作反例（当时后端只实现 json/excel）；
+        v2.22.3 补齐 csv 导出分支后，反例改为 `xml`。
+        """
         raw, _ = await _key(db_session, "ie_x1_d")
         r = await client.post("/api/v1/data-standards-v2/import/json",
                               headers={"X-API-Key": raw},
                               json={"name": "格式标准"})
         std_id = r.json()["standard_id"]
-        r2 = await client.post(f"/api/v1/data-standards-v2/{std_id}/export?format=csv",
+        r2 = await client.post(f"/api/v1/data-standards-v2/{std_id}/export?format=xml",
                                headers={"X-API-Key": raw})
         assert r2.status_code == 400
         assert "不支持的导出格式" in r2.json()["detail"]

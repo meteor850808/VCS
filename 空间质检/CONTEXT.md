@@ -1,8 +1,8 @@
-﻿# VCS 空间质检 — 项目压缩上下文
+# VCS 空间质检 — 项目压缩上下文
 
 > **详细基准线**: 见 `BASELINE.md` — 完整的数据库表结构、API 端点、服务模块清单。  
-> **版本**: v2.22.1  
-> **最后更新**: 2026-09-28
+> **版本**: v2.22.3  
+> **最后更新**: 2026-09-29
 
 ### 🎯 核心定位
 **矢量数据质检微服务** — 集格式转换、坐标系变换、质量检查、空间数据存储于一体。
@@ -28,9 +28,9 @@
 │   ├── frontend/        # SPA前端
 │   └── workers/         # Celery任务
 ├── alembic/             # 数据库迁移
-├── scripts/             # 初始化/迁移/修复工具脚本 (16 files: 13 py + ps1/bat 等)
-├── tests/               # pytest 测试套件 (72 个 test_*.py, 1557 例)
-└── docs/                # 设计文档（revision_history + archive/ 31 个归档文件）
+├── scripts/             # 初始化/迁移/修复/冒烟脚本 (17 files: 15 py + ps1/bat 等)
+├── tests/               # pytest 测试套件 (75 个 test_*.py, 1617 例)
+└── docs/                # 设计文档（revision_history + 主目录 15 个 revision_v*.md + archive/ 30 个归档文件）
 ```
 
 ### 🔑 核心功能模块
@@ -65,8 +65,11 @@ docker-compose up -d
 - 健康检查: http://localhost:45679/health
 
 ### 📊 关键数字
-- **114** REST API 端点 + 1 WebSocket
+> v2.22.3 实测复核（2026-09-29），`app/` 下 `@router.*` 装饰器全量计数
+
+- **146** REST API 端点 + 1 WebSocket（GET 58 / POST 51 / DELETE 23 / PUT 13 / PATCH 1）— **原写 114，已修正**
 - **32** 数据库物理表
 - **27** 服务模块
 - **21** ORM 模型
-- **14** 脚本文件
+- **18** 脚本文件（15 个 .py + ps1/bat 等，含 v2.22.3 新增 `verify_csv_archive.py`）
+- **77** `tests/test_*.py`，**1694** 测试用例（100% 覆盖，11418 stmts / 0 miss）

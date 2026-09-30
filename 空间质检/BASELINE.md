@@ -1,7 +1,9 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
-> **最后更新**: 2026-09-28 · **v2.22.1 架构优化批次（孤儿模块清除 + pytest 基建现代化）**：> ① 删除孤儿模块 `app/services/quality/scoring.py`（五维评分，生产零引用；真实路径 `quality_checker._calculate_score_legacy` + `reporter._score_color`），`tests/test_scoring.py`（16 例）一并移除。② pytest.ini 开启 `asyncio_mode=auto`，全仓删除 629 处 `@pytest.mark.asyncio`（git diff 复核 629/0）。③ "45 例漏跑"复核为 AST 脚本误报（类级装饰器），HEAD 基线 0 缺漏。④ conftest `client(test_db)` 审计为有意设计，审慎放弃加固。⑤ 二次修复（架构报告剩余发现）：`_redis_available` 双实现收敛到 `app/core/cache.py:redis_available()` 单一落点（batch/convert 原重复删）；CRS→WKT 兜底对齐（data.py 硬编码 910000→`CUSTOM_SRID_BASE` 常量，spatial.py pyproj 兜底补 `logger.warning`）；**修复 StoredFileBrief `layer_name` 漂移缺陷**（ORM/schema 有 layer_name 列，手工 18 字段构造块漏该字段 → 改 `StoredFileBrief.model_validate(sf)`）；restart.bat 回退端口 45680→45681（45680 为 v2.5 已废弃历史错误端口，BASELINE 端口表同步）；CONTEXT.md 目录计数实测更新（147 端点/28 ORM/32 服务/26 路由/77 测试/16 scripts/31 archive）；pytest.ini 覆盖率注释 41%→实测 98.40%。⑥ 全量回归 **1525 passed**。⑦ 第三批：`format_detection._infer_type` 核实非死代码，与 `rule_engine._infer_type` 语义差异双副本交叉标注（rule_engine docstring 假引用 `quality_checker._infer_field_type` 已改正——该函数不存在）；服务层事务边界评估落 ADR-0002（services 0 commit 为 Unit-of-Work 在 API 层的有意设计，风险端点扫描 0 例），全量回归 1525 passed。⑧ 第四批（覆盖回跌收口）：`logging_setup.py`/`cad_parser.py`/`cad_cache.py`/`cad_preview.py` 四个文件补测收回 **100%**（71 行），全量覆盖 **98.94% → 99.58%**（118→47 miss），新增 32 例（TestLoggingSetup +2、TestCADParserBranchCoverage +5、`tests/test_cad_cache.py` 新建 13 例、TestCADPreviewFallback +12），全量回归 **1557 passed**。⑨ 第五批（覆盖回跌收口·全库 100% 里程碑）：`export_service.py` 34 miss 清零（`tests/test_export_service_branches.py` 新建 20 例：`_build_gdb_schema` 跨行 int64 升级/bool→str/无几何 raise、`_gdb_origin` 负坐标 floor、`_scalar_sql_type` bool/text、Jet4 模板链、MDB 合并类型升级等）；cad 路由 4 miss 清零（`test_cad_routes.py` TestCADBranchCoverage +4：entity_type 过滤、cad_metadata 为空 421、JSON 字符串元数据、预览文件缺失 404）；`data.py` 7 miss 清零（`test_data_cad_cache_fail.py` 新建缓存异常吞掉分支、`test_data_download_export.py` 补 `_resolve_export_wkt` PROJCS 非法回落 + 导出端点 500）；`feature_store.py` 最后 2 miss 清零（`test_feature_store_guards.py` 新建 3 例：ST_AsText 空值跳过、empty 几何跳过、正常路径）。**全库覆盖 100.00%**（11094 stmts / 0 miss），全量回归 **1587 passed**——P7c 之后全库覆盖第二次 100% 里程碑。
+> **最后更新**: 2026-09-29 · **v2.22.3 CSV 无损归档往返 + 字段-字典绑定模板往返批次**：> ① **绑定随模板往返（A 方案，用户已确认）**：「字段定义」Sheet 新增第 10 列「字典编码」，多值分隔 `,，;；`/`|`/空白，保序去重，**首个编码落 `is_primary=True`**，未知编码跳过并告警；JSON 字段对象同构 `dict_codes`；`V2FieldDef` 增 `dict_codes` + 新增 `_split_dict_codes()`；导入侧 `pending_links` 待字典建完再统一建 `StandardFieldDictLink`；导出补关联列/键；**旧 9 列模板兼容**。闭环 v2.22.2 §17 留档的「绑定零覆盖」。② **CSV 升级为 A2-1 无损归档**（用户已确认）：`export_standard` / `template/csv` / `import_standard_csv` 三端统一为 **ZIP 归档** = `_manifest.json`（仅 `format`/`version`/`encoding`/`generator`/`roles`/`diagnostics`，**不含结构数据**）+ **6 个规范化角色 CSV**（`标准信息`/`层组`/`数据表`/`字段`/`字典`/`字典项`），全部 **UTF-8 with BOM**。**层组编码/表编码/字典编码为唯一连接键，行顺序即 `ordering`** → 归档不依赖服务端 id，跨环境往返结构不变。**被否的「一表一文件」**：表名在标准内不唯一（实测两个层组下各一张「路面」），文件名单独标识无法消歧，且装不下层组层级/表编码/字段类型/字典项/绑定。**被否的 manifest 存结构数据**：会产生「双源不一致」，用户改了 CSV 没改 JSON 时无从判断以谁为准。③ **CSV 也能带字典与绑定往返**（本版核心变化）：字典**拆两个文件**（合并表里同名字典会互相冲突）；**空字典也能表达**（Excel 侧 `if d.items` 会静默丢弃）；字段表比 Excel 多一列「默认值」，避免丢 `StandardField.default_value`。④ **保留 legacy 路径**：ZIP 内无 `_manifest.json` → 走「每文件一表、字段取首行、类型恒 string」旧行为，外部作者零破坏。⑤ **降级与容错**：`tables`/`fields` 缺席 400（静默建空标准没意义），其余可选角色未声明按空处理、声明却缺文件则告警；未知层组/父级/表/字典引用、重复编码、额外未声明文件、单元格容错**均告警而非失败**；角色文件非 UTF-8 → 400（静默按空 = 删数据）。⑥ **`标准信息.csv` 真正被消费**：`_archive_standard_meta` + `_merge_standard_meta` 恢复 `DataStandard.description/category`；**表单显式值优先**，归档仅作默认值来源；**名称永不覆盖**（它是 `update/upsert` 的目标解析键），冲突只告警。⑦ **修掉一个静默 bug**：`标准信息.csv` 原导出成「首格是表头文字 + 3 个数据值」的 **4 列形态且无表头行**，导入时整列错位一列 → 已修为 `[表头, [name, desc, category]]` 并加回归守卫。⑧ **`update/upsert` 保持全删重建**（`_common.py:315-322` `_delete_standard_children`）—— 既有的「模板为权威状态」语义。⑨ **新守卫**：`tests/test_imp_exp_dict_roundtrip.py` **75 例** + `tests/test_csv_upload_edge_cases.py` **2 例**（无名文件上传 HTTP 层走不到，直测辅助函数），TDD 全程。⑩ 全量回归 **1694 passed**，覆盖 **100.00%**（11418 stmts / 0 miss，124 文件满覆盖）；前端契约 30 passed，Playwright **31/31**，`node --check app.js` OK；另加 `scripts/verify_csv_archive.py` 归档人工校验（独立库 `vcs_verify`，自动建/删，不碰 `vcs`/`vcs_test`）。⑪ **未做/已知债**：知识图谱（仍为调研，建议 A 纯视图不引入图数据库）；CSV 创建路径的宽泛 `IntegrityError` 仍把任何约束冲突误报为「标准名称已存在」；Excel 侧空字典导出仍会丢弃；`update/upsert` 三格式统一返回 201（既有跨格式契约）。详见 `docs/revision_v2_22_3.md`。
+> **最后更新**（历史）: 2026-09-28 · **v2.22.1 架构优化批次（孤儿模块清除 + pytest 基建现代化）**：> ① **UI 重构**：`app/frontend/index.html` + `app.js` 把「导入/导出/模板 3 主 Tab + 3 子 Tab + 2 个 dropzone」共 **6 个切换按钮**收敛为「**唯一格式选择器（JSON/Excel/CSV）+ ①导入 ②导出 ③模板 三段同框**」；删除 6 个旧函数（`v2IETab`/`v2ImpTab`/`v2ImpJson`/`v2ImpExcel`/`v2ImpCsv`/`v2ExportStd`），新增 `V2_IE_FMT` 三源同构配置（`label`/`accept`/`multiple`/`tpl`）；**后端零改动**。② **mode 暴露**：后端 `VALID_IMPORT_MODES`（`import_export.py:44`，v2.0 起即实现且有测试覆盖）此前**前端从不下发**，恒 `create`；现 UI 暴露 `create`/`upsert`/`update` 三档，JSON 走 Query `import/json?mode=`，Excel/CSV 走 Form `fd.append('mode', mode)`。③ **CSV 导出禁用**：`export_standard`（`import_export.py:902-987`）只有 json/excel 两分支，csv 落 else 抛 400，Query 描述「json/excel/csv」属不实描述；原「📥 CSV」按钮点了必然报错 → 现 `disabled` + `not-allowed` + tooltip + 点击兜底。④ **字典绑定链路查实缺陷（未修，留档）**：Excel 5 Sheet 确含「字典定义」（`import_export.py:829-832` / `data_standard_parser.py:337-361`）可导入字典，但**绑定零覆盖** —— 模板「字段定义」9 列无字典编码列，`_create_v2_children`（`import_export.py:498-615`）**从不创建 `StandardFieldDictLink`**，唯一入口是逐字段手工点（`POST /api/v1/fields/{field_id}/dict-links`，`field_links.py:54`），**无批量绑定端点**；而绑定是质检真实数据源（`rule_generator.py:101-121` → `VALUE_IN_SET` 自动规则；`attribute_checker.py:132-134,377-400` → A5 值域 31010005）→ 导入不绑定则值域质检整链失效；另有 `_common.py:315-322` 使 `update/upsert` 导入**删除已绑定**、导出不带关联列致往返丢失。⚠️ ② 使 `update/upsert` 由不可达变可达，④ 的丢绑定风险同步变可达（UI 已加 tooltip 说明模式语义）。⑤ **知识图谱**：全仓「知识图谱/neo4j/图谱」0 命中；GitHub 调研无现成产品（`neocarta`/`OpenMetadata`/`OpenLineage`/`neo4j-graphrag-python` 各有架构/规模不符），分档建议 A 纯视图（`GET /{id}/graph` + Cytoscape.js，**不引入图数据库**，本仓模型本已是一张图）→ B 图查询 → C 图库，倾向 A 起步。⑥ **三层守卫**：`tests/test_frontend_imp_exp_ui.py`（新建 **30 例**内容契约，含 `node --check` 语法关卡、未定义 CSS 变量守卫、孤儿 DOM id 守卫、重复 DOM id 守卫）+ `scripts/smoke_imp_exp_ui.py`（新建 **28 例** Playwright 真实 DOM 冒烟，`file://` 无需后端）。**4 次变异测试自证有效**（破坏格式枚举/引用未定义变量/错拼 DOM id/撤掉 mode 下发 → 每例被正确用例捕获）。⑦ **过程中修掉 3 处静默失效**：重构残留裸 `}` 致 `app.js` 无法解析（被新语法关卡捕获）；`var(--t3)` **不存在**（主题文本色阶是 `t0` 主→`t1` 次→`t2` 弱）→ 静默回落继承色；`.v2-ie-sec:first-of-type` 会被 fmt bar 的 `div` 抢先匹配 → 改显式 `#v2IeSecImport`。⑧ 全量回归 **1617 passed**（1587 基线 + 30 新增，**0 回归**），覆盖率 **100.00%**（11094 stmts / 0 miss）保持；`node --check app.js` OK。⑨ 附带修正 BASELINE §15 版本锚行号漂移（main.py 第 66 行 → 第 **67** 行）。
+> **最后更新**（历史）: 2026-09-28 · **v2.22.1 架构优化批次（孤儿模块清除 + pytest 基建现代化）**：> ① 删除孤儿模块 `app/services/quality/scoring.py`（五维评分，生产零引用；真实路径 `quality_checker._calculate_score_legacy` + `reporter._score_color`），`tests/test_scoring.py`（16 例）一并移除。② pytest.ini 开启 `asyncio_mode=auto`，全仓删除 629 处 `@pytest.mark.asyncio`（git diff 复核 629/0）。③ "45 例漏跑"复核为 AST 脚本误报（类级装饰器），HEAD 基线 0 缺漏。④ conftest `client(test_db)` 审计为有意设计，审慎放弃加固。⑤ 二次修复（架构报告剩余发现）：`_redis_available` 双实现收敛到 `app/core/cache.py:redis_available()` 单一落点（batch/convert 原重复删）；CRS→WKT 兜底对齐（data.py 硬编码 910000→`CUSTOM_SRID_BASE` 常量，spatial.py pyproj 兜底补 `logger.warning`）；**修复 StoredFileBrief `layer_name` 漂移缺陷**（ORM/schema 有 layer_name 列，手工 18 字段构造块漏该字段 → 改 `StoredFileBrief.model_validate(sf)`）；restart.bat 回退端口 45680→45681（45680 为 v2.5 已废弃历史错误端口，BASELINE 端口表同步）；CONTEXT.md 目录计数实测更新（147 端点/28 ORM/32 服务/26 路由/77 测试/16 scripts/31 archive）；pytest.ini 覆盖率注释 41%→实测 98.40%。⑥ 全量回归 **1525 passed**。⑦ 第三批：`format_detection._infer_type` 核实非死代码，与 `rule_engine._infer_type` 语义差异双副本交叉标注（rule_engine docstring 假引用 `quality_checker._infer_field_type` 已改正——该函数不存在）；服务层事务边界评估落 ADR-0002（services 0 commit 为 Unit-of-Work 在 API 层的有意设计，风险端点扫描 0 例），全量回归 1525 passed。⑧ 第四批（覆盖回跌收口）：`logging_setup.py`/`cad_parser.py`/`cad_cache.py`/`cad_preview.py` 四个文件补测收回 **100%**（71 行），全量覆盖 **98.94% → 99.58%**（118→47 miss），新增 32 例（TestLoggingSetup +2、TestCADParserBranchCoverage +5、`tests/test_cad_cache.py` 新建 13 例、TestCADPreviewFallback +12），全量回归 **1557 passed**。⑨ 第五批（覆盖回跌收口·全库 100% 里程碑）：`export_service.py` 34 miss 清零（`tests/test_export_service_branches.py` 新建 20 例：`_build_gdb_schema` 跨行 int64 升级/bool→str/无几何 raise、`_gdb_origin` 负坐标 floor、`_scalar_sql_type` bool/text、Jet4 模板链、MDB 合并类型升级等）；cad 路由 4 miss 清零（`test_cad_routes.py` TestCADBranchCoverage +4：entity_type 过滤、cad_metadata 为空 421、JSON 字符串元数据、预览文件缺失 404）；`data.py` 7 miss 清零（`test_data_cad_cache_fail.py` 新建缓存异常吞掉分支、`test_data_download_export.py` 补 `_resolve_export_wkt` PROJCS 非法回落 + 导出端点 500）；`feature_store.py` 最后 2 miss 清零（`test_feature_store_guards.py` 新建 3 例：ST_AsText 空值跳过、empty 几何跳过、正常路径）。**全库覆盖 100.00%**（11094 stmts / 0 miss），全量回归 **1587 passed**——P7c 之后全库覆盖第二次 100% 里程碑。
 > **最后更新**（历史）：2026-09-21 · **v2.21.0 报告→预览定位联动批次（方案A 评估）**：> ① 报告违规样本 → 预览页定位联动（方案A）：`app/frontend/app.js` 新增 `locateReportSample(reportId, sampleIndex)` 与 `locatePvByFeatureIndex(pvId, featureIdx)` 两条定位链路（StoredPreview 坐标/要素索引契约）；`TestReportLocateContract` 契约守卫入库（报告 HTML 段 ↔ 预览定位契约）。
 > **最后更新**（历史）：2026-09-20 · **v2.20.0 架构收敛批次（C7/C2/C3/C1/C4 评估）**：> ① C7 切片大小漂移修复：`data.py` 内联 `CHUNK_SIZE_MB=2` vs `settings.file_chunk_size_mb=10`（v2.1 起技术方案权威值）→ 统一到 settings，`expected_max`/413 消息/`MAX_CHUNKS` 注释同步（10MB×500=5GB）；oversize 契约测试更新为 16MB payload。
 > ② C2 secret_key 死配置：全仓零引用（认证走 API Key SHA-256 + admin_init_key 引导，无签名密钥），**非安全漏洞**；保留字段以兼容存量 .env（pydantic-settings extra_forbidden 严格模式），标注 v2.20 弃用，`.env.example` 移除该行；欠债见 §17。
@@ -9,7 +11,7 @@
 > ④ C1 评分权重收敛：`quality_checker.WEIGHTS` 定为唯一权威；`score_overall` 列（库中早已存在但从未写入/映射）补 ORM 映射并落库；`GET /quality/{id}`、`GET /quality/{id}/html`、三条 `QualityReportDetail` 构造路径统一经 `quality._overall_from_scores(WEIGHTS)`；前端 app.js 删除 3 处硬编码权重改用后端 `score_overall`；权重归一化 + 前端无硬编码守卫 + GET 0.815 契约测试。
 > ⑤ C4 评估：data.py 4 个内联助手（`_guess_mime`/`_is_vector_file`/`_extract_layer_name`/`_ingest_srid`）均**无跨模块调用方**，抽取到 file_utils 属无价值重构，放弃（ADR-0001 路由拆分仍需 test-first 专项）；删除生产死代码 `_extract_layer_name`（连同其 3 个测试与留档引用）。
 > 全量 **1537 passed**（v2.19.6 的 1536 基准 +4 新契约测试 −3 死代码测试）。
-> **当前版本**: v2.22.1 · 架构优化批次（孤儿模块清除 + pytest 基建现代化，详见 `docs/revision_v2_22_1.md`）+ v2.22.0 Lane② data.py 收口批次（p5k2 纯函数迁移 + except-swallow 治理，详见 `docs/revision_v2_22_0.md`）+ v2.21.0 报告→预览定位联动（方案A）· 数据导出 v2.19.0 + 混合几何分组 v2.19.1 + 依赖补全 v2.19.2 + 真实数据导出根因修复 v2.19.3 + MDB Jet4 格式修复 v2.19.4 + File Geodatabase 导出 v2.19.5 + 压缩包自动清理修复 v2.19.6 + 架构收敛批次（C7 切片漂移/C2 死配置弃用/C3 日志轮转/C1 权重收敛）v2.20.0
+> **当前版本**: v2.22.3 · CSV 导出补齐 + 字段-字典绑定模板往返（详见 `docs/revision_v2_22_3.md`）+ v2.22.2 数据标准导入/导出/模板单框三段重构 + mode 暴露 + 字典绑定链路缺陷定位（详见 `docs/revision_v2_22_2.md`）+ v2.22.1 架构优化（孤儿模块清除 + pytest 基建现代化，详见 `docs/revision_v2_22_1.md`）+ v2.22.0 Lane② data.py 收口批次（p5k2 纯函数迁移 + except-swallow 治理，详见 `docs/revision_v2_22_0.md`）+ v2.21.0 报告→预览定位联动（方案A）· 数据导出 v2.19.0 + 混合几何分组 v2.19.1 + 依赖补全 v2.19.2 + 真实数据导出根因修复 v2.19.3 + MDB Jet4 格式修复 v2.19.4 + File Geodatabase 导出 v2.19.5 + 压缩包自动清理修复 v2.19.6 + 架构收敛批次（C7 切片漂移/C2 死配置弃用/C3 日志轮转/C1 权重收敛）v2.20.0
 
 ---
 
@@ -141,7 +143,7 @@
 │   ├── config.py            # 应用配置 (pydantic-settings)
 │   └── main.py              # FastAPI 入口
 ├── alembic/                 # 数据库迁移
-├── scripts/                 # 初始化/调试/迁移/冒烟脚本（含 smoke_convert.py）
+├── scripts/                 # 初始化/调试/迁移/冒烟脚本（含 smoke_convert.py、smoke_imp_exp_ui.py）
 ├── tools/libredwg/          # LibreDWG v0.14 win64 二进制 (dwg2dxf.exe + 运行时 DLL)
 ├── tests/                   # pytest 测试套件（含 e2e/ 浏览器级回归）
 ├── docs/                    # 设计文档（revision_history + adr/ADR-0001 + review_v2.16.0 + archive/）
@@ -830,11 +832,19 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 | GET | `/data-standards-v2/{id}/versions/{v1}/diff/{v2}` | 版本对比 |
 | POST | `/data-standards-v2/{id}/rollback/{ver}` | 回滚版本 |
 
-**导入**
+**导入/导出/模板**（`import_export.py`；`mode` = `create`（默认）/`upsert`/`update`，JSON 走 Query、Excel/CSV 走 Form）
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | POST | `/data-standards-v2/import/json` | JSON 导入 |
-| POST | `/data-standards-v2/import/excel` | Excel 导入 |
+| POST | `/data-standards-v2/import/excel` | Excel 导入（5 Sheet：标准信息/层组/表结构/字段定义/字典定义） |
+| POST | `/data-standards-v2/import/csv` | CSV 导入（`files: list`，`name`/`description`/`category`/`mode`）。ZIP 内有 `_manifest.json` → 归档路径（按 `roles` 映射读 6 角色，无损重建，含字典与绑定）；无 manifest → **legacy 路径**（每文件一表、字段取首行、类型恒 `string`，v2.22.2 前行为，零破坏）。`标准信息.csv` 的 description/category 作默认值，表单显式值优先 |
+| GET | `/data-standards-v2/template/json` | 下载 JSON 空白模板 |
+| GET | `/data-standards-v2/template/excel` | 下载 Excel 空白模板（ZIP） |
+| GET | `/data-standards-v2/template/csv` | 下载 CSV 归档模板（ZIP）= `_manifest.json` + 6 个角色 CSV（表头 + 一行自洽示例） |
+| POST | `/data-standards-v2/{standard_id}/export` | 导出数据标准（`fmt` ∈ `json`/`excel`/`csv`）。**`csv` 为 v2.22.3 补齐**：ZIP **A2-1 归档** = `_manifest.json`（仅格式元信息）+ `标准信息`/`层组`/`数据表`/`字段`/`字典`/`字典项` 6 个角色 CSV，UTF-8 with BOM；**含字典与字段-字典绑定，可无损往返** |
+| POST | `/data-standards-v2/{standard_id}/auto-create-table` | 按入库表结构自动生成数据标准（Phase 3） |
+
+> ✅ **v2.22.3 已闭环**：v2.22.2 留档的两条缺口（`import` 3 端点不建 `StandardFieldDictLink`、导出无关联列）均已修复。Excel「字段定义」新增第 10 列「字典编码」、JSON 字段对象新增 `dict_codes`、**CSV 归档含 `字典`/`字典项` 角色 + `字典编码` 列**；`mode=update/upsert` 仍走 `_common.py:315-322` **先删全部再重建**，但模板携带绑定故往返无损。详见 `docs/revision_v2_22_3.md`。
 
 ### 4.9 空间操作 `/api/v1/spatial` (5) — v2.11 扩展
 | 方法 | 路径 | 说明 |
@@ -934,6 +944,8 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 | `repair_feature_srid.py` (v2.10.5) | 存量要素 SRID 修复 — 对比源文件 CRS 与要素实际 SRID，重标误标数据 + 补全元数据 + 注册自定义坐标系；默认 dry-run，`--apply` 执行，`--file-id` 过滤 | 数据修复 |
 | `backfill_layer_stats.py` (v2.10.5) | 「图层 × 几何类型」统计存量回填 — 从三分区表聚合重建 stored_file_layers + 文件级三维计数；幂等可重复执行；默认 dry-run，`--apply` 执行，`--file-id` 过滤 | 数据回填 |
 | `create_test_db.py` (2026-09-01) | 测试库初始化 — 幂等创建 `vcs_test` + 启用 PostGIS（asyncpg + sync URL，`--url` 可覆盖） | 测试环境准备 |
+| `smoke_imp_exp_ui.py` (v2.22.3) | 数据标准导入/导出弹窗真实 DOM 冒烟 — Playwright + Chromium 以 `file://` 加载 `index.html`，**无需后端**；31 例校验单框三段、格式按钮高亮、`accept`/`multiple` 随格式切换、JSON 框与 dropzone 互斥、**CSV 导出已启用（ZIP 文案 + tooltip 说明归档含 `_manifest.json` 与字典绑定）**、无 `pageerror` | 前端回归（改动 `index.html`/`app.js` 后必跑） |
+| `verify_csv_archive.py` (v2.22.3) | CSV 归档往返**人工校验**脚本 — 独立库 `vcs_verify`（自动建/删 + 启用 PostGIS，**不碰 `vcs`/`vcs_test`**，可反复跑）；打印 ZIP 全部成员（BOM 状态 + 解码后内容）与回导后的层组/字段/字典/绑定，用于肉眼确认交付物形态；测试跑的是断言，这个跑的是「给人看」 | 人工验收 |
 
 ---
 
@@ -1026,15 +1038,23 @@ SANDBOX_LIMIT=1000
 > `docs/` 采用**精简主目录 + archive 归档**结构。  
 > 历史详细文档已归档至 `docs/archive/`，主目录仅保留汇总和最终交付物。
 
-### 主目录结构（2026-09-01 清理后）
+### 主目录结构（2026-09-01 清理后 · 2026-09-29 复核）
 
 ```
 docs/
-├── revision_history.md      # 版本修订记录汇总（v2.1 → v2.15.0 全版本摘要）
+├── revision_history.md      # 版本修订记录汇总（最新追加在最前）
+├── revision_v2_19_[0-6].md  # v2.19.x 修订记录（7 个）
+├── revision_v2_20_0.md      # v2.20.0 修订记录
+├── revision_v2_21_0.md      # v2.21.0 修订记录
+├── revision_v2_22_0.md      # v2.22.0 修订记录
+├── revision_v2_22_1.md      # v2.22.1 修订记录
+├── revision_v2_22_3.md      # v2.22.3 修订记录（CSV 导出补齐 + 字段-字典绑定模板往返）
+├── revision_v2_22_2.md      # v2.22.2 修订记录（导入/导出/模板单框三段重构 + 字典绑定链路留档）
+├── review_v2.16.0.md        # v2.16.0 审查报告
 ├── qc_redesign_v5.html      # 最终质检页设计原型（v2.6 实现依据）
 ├── stage_report_2026-09-01.md # 项目审查报告 + 清理日志 + 优化建议（2026-09-01）
-└── archive/                  # 历史归档（38 个文件）
-    ├── revision_v2_*.md      # 各版本详细修订记录（12 个）
+└── archive/                  # 历史归档（30 个文件）
+    ├── revision_v2_*.md      # 各版本详细修订记录（12 个，均为 v2.22.0 之前）
     ├── technical_spec_*.md   # 技术方案（4 个）
     ├── test_manual_*.md      # 测试手册（8 个）
     ├── plan_v2_8.md          # 版本规划
@@ -1047,6 +1067,11 @@ docs/
         ├── VCS_技术方案.md  VCS_数据标准存储重构方案.md  VCS_质检工作台优化方案.md
         └── VCS_项目修订全纪录.md  VCS_优化实施记录.md
 ```
+
+> **v2.22.3 续**：主目录 revision 文档新增 `revision_v2_22_3.md`，主目录 v2.19.0 起的修订记录现为 **16 个**；`archive/` 仍为 30 个文件（`archive/revision_v2_*` 的 12 个全部早于 v2.22.0，未变）。
+>
+> **v2.22.2 复核修正**：原清单称 revision 文档「均归档至 `archive/`（12 个）」且版本停在 v2.15.0，与实际不符 ——
+> v2.19.0 起的修订记录（15 个）均留在**主目录**，`archive/revision_v2_*` 的 12 个全部早于 v2.22.0。归档数为 30（原写 38）。
 
 ### 文档规则
 
@@ -1189,6 +1214,8 @@ tests/
 ├── test_export_service_branches.py   # export_service 低频分支收口（v2.22.1 批五: 20 用例 — _build_gdb_schema 跨行 int64/bool→str/MDB 合并类型升级/Jet4 模板链等，使 export_service 34 miss → 0）
 ├── test_data_cad_cache_fail.py       # CAD 快照缓存失败吞异常分支（v2.22.1 批五: 1 用例 — data.py 上传流 cache_cad_snapshot 异常不阻断）
 ├── test_feature_store_guards.py      # load_file_features_geojson 守卫分支（v2.22.1 批五: 3 用例 — ST_AsText 空值跳过/empty 几何跳过/正常路径，全库最后 2 miss 清零）
+├── test_imp_exp_dict_roundtrip.py    # 字段-字典绑定模板往返（v2.22.3: 21 用例 — Excel 第 10 列/JSON dict_codes/CSV ZIP 导出/往返保绑定/质检联动）
+├── test_frontend_imp_exp_ui.py       # 导入导出弹窗内容契约（v2.22.2: 30 用例 — 含 node --check 语法关卡、孤儿/重复 DOM id、CSV 导出已启用）
 ├── fixtures/cad/                     # CAD 测试夹具（v2.18: simple.dxf/complex.dxf + 生成脚本；v2.18.1: 新增真实 DWG real_sample.dwg 回归锚）
 └── integration/
     ├── test_mdb_integration.py       # MDB 集成（无测试文件时自动跳过）
@@ -1501,11 +1528,11 @@ DEBUG: "true"
 
 ### 当前版本
 
-- **app/main.py**: 2.22.1
-- **CONTEXT.md**: v2.22.1
-- **deploy_linux.sh**: v2.22.1
-- **deploy_windows.bat**: v2.22.1
-- **restart.bat**: v2.22.1
+- **app/main.py**: 2.22.3
+- **CONTEXT.md**: v2.22.3
+- **deploy_linux.sh**: v2.22.3
+- **deploy_windows.bat**: v2.22.3
+- **restart.bat**: v2.22.3
 
 ### 版本追踪位置
 
@@ -1515,7 +1542,7 @@ DEBUG: "true"
 | `deploy_linux.sh` | 第 27 行 | `VCS vX.Y.Z One-Click Deploy (Linux)` |
 | `deploy_windows.bat` | 第 27 行 | `VCS vX.Y.Z One-Click Deploy (Windows)`（第 8 行 title 无版本号） |
 | `restart.bat` | 第 2 行 | `title VCS vX.Y.Z Restart`（第 19 行 echo 同步） |
-| `app/main.py` | 第 66 行 | `version="X.Y.Z"` |
+| `app/main.py` | 第 67 行 | `version="X.Y.Z"` |
 
 ### 版本升级清单
 
@@ -1530,6 +1557,11 @@ DEBUG: "true"
 7. [ ] `docs/revision_history.md` — 追加当前版本修订条目
 8. [ ] 如有数据库变更 — `alembic` 迁移脚本
 9. [ ] 如有新功能 — 更新 BASELINE.md 对应章节
+
+> **v2.22.2 发布执行记录**：上述 1–9 项**全部完成，0 项数据库变更**（纯前端 + 文档）。实际触及：
+> ① `CONTEXT.md` ② `BASELINE.md`（顶部/§2/§4.8/§6/§10/§15/§17）③ `deploy_linux.sh` ④ `deploy_windows.bat`
+> ⑤ `restart.bat` ⑥ `app/main.py` ⑦ `docs/revision_history.md` + 新建 `docs/revision_v2_22_2.md`
+> ⑨ 新增脚本 `scripts/smoke_imp_exp_ui.py` + 新增测试 `tests/test_frontend_imp_exp_ui.py`。
 
 ---
 
@@ -1550,6 +1582,10 @@ DEBUG: "true"
 | WebSocket 剩余 Redis pubsub 未盖 | ~~`ws.py` 80%~~ → **已完成 100%**（`tests/test_ws_flow.py` 与 `test_ws_guard.py` 用 fake WebSocket + monkeypatch 隔离 DB/Redis，覆盖握手/订阅/转发/WebSocketDisconnect/守卫全分支；全量覆盖报告中 ws.py 110 stmts 0 miss） | **已完成（v2.17 前已闭环）**；剩余真实 Redis pubsub 集成验证依赖环境（可选） |
 | secret_key 死配置（v2.20 弃用保留） | **C2**：`settings.secret_key` 全仓零引用（认证走 API Key SHA-256 + admin_init_key，无签名密钥），`"change-me-in-production"` 默认值非风险源；因 Settings `extra_forbidden` 严格模式，删除字段会让带 `SECRET_KEY` 的存量 .env 启动失败，故保留字段仅作兼容 | **v2.20 已标注弃用**（config.py 注释 + `.env.example`/§9 移除）；彻底删除需先清全部存量 .env 的 `SECRET_KEY` 行（或改 extra 策略），再移除字段 |
 | 覆盖回跌（v2.18/v2.19 新代码） | P7c（v2.17.0）全库 100% 后新增功能代码未配套全覆盖。**v2.22.1 第四批收口 71 行**：`logging_setup.py`(3)、`cad_parser.py`(10)、`cad_cache.py`(24)、`cad_preview.py`(34) 四个文件全部 **100%**（`test_core_a_p7a.py` TestLoggingSetup +2、`test_cad_parser.py` TestCADParserBranchCoverage +5、新增 `test_cad_cache.py` 13 例、`test_cad_preview.py` TestCADPreviewFallback +12）；**第五批全量清零（47 → 0 miss）**：`export_service.py` 34（新建 `test_export_service_branches.py` 20 例）、cad 路由 4（`test_cad_routes.py` TestCADBranchCoverage +4）、`data.py` 7（`test_data_cad_cache_fail.py` 新建 + `test_data_download_export.py` +2）、`feature_store.py` 2（新建 `test_feature_store_guards.py` 3 例）→ **全库覆盖 100.00%**（11094 stmts / 0 miss，**1587 passed**），P7 技术债闭环（第二次全库 100% 里程碑） | **已完成（v2.22.1 第五批）** |
+| ~~**字段-字典绑定不可随模板往返**（v2.22.2 查实）~~ | ① Excel 5 Sheet 确含「字典定义」可导入字典，但绑定零覆盖 —— 模板「字段定义」9 列无字典编码列、`V2FieldDef` 无 dict 字段、`_create_v2_children` 从不创建 `StandardFieldDictLink`（JSON 导入同样）；无批量绑定端点。② 绑定是质检真实数据源：`rule_generator.py:101-121` → `VALUE_IN_SET`，`attribute_checker.py:132-134,377-400` → A5 值域 31010005 —— 导入完不绑定则值域质检整链失效。③ `_common.py:315-322` `_delete_standard_children` 先删全部关联再重建。④ 导出 Excel/JSON 不带关联列 → 往返丢失 | **✅ 已闭环（v2.22.3）**：A 方案「字段定义」增第 10 列「字典编码」（多值分隔 `,，;；`/空白，保序去重，首个编码 `is_primary=True`，未知编码跳过并告警）；JSON 字段对象同构 `dict_codes`；导出补关联列/键；导入侧 `pending_links` 待字典建完再统一建链；旧 9 列模板兼容。③ 保持全删重建（模板为权威），不改精确清理 |
+| ~~**导出 CSV 端点缺失 + Query 描述不实**（v2.22.2 查实）~~ | `export_standard` 原本只有 `json` / `excel` 两个分支，`fmt=csv` 落入 `else` 抛 400，而端点 Query 描述写「json/excel/csv」属不实描述；v2.22.2 曾在 UI 显式禁用该按钮 | **✅ 已闭环（v2.22.3）**：实现 `csv` 分支为 **A2-1 ZIP 归档** = `_manifest.json`（仅格式元信息）+ 6 个角色 CSV（`标准信息`/`层组`/`数据表`/`字段`/`字典`/`字典项`），UTF-8 with BOM；层组编码/表编码/字典编码为连接键，行顺序即 ordering；`Content-Disposition` 置 `.zip`，前端扩展名映射 `csv→zip`。Query 描述转为**如实**。**CSV 现已支持字典与绑定无损往返**（初版曾取舍为「不含字典」，因「一表一文件」装不下字典 + 空字典 + 字段类型；改为规范化角色 CSV 后该限制消失） |
+| CSV 创建路径 `IntegrityError` 误报（v2.22.3 查实） | `import_standard_csv` / `import_standard_excel` / `_import_from_v2` 的 create 分支 `except IntegrityError` 一律回 409「标准名称已存在」。实际任何约束冲突（层组名唯一、表名唯一、字典编码唯一）都会被说成名称冲突，错误信息误导排查 | **未修**（本轮不扩大范围）。修法应区分约束名/按 `e.orig.diag` 判断，或先预查重再落库 |
+| Excel 空字典导出丢失（v2.22.3 查实） | `download_excel_template` 的导出侧用 `if d.items:` 过滤，无字典项的字典被静默丢弃 → Excel 往返丢空字典。CSV 归档已通过「不加该过滤」解决 | **未修**（本轮不扩大范围）。修法：模板新增独立 Sheet 或用占位行表达空字典 |
 
 ---
 

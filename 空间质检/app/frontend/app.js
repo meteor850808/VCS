@@ -4107,131 +4107,143 @@ async function v2Rollback(versionNumber) {
 }
 
 // ── Import ──────────────────────────────────────────────
+// ── Import/Export（v2.22.2 单框三段：唯一格式选择器 + 导入/导出/模板同框） ──
+// 原实现是 3 主 Tab（导入|导出|模板）+ 导入下 3 子 Tab（JSON|Excel|CSV）= 6 个切换按钮、
+// 2 个 dropzone；现压成 1 组格式选择器（3 按钮）+ 3 个动作段。
+// 唯一格式选择器驱动：file input 的 accept/multiple、dropzone 提示、导出/模板按钮文案、导入端点。
+// 附带修复：mode 选择器暴露（原 UI 从不下发 mode，update / upsert 路径不可达）。
+const V2_IE_FMT = {
+  json:  { label: 'JSON',  accept: '.json', multiple: false, tpl: '/api/v1/data-standards-v2/template/json'  },
+  excel: { label: 'Excel', accept: '.xlsx', multiple: false, tpl: '/api/v1/data-standards-v2/template/excel' },
+  csv:   { label: 'CSV',   accept: '.csv',  multiple: true,  tpl: '/api/v1/data-standards-v2/template/csv'   },
+};
+
 function v2ShowImpExp() {
   document.getElementById('v2ImportModal').style.display = 'block';
   document.getElementById('v2ImpResult').innerHTML = '';
-  // 初始选中导入 tab
-  v2IETab('import');
-  // 绑定 Excel zone（点击 + 拖拽）
-  const zone = document.getElementById('v2ExcelZone');
-  const inp = document.getElementById('v2ExcelInput');
+  v2IeFmt('excel'); // 默认 Excel（v2 五 Sheet 模板，字典导入走这条）
+
+  const zone = document.getElementById('v2IeDropZone');
+  const inp = document.getElementById('v2IeFile');
   zone.onclick = () => inp.click();
-  inp.onchange = () => { if (inp.files[0]) { zone.querySelector('h3').textContent = '📄 ' + inp.files[0].name; zone.querySelector('p').textContent = fsz(inp.files[0].size); } };
-  // 拖拽 Excel
+  inp.onchange = () => v2IeDropHint();
   zone.ondragover = (e) => { e.preventDefault(); zone.classList.add('drag'); };
-  zone.ondragleave = () => { zone.classList.remove('drag'); };
-  zone.ondrop = (e) => { e.preventDefault(); zone.classList.remove('drag');
-    const f = e.dataTransfer.files[0];
-    if (f && (f.name.endsWith('.xlsx') || f.name.endsWith('.xls'))) {
-      const dt = new DataTransfer(); dt.items.add(f); inp.files = dt.files;
-      zone.querySelector('h3').textContent = '📄 ' + f.name; zone.querySelector('p').textContent = fsz(f.size);
-    } else { toast('请拖入 .xlsx / .xls 文件', 'warning'); }
+  zone.ondragleave = () => zone.classList.remove('drag');
+  zone.ondrop = (e) => {
+    e.preventDefault(); zone.classList.remove('drag');
+    const accept = (inp.accept || '').split(',').map(s => s.trim()).filter(Boolean);
+    const picked = [...e.dataTransfer.files].filter(f =>
+      !accept.length || accept.some(a => f.name.toLowerCase().endsWith(a)));
+    if (!picked.length) { toast('请拖入 ' + (inp.accept || '所需') + ' 文件', 'warning'); return; }
+    const dt = new DataTransfer();
+    picked.slice(0, inp.multiple ? picked.length : 1).forEach(f => dt.items.add(f));
+    inp.files = dt.files;
+    v2IeDropHint();
   };
-  // 绑定 CSV zone（点击 + 拖拽）
-  const czone = document.getElementById('v2CsvZone');
-  const cinp = document.getElementById('v2CsvInput');
-  czone.onclick = () => cinp.click();
-  cinp.onchange = () => { if (cinp.files.length) { czone.querySelector('h3').textContent = '📄 ' + cinp.files.length + ' 个文件'; czone.querySelector('p').textContent = cinp.files.length + ' 个 CSV 文件'; } };
-  // 拖拽 CSV
-  czone.ondragover = (e) => { e.preventDefault(); czone.classList.add('drag'); };
-  czone.ondragleave = () => { czone.classList.remove('drag'); };
-  czone.ondrop = (e) => { e.preventDefault(); czone.classList.remove('drag');
-    const csvFiles = [...e.dataTransfer.files].filter(f => f.name.endsWith('.csv'));
-    if (!csvFiles.length) { toast('请拖入 .csv 文件', 'warning'); return; }
-    const dt = new DataTransfer(); csvFiles.forEach(f => dt.items.add(f)); cinp.files = dt.files;
-    czone.querySelector('h3').textContent = '📄 ' + csvFiles.length + ' 个文件'; czone.querySelector('p').textContent = csvFiles.length + ' 个 CSV 文件';
-  };
-  // 导出面板：显示当前选中标准信息
-  const expInfo = document.getElementById('v2ExpStdInfo');
-  if (expInfo) {
-    if (V2.stdId) {
-      const sel = document.querySelector(`.v2-std-item[onclick*="${V2.stdId}"]`);
-      const name = sel ? sel.querySelector('div')?.textContent?.trim() : V2.stdId;
-      expInfo.textContent = '当前选中: ' + name;
+
+  v2IeExportInfo();
+}
+
+// 唯一格式选择器：切格式并同步三段 UI 状态
+function v2IeFmt(fmt) {
+  const cfg = V2_IE_FMT[fmt] || V2_IE_FMT.excel;
+  const isJson = fmt === 'json';
+  V2.ieFmt = fmt;
+
+  document.querySelectorAll('#v2IeFmtBar .v2-ie-fmt').forEach(b => b.classList.toggle('active', b.dataset.fmt === fmt));
+
+  const inp = document.getElementById('v2IeFile');
+  inp.accept = cfg.accept;
+  inp.multiple = cfg.multiple;
+  inp.value = ''; // 换格式清空已选文件，避免 accept 不符的残留被提交
+
+  document.getElementById('v2IeJsonBox').style.display = isJson ? 'block' : 'none';
+  document.getElementById('v2IeDropZone').style.display = isJson ? 'none' : 'block';
+  document.getElementById('v2IeDropTitle').textContent = isJson ? '' : '点击或拖拽文件到此处';
+  document.getElementById('v2IeDropHint').textContent = isJson ? '' : v2IeDropText();
+
+  // 导出：v2.22.3 起 json / excel / csv 三格式后端均已实现且均可无损往返；
+  // CSV 产出 ZIP 归档（manifest + 6 个角色 CSV，含字典与字段-字典绑定）
+  const expBtn = document.getElementById('v2IeExportBtn');
+  const isCsv = fmt === 'csv';
+  expBtn.textContent = '⬇ 导出为 ' + cfg.label + (isCsv ? ' (ZIP)' : '');
+  expBtn.disabled = false;
+  expBtn.style.opacity = '1';
+  expBtn.style.cursor = 'pointer';
+  expBtn.title = isCsv
+    ? 'ZIP 归档：_manifest.json + 标准信息/层组/数据表/字段/字典/字典项 六个 CSV，含字典与字段-字典绑定，可无损往返'
+    : '';
+
+  document.getElementById('v2IeTplBtn').textContent =
+    '📥 下载 ' + cfg.label + ' 模板' + (fmt === 'csv' ? ' (ZIP)' : '');
+}
+
+function v2IeDropText() {
+  const cfg = V2_IE_FMT[V2.ieFmt] || V2_IE_FMT.excel;
+  return cfg.accept + ' 格式，' + (cfg.multiple ? '可多选，每个文件对应一个数据表' : '单个文件');
+}
+
+function v2IeDropHint() {
+  const inp = document.getElementById('v2IeFile');
+  const n = inp.files.length;
+  document.getElementById('v2IeDropTitle').textContent =
+    n ? (n > 1 ? '📄 ' + n + ' 个文件' : '📄 ' + inp.files[0].name) : '点击或拖拽文件到此处';
+}
+
+function v2IeExportInfo() {
+  const el = document.getElementById('v2IeExpInfo');
+  if (!el) return;
+  if (!V2.stdId) { el.textContent = '⚠ 请先在左侧选择一个标准'; return; }
+  const sel = document.querySelector('.v2-std-item[onclick*="' + V2.stdId + '"]');
+  el.textContent = '当前选中: ' + (sel ? sel.querySelector('div')?.textContent?.trim() : V2.stdId);
+}
+
+async function v2IeImport() {
+  const fmt = V2.ieFmt || 'excel';
+  const name = document.getElementById('v2IeName').value.trim();
+  const mode = document.getElementById('v2IeMode').value;
+  const box = document.getElementById('v2ImpResult');
+  if (!name) { toast('请输入标准名称', 'error'); return; }
+  try {
+    let r;
+    if (fmt === 'json') {
+      const data = document.getElementById('v2IeJsonData').value.trim();
+      if (!data) { toast('请输入 JSON 数据', 'error'); return; }
+      const parsed = JSON.parse(data);
+      parsed.name = name;
+      r = await POST('/api/v1/data-standards-v2/import/json?mode=' + mode, parsed); // mode 走 Query
     } else {
-      expInfo.textContent = '⚠ 请先在左侧选择一个标准';
+      const inp = document.getElementById('v2IeFile');
+      const files = fmt === 'csv' ? [...inp.files] : (inp.files[0] ? [inp.files[0]] : []);
+      if (!files.length) { toast('请选择要导入的文件', 'error'); return; }
+      const fd = new FormData();
+      if (fmt === 'csv') files.forEach(f => fd.append('files', f)); // CSV 端点形参是 files(list)
+      else fd.append('file', files[0]);
+      fd.append('name', name);
+      fd.append('mode', mode); // Excel/CSV 的 mode 走 Form
+      r = await POSTF('/api/v1/data-standards-v2/import/' + fmt, fd);
     }
-  }
-}
-
-// 导入/导出/模板 Tab 切换
-function v2IETab(tab) {
-  ['import', 'export', 'template'].forEach(t => {
-    const el = document.getElementById('v2IE' + t.charAt(0).toUpperCase() + t.slice(1));
-    const tabEl = document.getElementById('v2IETab' + t.charAt(0).toUpperCase() + t.slice(1));
-    if (el) el.style.display = t === tab ? 'block' : 'none';
-    if (tabEl) {
-      tabEl.style.borderBottom = t === tab ? '2px solid var(--accent)' : 'none';
-      tabEl.style.fontWeight = t === tab ? '600' : 'normal';
-      tabEl.classList.toggle('active', t === tab);
-    }
-  });
-}
-
-function v2ImpTab(fmt) {
-  ['json', 'excel', 'csv'].forEach(f => {
-    document.getElementById('v2Imp' + f.charAt(0).toUpperCase() + f.slice(1)).style.display = f === fmt ? 'block' : 'none';
-    document.getElementById('v2ImpTab' + f.charAt(0).toUpperCase() + f.slice(1)).style.borderBottom = f === fmt ? '2px solid var(--accent)' : 'none';
-    document.getElementById('v2ImpTab' + f.charAt(0).toUpperCase() + f.slice(1)).style.fontWeight = f === fmt ? '600' : 'normal';
-  });
-}
-
-async function v2ImpJson() {
-  const name = document.getElementById('v2ImpJsonName').value.trim();
-  const data = document.getElementById('v2ImpJsonData').value.trim();
-  if (!name) { toast('请输入标准名称', 'error'); return; }
-  if (!data) { toast('请输入 JSON 数据', 'error'); return; }
-  try {
-    const parsed = JSON.parse(data);
-    parsed.name = name;
-    const r = await POST('/api/v1/data-standards-v2/import/json', parsed);
-    document.getElementById('v2ImpResult').innerHTML = `<div style="padding:12px;background:var(--gdim);border:1px solid var(--green);border-radius:var(--r8);font-size:13px;color:var(--green);">✓ ${esc(r.message)}</div>`;
+    box.innerHTML = '<div style="padding:12px;background:var(--gdim);border:1px solid var(--green);border-radius:var(--r8);font-size:13px;color:var(--green);">✓ ' + esc(r.message) + '</div>';
     v2LoadStandards();
   } catch (e) {
-    document.getElementById('v2ImpResult').innerHTML = `<div style="padding:12px;background:var(--rdim);border:1px solid var(--red);border-radius:var(--r8);font-size:13px;color:var(--red);">✗ ${esc(e.message)}</div>`;
+    box.innerHTML = '<div style="padding:12px;background:var(--rdim);border:1px solid var(--red);border-radius:var(--r8);font-size:13px;color:var(--red);">✗ ' + esc(e.message) + '</div>';
   }
 }
 
-async function v2ImpExcel() {
-  const name = document.getElementById('v2ImpExcelName').value.trim();
-  const file = document.getElementById('v2ExcelInput').files[0];
-  if (!name) { toast('请输入标准名称', 'error'); return; }
-  if (!file) { toast('请选择 Excel 文件', 'error'); return; }
-  const fd = new FormData();
-  fd.append('file', file);
-  fd.append('name', name);
-  try {
-    const r = await POSTF('/api/v1/data-standards-v2/import/excel', fd);
-    document.getElementById('v2ImpResult').innerHTML = `<div style="padding:12px;background:var(--gdim);border:1px solid var(--green);border-radius:var(--r8);font-size:13px;color:var(--green);">✓ ${esc(r.message)}</div>`;
-    v2LoadStandards();
-  } catch (e) {
-    document.getElementById('v2ImpResult').innerHTML = `<div style="padding:12px;background:var(--rdim);border:1px solid var(--red);border-radius:var(--r8);font-size:13px;color:var(--red);">✗ ${esc(e.message)}</div>`;
-  }
-}
-
-async function v2ImpCsv() {
-  const name = document.getElementById('v2ImpCsvName').value.trim();
-  const files = document.getElementById('v2CsvInput').files;
-  if (!name) { toast('请输入标准名称', 'error'); return; }
-  if (!files.length) { toast('请选择 CSV 文件', 'error'); return; }
-  const fd = new FormData();
-  for (const f of files) fd.append('files', f);
-  fd.append('name', name);
-  try {
-    const r = await POSTF('/api/v1/data-standards-v2/import/csv', fd);
-    document.getElementById('v2ImpResult').innerHTML = `<div style="padding:12px;background:var(--gdim);border:1px solid var(--green);border-radius:var(--r8);font-size:13px;color:var(--green);">✓ ${esc(r.message)}</div>`;
-    v2LoadStandards();
-  } catch (e) {
-    document.getElementById('v2ImpResult').innerHTML = `<div style="padding:12px;background:var(--rdim);border:1px solid var(--red);border-radius:var(--r8);font-size:13px;color:var(--red);">✗ ${esc(e.message)}</div>`;
-  }
-}
-
-// ── Templates（已整合进导入/导出弹窗） ──
-
-// ── Export ──────────────────────────────────────────────
-async function v2ExportStd(fmt) {
+function v2IeExport() {
   if (!V2.stdId) { toast('请先选择一个标准', 'error'); return; }
-  dlAuth(S.base + '/api/v1/data-standards-v2/' + V2.stdId + '/export?format=' + fmt, '标准导出.' + fmt);
+  const fmt = V2.ieFmt || 'json';
+  // csv 产出的是 ZIP（后端按表拆文件），故扩展名不能沿用 fmt
+  const ext = fmt === 'csv' ? 'zip' : fmt;
+  dlAuth(S.base + '/api/v1/data-standards-v2/' + V2.stdId + '/export?format=' + fmt, '标准导出.' + ext);
+}
+
+function v2IeTemplate() {
+  const cfg = V2_IE_FMT[V2.ieFmt] || V2_IE_FMT.json;
+  const a = document.createElement('a');
+  a.href = S.base + cfg.tpl;
+  a.download = '';
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
 }
 
 // ── Bootstrap ─────────────────────────────────────────────

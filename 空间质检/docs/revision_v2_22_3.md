@@ -1,0 +1,227 @@
+# 修订记录 v2.22.3 — CSV 无损归档往返 + 字段-字典绑定模板往返
+
+> **日期**: 2026-09-29
+> **前版**: v2.22.2（UI 重构 + mode 暴露 + 字典绑定缺口查实）
+> **性质**: 闭合 v2.22.2 §17 留档的两条技术债，CSV 格式升级为 A2-1 归档，无 UI 布局变更
+
+---
+
+## §零 本版要解决的问题
+
+v2.22.2 查实并留档了两条缺口（`BASELINE.md` §17）：
+
+| 缺口 | v2.22.2 状态 | v2.22.3 结果 |
+|------|--------------|--------------|
+| **字段-字典绑定不可随模板往返** | Excel/JSON 模板能导入字典，但 `import` 3 端点从不创建 `StandardFieldDictLink`；导出不带关联列 → 绑定全丢。绑定唯一入口是逐字段手工 `POST /fields/{id}/dict-links` | ✅ Excel / JSON / **CSV** 三格式均支持绑定往返 |
+| **导出 CSV 端点缺失** | `export_standard` 只有 `json`/`excel` 两分支，`fmt=csv` 落 `else` 抛 400，而端点 Query 描述写「json/excel/csv」属不实描述 | ✅ `csv` 分支实现，产出 ZIP 归档 |
+
+第二条尤其危险：绑定是质检的真实数据源（`rule_generator.py` → `VALUE_IN_SET` 自动规则 → `attribute_checker.py` A5 值域 31010005）。**导入完不绑定，值域质检整链失效**，且用户看不出任何异常。
+
+---
+
+## §一 方案决策
+
+### Q1 绑定如何进 Excel？→ A 方案（用户已确认）
+
+在「字段定义」Sheet **新增第 10 列「字典编码」**。
+
+被否的 B 方案（独立「字段字典绑定」Sheet，需额外约束表编码+字段名复合键、行序、跨表查找）是模板复杂度换能力，A 方案在用户填写的**同一行**就地声明，认知成本最低。
+
+**分隔符**：`,` `，` `;` `；` `|` 及空白 —— 中文 Excel 习惯用中文逗号，只支持半角会静默失败。
+**语义**：保序去重；**首个编码落 `is_primary=True`**；未知编码跳过并产出告警（不硬失败，避免一个错编码让整批导入 400）。
+
+### Q2 CSV 归档布局？→ A2-1「manifest + 规范化角色 CSV」（用户已确认）
+
+ZIP 内 = `_manifest.json` + 6 个角色 CSV。manifest **只含格式元信息，不含任何结构数据** —— CSV 本身是唯一数据源，因此可在 Excel 里改 CSV 再导回，且不存在双源不一致。
+
+被否的两个方案：
+
+- **「一表一文件」**（v2.22.3 初版形态）：表名在标准内**不唯一**（实测存在两个层组下各一张「路面」），靠文件名单独标识无法消歧；且表 CSV 装不下层组层级/表编码/字段类型/字典项/绑定。
+- **拍平成单个 CSV**：需要新增「所属表」列消歧，而 legacy CSV 导入器把表名当层组名 —— 拍平导出再导回会得到一张大表。
+
+**关键取舍**：manifest 是格式标识器（format/version/encoding/generator/roles/diagnostics），把结构数据塞进 manifest 会产生「双源不一致」——用户改了 CSV 却没改 JSON，导入时以谁为准无从判断。
+
+### Q3 `update/upsert` 的绑定清理策略？→ 保持全删重建
+
+`_common.py` `_delete_standard_children` 先删全部子节点再建。这是既有的**「模板为权威状态」**语义。原先担心的「删除已手工绑定」在本版自动消失：模板既然携带绑定，重建时就会恢复。改为按字段精确清理会引入「本次导入未涉及的字段其绑定如何处置」的新语义，收益不抵风险。
+
+### Q4 无 manifest 的普通 CSV 怎么办？→ 保留 legacy 路径
+
+v2.22.2 之前外部作者可能已按「一个 CSV 一张表」在工作，归档格式升级不能打断他们。因此 ZIP 里没有 `_manifest.json` 时走 legacy 路径（每文件一张表、字段取首行、类型恒 `string`），**零破坏**。
+
+---
+
+## §二 CSV 归档格式规格
+
+### ZIP 成员与表头
+
+| 角色 | 文件名 | 表头 |
+|------|--------|------|
+| `standard` | `标准信息.csv` | 标准名称,标准描述,分类 |
+| `layer_groups` | `层组.csv` | 层组名,层组编码,父级编码,描述 |
+| `tables` | `数据表.csv` | 层组编码,表名,表编码,表类型,几何类型,描述 |
+| `fields` | `字段.csv` | 表编码,字段名,中文名,数据类型,长度,精度,必填,主键,描述,字典编码,默认值 |
+| `dictionaries` | `字典.csv` | 字典编码,字典名称,适用范围,字典描述 |
+| `dictionary_items` | `字典项.csv` | 字典编码,字典项编码,字典项名称,父级编码,字典项描述,排序 |
+
+- 全部 CSV **UTF-8 with BOM**（中文用户在 Excel 里双击无 BOM 会乱码）
+- 列名与 Excel 模板同构，两个格式只需学一次
+- 字典/字典项**拆两个文件**：Excel 是合并表，拆开后同一字典名称不可能在多行里互相冲突
+- 字段表比 Excel 多一列「默认值」—— Excel 模板没有该列，往返会丢 `StandardField.default_value`
+- `standard` 是**单行语义**（表头 + 1 行数据）
+
+### manifest
+
+```json
+{
+  "format": "vcs-standard-csv",
+  "version": 1,
+  "encoding": "utf-8-sig",
+  "generator": "VCS 空间质检 2.22.3",
+  "roles": { "standard": "标准信息.csv", "...": "..." },
+  "diagnostics": []
+}
+```
+
+`version` 未来值（>1）→ 400；非整数 / bool → 400；`format` 不符 → 400。
+
+### 连接键
+
+**层组编码 / 表编码 / 字典编码**是唯一的连接键，**行顺序即 `ordering`**。因此归档不依赖任何服务端 id，导到别的环境再导回来结构不变。
+
+### 必需 / 可选角色
+
+| 角色 | 类别 | 缺席时 |
+|------|------|--------|
+| `tables` `fields` | 必需 | 未声明或声明后文件缺失 → **400** |
+| `standard` `layer_groups` `dictionaries` `dictionary_items` | 可选 | 未声明 → 静默按空处理；声明了却没上传 → **告警** |
+
+区分两种「没有」：声明了却没上传 = 用户上传出错，必须告警；压根没声明 = 合法精简归档，不该骚扰。
+
+### 降级与容错
+
+| 场景 | 行为 |
+|------|------|
+| `layer_groups` 未声明 | 合成单个兜底层组，表按「第 0 个单元格」回落到兜底组 |
+| 表的层组编码未知 | 落入兜底层组 + 告警 |
+| 层组父级编码未知 | 当顶级 + 告警 |
+| 字段的表编码未知 | 跳过该字段 + 告警 |
+| 字典项的字典编码未知 | 跳过 + 告警 |
+| 字段的字典编码未知 | 字段照常建，跳过绑定 + 告警 |
+| 重复层组编码 / 同父级同名层组 / 同层组同名或同编码表 | 按首次出现生效 + 告警（否则撞 DB 唯一约束 500） |
+| 重复字典编码 | 两行都保留，但绑定按首次生效 + 告警 |
+| 层组/表/字典编码留空 | 可用（表回落到兜底组），不污染 diagnostics |
+| 列数不齐 / 整数列填非数字 | 当空处理，不整份归档失败 |
+| manifest 未声明的额外文件 | 告警并忽略 |
+| 角色文件不是合法 UTF-8 | **400**（静默按空导入 = 删数据） |
+
+### `标准信息.csv` 的消费语义
+
+`DataStandard.description/category` 会被导出到这个角色，导入时**必须真的读回来**——否则「无损往返」只是半句承诺：结构无损而元信息有损，属于最难被发现的一类数据丢失。
+
+- **表单优先**：表单显式传了值 → 以表单为准，归档只作**默认值来源**
+- **名称永不覆盖**：名称是导入目标解析键（`update/upsert` 靠它找标准），归档改名会让 update 打到一个用户没指定的记录上。冲突只告警
+- `category` 的表单默认值是 `'custom'`，无法区分「显式传 custom」与「没传」→ 沿用本模块既有约定：非 `'custom'` 视为显式指定，否则回落到归档值
+- 多行 → 告警并取首行
+
+---
+
+## §三 实现清单
+
+### 后端
+
+| 文件 | 变更 |
+|------|------|
+| `app/services/data_standard_parser.py` | `V2FieldDef` 增 `dict_codes: list[str]`；新增 `_split_dict_codes()`（多分隔符 + 保序去重 + 表头残留过滤）；「字段定义」读第 10 列；**新增空字段名守卫** |
+| `app/api/v1/data_standard_v2/import_export.py` | `_create_v2_children` 建 `StandardFieldDictLink`（`pending_links` 延迟到字典建完再统一建链）；JSON 导入/导出 `dict_codes`；Excel 模板 +10 列；JSON 模板 +`dict_codes`；**CSV 归档导出 + manifest 导入分派 + 六角色模板**；导出查询加 `selectinload(fields→dict_links→dictionary)` |
+| `app/frontend/app.js` | 解除 CSV 导出禁用；下载扩展名 `csv→zip`；tooltip 改为说明归档结构（manifest + 6 角色 CSV + 字典 + 绑定） |
+
+### `import_export.py` 新增符号
+
+```
+_CSV_FORMAT / _CSV_VERSION / _CSV_ENCODING / _CSV_MANIFEST_NAME / _CSV_BOM
+_CSV_ROLES / _CSV_HEADERS / _CSV_REQUIRED_ROLES / _CSV_TRUE_TOKENS
+_csv_bytes / _csv_cell / _csv_flag / _csv_int / _sorted_by_ordering
+_read_upload_blobs        # 读所有上传文件（无名文件计告警，HTTP 层走不到，由直测覆盖）
+_validated_manifest       # format/version 严格校验
+_archive_rows             # 按 manifest.roles 定位并读某角色数据行
+_archive_standard_meta    # 读 标准信息.csv → {name, description, category}
+_merge_standard_meta      # 归档作默认值、表单优先、名称不覆盖
+_archive_declared_files
+_create_csv_children_legacy     # 无 manifest 的旧路径
+_create_csv_children_from_archive  # 归档路径
+_field_dict_codes / _duplicate_codes / _manifest_bytes / _build_csv_archive
+```
+
+### 模板填写说明
+
+「字段定义」末尾追加一行：第 10 列写「编码须与「字典定义」一致，多个用逗号分隔」，**表编码/字段名留空**。解析器空字段名守卫保证该行不被当成数据。
+
+---
+
+## §四 测试
+
+`tests/test_imp_exp_dict_roundtrip.py`（75 例）+ `tests/test_csv_upload_edge_cases.py`（2 例）+ `tests/test_import_export_routes.py` 新六角色模板契约。
+
+| 分组 | 覆盖 |
+|------|------|
+| Excel 第 10 列 | 模板表头 + 示例 + 填写说明行、解析多分隔符/去重/空值/表头残留、幽灵字段守卫、导入建 N:M、多值建链、未知编码告警、导出关联列、旧 9 列兼容 |
+| JSON `dict_codes` | 模板示例、导入建链、未知编码告警、导出→再导入保绑定 |
+| CSV 归档导出 | manifest + 六角色成员、manifest 不含结构数据、字典拆两文件、空字典存活、全 CSV 带 BOM、重复编码进 diagnostics、空标准仍产出合法 ZIP、未知格式 400 |
+| CSV 归档导入 | 全结构往返、嵌套层组父级、字典绑定、未知编码告警不失败、重复编码告警、diagnostics 回放、upsert 重建、角色文件名可自定义、额外文件告警、必需角色缺失 400、未来版本 400、manifest 畸形 400（多组参数化）、非 UTF-8 400、单元格容错 |
+| CSV 降级 | 无 manifest 走 legacy、精简归档不告警、缺层组合成兜底组、未知层组/父级/表/字典引用、重复层组与表跳过、重复字典保留、代码留空可用 |
+| `标准信息.csv` | 往返恢复 description/category、表单优先、名称冲突告警不静默改名、角色缺席时只用表单、update 模式生效、多行告警、**导出必须带表头行**（回归守卫） |
+| 质检联动 | 导入建链后 `generate_rules_for_standard` 能生成 `VALUE_IN_SET` 规则 |
+
+### 回归
+
+```
+全量：1694 passed，0 失败
+覆盖：100.00%（11418 stmts / 0 miss，124 文件满覆盖）
+前端契约：tests/test_frontend_imp_exp_ui.py 30 passed
+Playwright：scripts/smoke_imp_exp_ui.py 31/31
+node --check app/frontend/app.js：OK
+归档人工校验：scripts/verify_csv_archive.py
+```
+
+### 新增/修改的既有测试
+
+- `tests/test_import_export_routes.py::test_export_bad_format` — 反例从 `csv` 改为 `xml`
+- `tests/test_frontend_imp_exp_ui.py::test_csv_export_guarded` → `test_csv_export_enabled_with_zip_extension`
+- `tests/test_imp_exp_dict_roundtrip.py::test_empty_standard_yields_header_only_roles` — `standard` 角色是表头 + 1 行，其余角色空标准下只有表头
+
+---
+
+## §五 本版修掉的一个静默 bug
+
+`标准信息.csv` 导出时写成 `[["标准名称", std.name, std.description, std.category]]` —— **首格是表头文字、后面直接跟 3 个数据值，整列错位**：
+
+```
+标准名称,道路检查标准,演示标准,custom     ← 4 列，无表头行
+```
+
+导入侧因首行不匹配 `_CSV_HEADERS["standard"]` 不会剥表头，于是把这一行当数据 → 名称/描述/分类整体左移一列。这正是「导出自己认自己」型测试抓不到、只有真的消费该角色才会暴露的缺陷。
+
+修复为 `[_CSV_HEADERS["standard"], [name, description, category]]`，并加回归守卫 `test_standard_role_is_exported_with_header_row`。
+
+---
+
+## §六 未做 / 已知技术债
+
+- **知识图谱**仍为调研结论，未实施。建议纯视图（ORM → nodes/edges + Cytoscape.js/ECharts），不引入图数据库。
+- **CSV 创建路径的宽泛 `IntegrityError` 处理**仍把任何约束冲突都显示为「标准名称已存在」，错误信息会误导。本轮未扩大范围。
+- **Excel 空字典导出问题**：Excel 侧 `if d.items` 会静默丢弃空字典（CSV 归档已能表达）。本轮未改。
+- `update/upsert` 三格式统一返回 201（沿用既有跨格式契约，非本版引入）。
+- `_delete_standard_children` 保持全删重建（见 Q3）。
+
+---
+
+## §七 教训
+
+**「导出自己认自己」不是往返测试**。往返测试的「给定」必须由 ORM 直搭源状态（不依赖被测导入路径），否则测的是「导入认得导出」而非「结构真的等价」。
+
+**导出格式的每一列都要有消费方**。写了但没人读的列 = 静默数据丢失，比没写更难发现。
+
+---
+
+*详细基线见 `BASELINE.md`；历史修订记录见 `archive/revision_vX_Y.md`（v2.15.0 及更早）。*
