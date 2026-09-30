@@ -139,7 +139,7 @@ class TestParseStandardExcelV2:
                     ["ROAD", "geom", "几何", "bogus", "", "", "", "", None]],  # 321-322
         "字典定义": [["字典编码", "字典名称", "适用范围", "项编码", "项名称", "描述"],
                      ["字典编码", "dict_code"],  # 344 跳过
-                     [" ", "空白码字典"],        # 346-347 空格编码 → 跳过
+                     [" ", "空白码字典"],        # 空格编码 → 保留 + 告警（见下）
                      ["SEX", "性别", "standard", "M", "男", "x"],
                      ["SEX", "性别", "standard", "F", "女", None]],
     }
@@ -159,9 +159,16 @@ class TestParseStandardExcelV2:
         assert r.fields[1].data_type == "string"
         assert r.fields[0].is_required is True
         assert any("类型 'bogus'" in w for w in r.warnings)
-        assert len(r.dictionaries) == 1
-        assert r.dictionaries[0].items == [("M", "男"), ("F", "女")]
-        assert r.dictionaries[0].scope == "standard"
+        # 空白编码的字典不再被静默丢弃：实体保留，编码留空，仅告警。
+        # 与 _create_v2_children / _create_json_children 的既有契约一致 ——
+        # 那两处本就 `dict_code or None` 且只在有编码时注册字段绑定。
+        assert [d.dict_name for d in r.dictionaries] == ["空白码字典", "性别"]
+        assert r.dictionaries[0].dict_code == ""
+        assert any("空白码字典" in w and "编码" in w for w in r.warnings), r.warnings
+        sex = r.dictionaries[1]
+        assert sex.dict_code == "SEX"
+        assert sex.items == [("M", "男"), ("F", "女")]
+        assert sex.scope == "standard"
 
     def test_v2_not_recognized(self, tmp_path):
         """263-265：无模板 sheet → recognized False。"""

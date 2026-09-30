@@ -221,11 +221,24 @@ class V2StandardParseResult:
 
 
 def _rows_of(wb, title: str) -> list[tuple]:
-    """返回指定 sheet 的非空行。"""
+    """取指定 sheet 的非空行。"""
     for ws in wb.worksheets:
         if ws.title == title:
             return [r for r in ws.iter_rows(values_only=True) if any(c is not None for c in r)]
     return []
+
+
+def _cell_str(row: tuple, idx: int) -> str:
+    """取单元格字符串值，缺失/越界一律返回 ""。
+
+    openpyxl 把空单元格读作 `None`，直接 `str(None)` 会得到字面量
+    `"None"` —— 早前判定「首列为空」用的是 `row[0] is None`，一旦该行
+    后面有值就会误判成「整行空」而丢弃。统一走这里消掉这个坑。
+    """
+    if idx >= len(row):
+        return ""
+    val = row[idx]
+    return "" if val is None else str(val).strip()
 
 
 def _to_bool(val, default: bool = False) -> bool:
@@ -385,23 +398,41 @@ def parse_standard_excel_v2(file_path: str) -> V2StandardParseResult:
     d_sheet = next((s for s in ("字典定义", "字典") if s in sheet_names), None)
     if d_sheet:
         dict_map: dict[str, V2DictDef] = {}
+        codeless_warned: set[str] = set()
         for row in _rows_of(wb, d_sheet)[1:]:
-            if not row or row[0] is None or str(row[0]).strip() in ("字典编码", "dict_code"):
+            # _rows_of 已滤掉全空行，这里每行至少有一个非空单元格。
+            # 单元格取值统一走 _cell_str：openpyxl 空格读作 None，直接
+            # str() 会得到字面量 "None"（早前 `row[0] is None` 的写法
+            # 会把「只有名称、没填编码」的整行一并丢掉）。
+            code = _cell_str(row, 0)
+            name = _cell_str(row, 1)
+            if code in ("字典编码", "dict_code"):
                 continue
-            code = str(row[0]).strip()
-            if not code:
+            # 字典编码是**字段绑定**的连接键，但字典实体本身不依赖它。
+            # 早前首列为空即 continue，等于把整个字典静默丢掉 —— 用户填了
+            # 名称却看不到任何提示。与 CSV 归档侧对齐：保留实体 + 告警，
+            # 字典项也不跟着丢。名称也空才是真正的空行，跳过。
+            if not code and not name:
                 continue
-            d = dict_map.get(code)
+            key = code or f"@name:{name}"
+            d = dict_map.get(key)
             if d is None:
+                scope = _cell_str(row, 2).lower() or "standard"
+                description = _cell_str(row, 5)
                 d = V2DictDef(
                     dict_code=code,
-                    dict_name=str(row[1]).strip() if len(row) > 1 and row[1] else code,
-                    scope=str(row[2]).strip().lower() if len(row) > 2 and row[2] else "standard",
-                    description=str(row[5]).strip() if len(row) > 5 and row[5] else None,
+                    dict_name=name or code,
+                    scope=scope,
+                    description=description or None,
                 )
-                dict_map[code] = d
-            item_code = str(row[3]).strip() if len(row) > 3 and row[3] is not None else ""
-            item_name = str(row[4]).strip() if len(row) > 4 and row[4] is not None else ""
+                dict_map[key] = d
+                if not code and name not in codeless_warned:
+                    codeless_warned.add(name)
+                    result.warnings.append(
+                        f"字典「{name}」缺少字典编码：字典已保留，但该字典无法参与字段绑定，"
+                        f"请补上编码后重新导入")
+            item_code = _cell_str(row, 3)
+            item_name = _cell_str(row, 4)
             if item_code:
                 d.items.append((item_code, item_name))
         result.dictionaries = list(dict_map.values())

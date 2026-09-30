@@ -72,4 +72,4 @@ docker-compose up -d
 - **27** 服务模块
 - **21** ORM 模型
 - **19** 脚本文件（16 个 .py + ps1/bat 等，含 v2.22.3 新增 `verify_csv_archive.py` 与 `mutation_check.py`）
-- **77** `tests/test_*.py`，**1701** 测试用例（100% 覆盖，11439 stmts / 0 miss）
+- **78** `tests/test_*.py`，**1709** 测试用例（100% 覆盖，11452 stmts / 0 miss）
