@@ -535,6 +535,56 @@ _restore_from_snapshot      →  按 snapshot_data 重建
 
 ---
 
+## §六·补六 用户实测报告：Excel/CSV 重复字段名 409 + upsert 500（已修复）
+
+用户在导入 UI 实测：同一份文件，纯新建报
+`字段名称「大地质」已存在或重复（uq_sf_table_field）`，切「新建/更新」(upsert)
+直接 **500**。
+
+### 根因
+
+§六·补四的参照物兼容修复**只覆盖了 JSON 路径**：
+
+| 路径 | 行级去重 | update/upsert 分支兜底 |
+|------|----------|------------------------|
+| JSON | ✅（补四修的） | ❌ 裸奔 → **500** |
+| Excel v2 | ❌ | ❌ → **500** |
+| Excel legacy | ❌ | ❌（不可达，见下） |
+| CSV archive | ❌（字段/条目；表/字典编码行本有宽容去重） | ❌ → **500** |
+| CSV legacy | ❌（表头重名列） | （表名=文件名，天然唯一） |
+
+create 分支有 `except IntegrityError → 409`，update/upsert 分支三个端点全部没包 ——
+所以同一个冲突 create 报 409、upsert 变 500。
+
+### 修法
+
+1. **行级去重铺满四路径**：同表重复字段名 / 同字典重复条目码 / legacy 表头
+   重名列 → 保首个 + 告警（`_create_v2_children` / `_create_flat_children` /
+   `_create_csv_children_legacy` / `_create_csv_children_from_archive`）。
+2. **update/upsert 分支兜底**：JSON / Excel v2 / CSV 三处补
+   `IntegrityError → rollback → _raise_conflict`（409 精确归因）。
+   **Excel legacy 有意不补**：Sheet 名即表名天然唯一、目标按名解析无外部撞名、
+   字段去重后无约束可达 —— 包了就是测不到的死代码。
+3. **CSV 归档语义维持**：重复表行继续宽容（201+告警，v2.22.3 既有设计）；
+   字典重名行（不同 code 同名）撞 `uq_sd_standard_name` → upsert 下 409。
+
+### 取证顺带发现（新债，未修）
+
+**前端 CSV 导入收不了归档 ZIP**：`V2_IE_FMT.csv.accept='.csv'`（v2.22.2
+legacy 语义），而 v2.22.3 导出产出 ZIP；端点 `_read_upload_blobs` 也不解压
+整包 ZIP part → UI 导出的 CSV 归档无法经 UI 回导。修法留档 BASELINE §17
+（推荐后端检测 ZIP part 自动解压，前端零改动）。
+
+### 回归
+
+`tests/test_import_row_dedup_all_formats.py`（8 例）：Excel v2 去重+upsert
+结构冲突 409 / Excel legacy 去重 / CSV archive 去重+表行宽容+字典重名 409 /
+CSV legacy 表头去重 / JSON upsert 结构冲突 409。
+
+全量 **1770 passed**，覆盖 **100.00%**（11640 stmts / 0 miss），随机序与固定序均通过。
+
+---
+
 ## §七 教训
 
 **「导出自己认自己」不是往返测试**。往返测试的「给定」必须由 ORM 直搭源状态（不依赖被测导入路径），否则测的是「导入认得导出」而非「结构真的等价」。

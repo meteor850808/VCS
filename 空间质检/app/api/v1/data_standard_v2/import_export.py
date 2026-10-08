@@ -140,8 +140,15 @@ async def import_standard_json(
         std.description = description if description is not None else std.description
         std.category = category if category != "custom" else std.category
         await C._delete_standard_children(db, std.id)
-        tables_count, fields_count, dicts_count = await _create_json_children(db, std.id, body, warnings, api_key.owner_id)
-        await db.flush()
+        # update/upsert 分支同样要兜 IntegrityError —— 否则结构级冲突
+        # （如同层组重名表）直接 500 而非 409 精确归因（用户实测报告）。
+        try:
+            tables_count, fields_count, dicts_count = await _create_json_children(
+                db, std.id, body, warnings, api_key.owner_id)
+            await db.flush()
+        except IntegrityError as e:
+            await db.rollback()
+            raise C._raise_conflict(e, name or code)
         version = await _import_version_snapshot(db, api_key, std, f"JSON 导入更新（{mode}）")
         await db.flush()
         return ImportResult(
@@ -399,7 +406,8 @@ async def import_standard_excel(
         std.category = category if category != "custom" else std.category
         std.file_name = file.filename
         await C._delete_standard_children(db, std.id)
-        tables_count, fields_count = await _create_flat_children(db, std.id, result.sheets)
+        tables_count, fields_count = await _create_flat_children(
+            db, std.id, result.sheets, result.warnings)
         await db.flush()
         version = await _import_version_snapshot(db, api_key, std, f"Excel 导入更新（旧扁平结构，{mode}）")
         await db.flush()
@@ -421,7 +429,8 @@ async def import_standard_excel(
     db.add(std)
 
     try:
-        tables_count, fields_count = await _create_flat_children(db, std.id, result.sheets)
+        tables_count, fields_count = await _create_flat_children(
+            db, std.id, result.sheets, result.warnings)
         await db.flush()
     except IntegrityError as e:
         await db.rollback()
@@ -439,8 +448,13 @@ async def import_standard_excel(
     )
 
 
-async def _create_flat_children(db, standard_id: str, sheets) -> tuple[int, int]:
-    """旧扁平结构：为每个 Sheet 创建层组 + 表 + 字段。"""
+async def _create_flat_children(
+    db, standard_id: str, sheets, warnings: list[str] | None = None,
+) -> tuple[int, int]:
+    """旧扁平结构：为每个 Sheet 创建层组 + 表 + 字段。
+
+    行级去重：同 Sheet 重复字段名保首个 + 告警（uq_sf_table_field）。
+    """
     tables_count = 0
     fields_count = 0
 
@@ -463,7 +477,16 @@ async def _create_flat_children(db, standard_id: str, sheets) -> tuple[int, int]
         db.add(table)
         db.add(C._primary_table_link(table))
 
+        seen_flat_fields: set[str] = set()
         for field_def in sheet.fields:
+            if field_def.field_name in seen_flat_fields:
+                if warnings is not None:
+                    warnings.append(
+                        f"表 '{sheet.sheet_name}' 字段名 '{field_def.field_name}' "
+                        f"重复，已保留首个、丢弃后续"
+                    )
+                continue
+            seen_flat_fields.add(field_def.field_name)
             field = StandardField(
                 id=str(_uuid.uuid4()),
                 table_id=table.id,
@@ -500,8 +523,13 @@ async def _import_from_v2(db, api_key, mode, name, description, category, filena
         std.category = category if category != "custom" else (v2_result.category or std.category)
         std.file_name = filename
         await C._delete_standard_children(db, std.id)
-        counts = await _create_v2_children(db, std.id, v2_result, api_key.owner_id)
-        await db.flush()
+        # update/upsert 分支兜底：结构级冲突 409 精确归因，不是 500（用户实测报告）
+        try:
+            counts = await _create_v2_children(db, std.id, v2_result, api_key.owner_id)
+            await db.flush()
+        except IntegrityError as e:
+            await db.rollback()
+            raise C._raise_conflict(e, import_name or code)
         version = await _import_version_snapshot(db, api_key, std, f"Excel 导入更新（{mode}）")
         await db.flush()
         return ImportResult(
@@ -612,6 +640,9 @@ async def _create_v2_children(db, standard_id: str, v2_result, api_key_id: str |
         tables_count += 1
 
     pending_links: list[tuple[StandardField, list[str]]] = []
+    # 行级去重（与 JSON 路径同一契约）：同表重复字段名保首个 + 告警。
+    # 真实源数据普遍带重复（一厅八室五份全有），否则撞 uq_sf_table_field 整单 409。
+    seen_field_names: dict[str, set[str]] = {}
     for f_def in v2_result.fields:
         table = table_map.get(f_def.table_code)
         if not table:
@@ -619,6 +650,13 @@ async def _create_v2_children(db, standard_id: str, v2_result, api_key_id: str |
                 f"字段 '{f_def.field_name}' 的表编码 '{f_def.table_code}' 未在「数据表定义」中声明，已跳过"
             )
             continue
+        dup_guard = seen_field_names.setdefault(f_def.table_code, set())
+        if f_def.field_name in dup_guard:
+            v2_result.warnings.append(
+                f"表 '{table.table_name}' 字段名 '{f_def.field_name}' 重复，已保留首个、丢弃后续"
+            )
+            continue
+        dup_guard.add(f_def.field_name)
         field = StandardField(
             id=str(_uuid.uuid4()),
             table_id=table.id,
@@ -657,7 +695,16 @@ async def _create_v2_children(db, standard_id: str, v2_result, api_key_id: str |
         dict_count += 1
         if d_def.dict_code:
             dict_id_by_code[d_def.dict_code] = dict_obj.id
+        # 行级去重：同字典重复条目码保首个 + 告警（uq_di_dict_code）
+        seen_item_codes: set[str] = set()
         for i, (item_code, item_name) in enumerate(d_def.items):
+            if item_code in seen_item_codes:
+                v2_result.warnings.append(
+                    f"字典「{d_def.dict_name or d_def.dict_code or '未命名'}」条目码 "
+                    f"'{item_code}' 重复，已保留首个、丢弃后续"
+                )
+                continue
+            seen_item_codes.add(item_code)
             db.add(DictionaryItem(
                 id=str(_uuid.uuid4()),
                 dict_id=dict_obj.id,
@@ -845,8 +892,15 @@ async def import_standard_csv(
         std.description = description if description is not None else std.description
         std.category = category if category != "custom" else std.category
         await C._delete_standard_children(db, std.id)
-        tables_count, fields_count, warnings = await _build(std.id)
-        await db.flush()
+        # update/upsert 分支兜底：归档路径表/字典编码行已宽容去重，但
+        # 字典**重名**行（不同 code 同名）仍会撞 uq_sd_standard_name ——
+        # 必须 409 精确归因，不是 500（用户实测报告）。
+        try:
+            tables_count, fields_count, warnings = await _build(std.id)
+            await db.flush()
+        except IntegrityError as e:
+            await db.rollback()
+            raise C._raise_conflict(e, name)
         version_no = await _import_version_snapshot(db, api_key, std, f"CSV 导入更新（{mode}）")
         await db.flush()
         return ImportResult(
@@ -928,12 +982,20 @@ async def _create_csv_children_legacy(
         db.add(table)
         db.add(C._primary_table_link(table))
 
+        seen_columns: set[str] = set()
         for idx, field_name in enumerate(field_names):
+            cleaned = field_name.strip()
+            if cleaned in seen_columns:
+                warnings.append(
+                    f"文件 '{filename}' 表头列名 '{cleaned}' 重复，已保留首个、丢弃后续"
+                )
+                continue
+            seen_columns.add(cleaned)
             field = StandardField(
                 id=str(_uuid.uuid4()),
                 table_id=table.id,
                 standard_id=standard_id,
-                field_name=field_name.strip(),
+                field_name=cleaned,
                 data_type="string",
                 ordering=idx,
             )
@@ -1155,15 +1217,25 @@ async def _create_csv_children_from_archive(
 
     item_rows = _archive_rows(blobs, manifest, "dictionary_items", warnings)
     if item_rows is not None:
+        # 行级去重：同字典重复条目码保首个 + 告警（uq_di_dict_code）
+        seen_item_codes: dict[str, set[str]] = {}
         for idx, row in enumerate(item_rows):
             code = _csv_cell(row, 0)
             dictionary = dict_by_code.get(code)
             if dictionary is None:
                 warnings.append(f"字典项第 {idx + 1} 行的字典编码 {code or '(空)'} 无对应字典，已跳过")
                 continue
+            item_code = _csv_cell(row, 1)
+            item_guard = seen_item_codes.setdefault(code, set())
+            if item_code in item_guard:
+                warnings.append(
+                    f"字典「{dictionary.dict_name}」条目码 '{item_code}' 重复，已保留首个、丢弃后续"
+                )
+                continue
+            item_guard.add(item_code)
             db.add(DictionaryItem(
                 id=str(_uuid.uuid4()), dict_id=dictionary.id,
-                item_code=_csv_cell(row, 1), item_name=_csv_cell(row, 2),
+                item_code=item_code, item_name=_csv_cell(row, 2),
                 parent_code=_csv_cell(row, 3) or None,
                 description=_csv_cell(row, 4) or None,
                 ordering=_csv_int(row, 5) if _csv_int(row, 5) is not None else idx))
@@ -1208,6 +1280,9 @@ async def _create_csv_children_from_archive(
     field_rows = _archive_rows(blobs, manifest, "fields", warnings) or []
     fields_count = 0
     pending_links: list[tuple[StandardField, StandardDictionary, bool, int]] = []
+    # 行级去重：同表重复字段名保首个 + 告警（与三格式统一契约；
+    # 手工改归档 CSV 很容易复制出行，撞 uq_sf_table_field 不该整单失败）
+    seen_field_names: dict[str, set[str]] = {}
     for idx, row in enumerate(field_rows):
         table_code = _csv_cell(row, 0)
         table = table_by_code.get(table_code)
@@ -1215,9 +1290,17 @@ async def _create_csv_children_from_archive(
             warnings.append(f"字段 {_csv_cell(row, 1) or '(空)'} 的表编码 "
                             f"{table_code or '(空)'} 无对应表，已跳过")
             continue
+        field_name = _csv_cell(row, 1)
+        dup_guard = seen_field_names.setdefault(table_code, set())
+        if field_name in dup_guard:
+            warnings.append(
+                f"表 '{table.table_name}' 字段名 '{field_name}' 重复，已保留首个、丢弃后续"
+            )
+            continue
+        dup_guard.add(field_name)
         field = StandardField(
             id=str(_uuid.uuid4()), standard_id=standard_id, table_id=table.id,
-            field_name=_csv_cell(row, 1), field_alias=_csv_cell(row, 2) or None,
+            field_name=field_name, field_alias=_csv_cell(row, 2) or None,
             data_type=_csv_cell(row, 3) or "string",
             length=_csv_int(row, 4), precision=_csv_int(row, 5),
             is_required=_csv_flag(row, 6), is_primary_key=_csv_flag(row, 7),
