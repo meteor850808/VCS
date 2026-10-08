@@ -3030,6 +3030,7 @@ async function v2LoadStandards() {
         <div style="display:flex;align-items:center;gap:6px;">
           <div style="font-size:13px;font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;${V2.stdId === s.id ? 'color:var(--accent);' : ''}">${esc(s.name)}</div>
           <div style="display:flex;gap:2px;flex-shrink:0;" onclick="event.stopPropagation();">
+            <button class="btn btn-g btn-sm" onclick="v2OpenGraph('${esc(s.id)}','${esc(s.name)}')" style="padding:2px 5px;font-size:10px;opacity:.6;" title="知识图谱（纯视图）">🕸</button>
             <button class="btn btn-g btn-sm" onclick="v2EditStd('${esc(s.id)}','${esc(s.name)}','${esc(s.description||'')}','${esc(s.category)}','${esc(s.status)}')" style="padding:2px 5px;font-size:10px;opacity:.6;" title="编辑">✏️</button>
             <button class="btn btn-d btn-sm" onclick="v2DelStd('${esc(s.id)}','${esc(s.name)}')" style="padding:2px 5px;font-size:10px;opacity:.6;" title="删除">🗑️</button>
           </div>
@@ -4244,6 +4245,205 @@ function v2IeTemplate() {
   a.href = S.base + cfg.tpl;
   a.download = '';
   document.body.appendChild(a); a.click(); document.body.removeChild(a);
+}
+
+// ── 知识图谱（A 档纯视图，不依赖图数据库）────────────────────
+// 后端契约：GET /{id}/graph 给摘要（无字段/条目明细），展开走
+// GET /{id}/graph/nodes/{id} 懒加载 —— 真实标准（SHGT_SURVEY）有
+// 3288 字段 + 2031 条目，一次全给约 1.5MB。
+const V2G = { stdId: null, data: null, expanded: {}, details: {} };
+
+function v2CloseGraph() {
+  document.getElementById('v2GraphModal').style.display = 'none';
+}
+
+async function v2OpenGraph(stdId, stdName) {
+  V2G.stdId = stdId; V2G.data = null; V2G.expanded = {}; V2G.details = {};
+  document.getElementById('v2GraphTitle').textContent = '🕸 知识图谱: ' + (stdName || '');
+  document.getElementById('v2GraphStats').textContent = '加载中...';
+  document.getElementById('v2GraphBody').innerHTML = '';
+  document.getElementById('v2GraphModal').style.display = 'block';
+  try {
+    V2G.data = await GET('/api/v1/data-standards-v2/' + stdId + '/graph');
+    v2RenderGraph();
+  } catch (e) {
+    document.getElementById('v2GraphStats').textContent = '';
+    document.getElementById('v2GraphBody').innerHTML =
+      '<div class="empty" style="padding:30px;"><p style="color:var(--red);">加载失败: ' + esc(e.message) + '</p></div>';
+  }
+}
+
+async function v2ToggleGraphNode(nodeId) {
+  if (V2G.expanded[nodeId]) { delete V2G.expanded[nodeId]; v2RenderGraph(); return; }
+  if (!V2G.details[nodeId]) {
+    try {
+      V2G.details[nodeId] = await GET('/api/v1/data-standards-v2/' + V2G.stdId + '/graph/nodes/' + nodeId);
+    } catch (e) { toast('展开失败: ' + e.message, 'error'); return; }
+  }
+  V2G.expanded[nodeId] = true;
+  v2RenderGraph();
+}
+
+function v2GraphBez(x1, y1, x2, y2) {
+  const dx = Math.max(24, (x2 - x1) / 2);
+  return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+}
+
+function v2RenderGraph() {
+  const g = V2G.data;
+  const st = g.stats || {};
+  document.getElementById('v2GraphStats').textContent =
+    `${st.group_count || 0} 层组 · ${st.table_count || 0} 表 · ${st.field_count || 0} 字段 · ` +
+    `${st.dict_count || 0} 字典 · ${st.linked_field_count || 0} 绑定字段 · ${st.binds_edge_count || 0} 绑定边`;
+
+  const nodes = g.nodes || [];
+  const structural = nodes.filter(n => n.kind !== 'standard');
+  const body = document.getElementById('v2GraphBody');
+  if (!structural.length) {
+    body.innerHTML = '<div class="empty" style="padding:30px;"><p>空标准 —— 暂无图谱内容</p></div>';
+    return;
+  }
+
+  const byId = {}; nodes.forEach(n => { byId[n.id] = n; });
+  const childrenOf = {};
+  nodes.filter(n => n.kind === 'group' && n.parent_id)
+       .forEach(n => { (childrenOf[n.parent_id] = childrenOf[n.parent_id] || []).push(n); });
+  const roots = nodes.filter(n => n.kind === 'group' && !n.parent_id);
+  const groupOrder = [];
+  (function walk(gs) { gs.forEach(gr => { groupOrder.push(gr); walk(childrenOf[gr.id] || []); }); })(roots);
+  const tables = nodes.filter(n => n.kind === 'table');
+  const dicts = nodes.filter(n => n.kind === 'dict');
+  const dictIdByCode = {};
+  dicts.forEach(d => { if (d.code) dictIdByCode[d.code] = d.id; });
+
+  // 三列布局：层组 | 数据表 | 字典（参照物层组深度实测只有 2）
+  const COLS = [
+    { x: 16, w: 226, label: '层组' },
+    { x: 286, w: 266, label: '数据表' },
+    { x: 592, w: 306, label: '字典' },
+  ];
+  const W = COLS[2].x + COLS[2].w + 16;
+  const RH = { group: 34, table: 38, dict: 38, field: 22, item: 24 };
+
+  const pos = {};    // 节点锚点（画边用）
+  let yG = 48, yT = 48, yD = 48;
+  const fieldRows = [];   // {field, x, y, w}
+
+  // svg 分三层拼装：表头 → 边（垫底）→ 节点（上层）
+  let header = '';
+  COLS.forEach(c => {
+    header += `<text x="${c.x + 2}" y="30" fill="var(--t2)" font-size="12">${c.label}</text>`;
+    header += `<line x1="${c.x}" y1="38" x2="${c.x + c.w}" y2="38" stroke="var(--border)" stroke-width="1"/>`;
+  });
+  let nodesSvg = '';
+
+  // ── 层组列（缩进表达层级）──
+  groupOrder.forEach(gr => {
+    const depth = gr.depth || 1;
+    const x = COLS[0].x + (depth - 1) * 16;
+    const w = COLS[0].w - (depth - 1) * 16;
+    const y = yG;
+    pos[gr.id] = { x, y, w, h: RH.group };
+    nodesSvg += `<g><title>${esc(gr.name)}${gr.code ? ' · ' + esc(gr.code) : ''}</title>` +
+      `<rect x="${x}" y="${y}" width="${w}" height="${RH.group}" rx="6" fill="var(--bg-3)" stroke="var(--border-hi)"/>` +
+      `<text x="${x + 10}" y="${y + 21}" fill="var(--t0)" font-size="12">📂 ${esc((gr.name || '').slice(0, 16))}</text>` +
+      (gr.code ? `<text x="${x + w - 8}" y="${y + 21}" fill="var(--t2)" font-size="10" text-anchor="end">${esc(gr.code)}</text>` : '') +
+      `</g>`;
+    yG += RH.group + 6;
+  });
+
+  // ── 表列（可展开字段）──
+  tables.forEach(t => {
+    const x = COLS[1].x, w = COLS[1].w, y = yT;
+    pos[t.id] = { x, y, w, h: RH.table };
+    const open = !!V2G.expanded[t.id];
+    nodesSvg += `<g style="cursor:pointer" onclick="v2ToggleGraphNode('${esc(t.id)}')">` +
+      `<title>${esc(t.name)} · ${t.field_count || 0} 字段（点击${open ? '收起' : '展开'}）</title>` +
+      `<rect x="${x}" y="${y}" width="${w}" height="${RH.table}" rx="6" fill="var(--bg-2)" stroke="var(--accent)" stroke-opacity=".45"/>` +
+      `<text x="${x + 10}" y="${y + 24}" fill="var(--t0)" font-size="12">${open ? '▾' : '▸'} 🗃 ${esc((t.name || '').slice(0, 15))}</text>` +
+      `<text x="${x + w - 8}" y="${y + 24}" fill="var(--accent)" font-size="10" text-anchor="end">${t.field_count || 0} 字段</text>` +
+      `</g>`;
+    yT += RH.table + 6;
+    const det = V2G.details[t.id];
+    if (open && det && det.fields) {
+      det.fields.forEach(f => {
+        const fx = x + 20, fy = yT, fw = w - 20;
+        fieldRows.push({ field: f, x: fx, y: fy, w: fw });
+        const bound = (f.dict_codes || []).length > 0;
+        nodesSvg += `<g><title>${esc(f.field_name)}${bound ? ' → ' + (f.dict_codes || []).join(', ') : ''}</title>` +
+          `<rect x="${fx}" y="${fy}" width="${fw}" height="${RH.field}" rx="4" fill="var(--bg-1)" stroke="var(--border)"${bound ? '' : ' stroke-opacity=".5"'}/>` +
+          `<text x="${fx + 8}" y="${fy + 15}" fill="var(--t1)" font-size="11">${bound ? '🔗 ' : ''}${esc((f.field_name || '').slice(0, 18))}</text>` +
+          `<text x="${fx + fw - 6}" y="${fy + 15}" fill="var(--t2)" font-size="9" text-anchor="end">${esc(f.data_type || '')}</text>` +
+          `</g>`;
+        yT += RH.field + 2;
+      });
+      yT += 10;
+    }
+  });
+
+  // ── 字典列（可展开条目）──
+  dicts.forEach(d => {
+    const x = COLS[2].x, w = COLS[2].w, y = yD;
+    pos[d.id] = { x, y, w, h: RH.dict };
+    const open = !!V2G.expanded[d.id];
+    const globe = d.scope === 'global';
+    nodesSvg += `<g style="cursor:pointer" onclick="v2ToggleGraphNode('${esc(d.id)}')">` +
+      `<title>${esc(d.name)}${d.code ? ' · ' + esc(d.code) : ''} · ${d.item_count || 0} 条目（点击${open ? '收起' : '展开'}）</title>` +
+      `<rect x="${x}" y="${y}" width="${w}" height="${RH.dict}" rx="6" fill="var(--bg-2)" stroke="${globe ? 'var(--purple)' : 'var(--green)'}" stroke-opacity=".5"${globe ? ' stroke-dasharray="5 3"' : ''}/>` +
+      `<text x="${x + 10}" y="${y + 24}" fill="var(--t0)" font-size="12">${open ? '▾' : '▸'} ${globe ? '🌐' : '📕'} ${esc((d.name || '').slice(0, 14))}</text>` +
+      `<text x="${x + w - 8}" y="${y + 24}" fill="var(--t1)" font-size="10" text-anchor="end">${d.item_count || 0} 项</text>` +
+      `</g>`;
+    yD += RH.dict + 6;
+    const det = V2G.details[d.id];
+    if (open && det && det.items) {
+      det.items.forEach(it => {
+        nodesSvg += `<g><title>${esc(it.item_code)} ${esc(it.item_name)}${it.parent_code ? ' · 父级 ' + esc(it.parent_code) : ''}</title>` +
+          `<rect x="${x + 20}" y="${yD}" width="${w - 20}" height="${RH.item}" rx="4" fill="var(--bg-1)" stroke="var(--border)"/>` +
+          `<text x="${x + 28}" y="${yD + 16}" fill="var(--t1)" font-size="11">${it.parent_code ? '↳ ' : ''}${esc(it.item_code)} ${esc((it.item_name || '').slice(0, 12))}</text>` +
+          `</g>`;
+        yD += RH.item + 2;
+      });
+      yD += 10;
+    }
+  });
+
+  const H = Math.max(yG, yT, yD) + 12;
+
+  // ── 边（垫在节点下层）──
+  let edgesSvg = '';
+  (g.edges || []).forEach(e => {
+    if (e.kind === 'contains') {
+      // standard→根层组 的边不画（弹层标题已表达）；层组间画肘形，层组→表画贝塞尔
+      if (!byId[e.source] || byId[e.source].kind === 'standard') return;
+      const a = pos[e.source], b = pos[e.target];
+      if (!a || !b) return;
+      if (byId[e.target].kind === 'group') {
+        edgesSvg += `<path d="M ${a.x + 14} ${a.y + a.h} V ${b.y + b.h / 2} H ${b.x}" fill="none" stroke="var(--border-hi)" stroke-width="1.2"/>`;
+      } else {
+        // S9 次归属用虚线区分主归属
+        const dashed = e.primary === false ? ' stroke-dasharray="4 3"' : '';
+        edgesSvg += `<path d="${v2GraphBez(a.x + a.w, a.y + a.h / 2, b.x, b.y + b.h / 2)}" fill="none" stroke="var(--border-hi)" stroke-width="1.2"${dashed}/>`;
+      }
+    } else if (e.kind === 'binds') {
+      const a = pos[e.source], b = pos[e.target];
+      if (!a || !b) return;
+      const wpx = (1 + Math.min(e.field_count || 1, 6) * 0.55).toFixed(2);
+      edgesSvg += `<path d="${v2GraphBez(a.x + a.w, a.y + a.h / 2, b.x, b.y + b.h / 2)}" fill="none" stroke="var(--accent)" stroke-width="${wpx}" stroke-opacity=".5">` +
+        `<title>${esc(byId[e.source] ? byId[e.source].name : '')} → ${esc(byId[e.target] ? byId[e.target].name : '')}：${e.field_count || 0} 个字段绑定</title></path>`;
+    }
+  });
+  // 展开的字段 → 字典 细边（按 dict_code 映射到字典节点）
+  fieldRows.forEach(fr => {
+    (fr.field.dict_codes || []).forEach(code => {
+      const did = dictIdByCode[code];
+      const b = did && pos[did];
+      if (!b) return;
+      edgesSvg += `<path d="${v2GraphBez(fr.x + fr.w, fr.y + 11, b.x, b.y + b.h / 2)}" fill="none" stroke="var(--accent)" stroke-width="1" stroke-opacity=".22"/>`;
+    });
+  });
+
+  body.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" font-family="inherit">` +
+    header + edgesSvg + nodesSvg + '</svg>';
 }
 
 // ── Bootstrap ─────────────────────────────────────────────

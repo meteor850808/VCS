@@ -187,11 +187,14 @@ async def _create_json_children(
     fields_count = 0
     # 字典在层组之后创建，故字段的 dict_codes 先攒着，等 dict_code→id 可解析了再建链。
     pending_links: list[tuple[StandardField, list[str]]] = []
+    # 实际创建计数（去重后的真值，不按源文件字面统计）
+    stats: dict[str, int] = {"tables": 0, "fields": 0}
 
     for lg_data in body.get("layer_groups", []):
-        await _create_layer_from_json(db, standard_id, lg_data, None, pending_links)
-        tables_count += _count_tables(lg_data)
-        fields_count += _count_fields(lg_data)
+        await _create_layer_from_json(db, standard_id, lg_data, None,
+                                      pending_links, warnings, stats)
+    tables_count = stats["tables"]
+    fields_count = stats["fields"]
 
     dicts_count = 0
     dict_id_by_code: dict[str, str] = {}
@@ -209,11 +212,23 @@ async def _create_json_children(
         if d_data.get("dict_code"):
             dict_id_by_code[d_data["dict_code"]] = dict_obj.id
 
+        # 同字典内重复 item_code 保留首个并告警 —— uq_di_dict_code 唯一约束
+        # 会拦，但整单 409 比丢几行更糟（真实源数据就带重复：一厅八室
+        # LAND CT47 '214'×4）。告警而非失败是 v2.22.3 的既有原则。
+        seen_item_codes: set[str] = set()
         for item_data in d_data.get("items", []):
+            item_code = item_data.get("item_code", "")
+            if item_code in seen_item_codes:
+                warnings.append(
+                    f"字典「{d_data.get('dict_name', '未命名')}」条目编码 "
+                    f"'{item_code}' 重复，已保留首个、丢弃后续"
+                )
+                continue
+            seen_item_codes.add(item_code)
             item = DictionaryItem(
                 id=str(_uuid.uuid4()),
                 dict_id=dict_obj.id,
-                item_code=item_data.get("item_code", ""),
+                item_code=item_code,
                 item_name=item_data.get("item_name", ""),
                 parent_code=item_data.get("parent_code"),
             )
@@ -244,10 +259,16 @@ async def _create_layer_from_json(
     db: AsyncSession, standard_id: str,
     lg_data: dict, parent_id: str | None,
     pending_links: list[tuple[StandardField, list[str]]] | None = None,
+    warnings: list[str] | None = None,
+    stats: dict | None = None,
 ) -> StandardLayerGroup:
     """从 JSON 数据创建层组（递归）。
 
     pending_links：跨层组/跨表累积的待建链字段，交给调用方在字典创建后统一处理。
+    warnings / stats：同表重复 field_name 保首个、丢弃后续并告警 ——
+    uq_sf_table_field 唯一约束会拦，但整单 409 比丢几行更糟（真实源数据
+    就带重复：一厅八室五份全有，PLAN 达 116 处）。stats 记实际创建数，
+    计数不说谎（源 1348 字段去重后实际 1324）。
     """
     layer = StandardLayerGroup(
         id=str(_uuid.uuid4()),
@@ -271,13 +292,25 @@ async def _create_layer_from_json(
         )
         db.add(table)
         db.add(C._primary_table_link(table))
+        if stats is not None:
+            stats["tables"] = stats.get("tables", 0) + 1
 
+        seen_field_names: set[str] = set()
         for f_data in t_data.get("fields", []):
+            field_name = f_data.get("field_name", "")
+            if field_name in seen_field_names:
+                if warnings is not None:
+                    warnings.append(
+                        f"表「{t_data.get('table_name', '未命名表')}」字段名 "
+                        f"'{field_name}' 重复，已保留首个、丢弃后续"
+                    )
+                continue
+            seen_field_names.add(field_name)
             field = StandardField(
                 id=str(_uuid.uuid4()),
                 table_id=table.id,
                 standard_id=standard_id,
-                field_name=f_data.get("field_name", ""),
+                field_name=field_name,
                 field_alias=f_data.get("field_alias"),
                 data_type=f_data.get("data_type", "string"),
                 length=f_data.get("length"),
@@ -287,30 +320,17 @@ async def _create_layer_from_json(
                 is_required=f_data.get("is_required", False),
             )
             db.add(field)
+            if stats is not None:
+                stats["fields"] = stats.get("fields", 0) + 1
             codes = _split_dict_codes(f_data.get("dict_codes"))
             if codes and pending_links is not None:
                 pending_links.append((field, codes))
 
     for child_data in lg_data.get("children", []):
-        await _create_layer_from_json(db, standard_id, child_data, layer.id, pending_links)
+        await _create_layer_from_json(db, standard_id, child_data, layer.id,
+                                      pending_links, warnings, stats)
 
     return layer
-
-
-def _count_tables(lg_data: dict) -> int:
-    """统计层组中的表数量。"""
-    count = len(lg_data.get("tables", []))
-    for child in lg_data.get("children", []):
-        count += _count_tables(child)
-    return count
-
-
-def _count_fields(lg_data: dict) -> int:
-    """统计层组中的字段数量。"""
-    count = sum(len(t.get("fields", [])) for t in lg_data.get("tables", []))
-    for child in lg_data.get("children", []):
-        count += _count_fields(child)
-    return count
 
 
 # ══════════════════════════════════════════════════════════════════════════════

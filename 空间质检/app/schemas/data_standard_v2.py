@@ -458,6 +458,56 @@ class DataStandardV2Stats(BaseModel):
     versions_total: int = 0        # 版本快照总数
 
 
+# ── 知识图谱（A 档纯视图） ────────────────────────────────────────────────────
+
+class GraphNode(BaseModel):
+    """图谱节点 — standard / group / table / dict 四种。
+
+    摘要契约：节点**不携带**明细数组（fields / items）—— 真实标准
+    （SHGT_SURVEY）有 3288 字段 + 2031 条目，一次全给约 1.5MB；
+    明细走 `/graph/nodes/{id}` 懒加载。
+    """
+    id: str
+    kind: str = Field(description="standard | group | table | dict")
+    name: str
+    code: Optional[str] = None
+    parent_id: Optional[str] = None
+    depth: Optional[int] = None
+    field_count: Optional[int] = None   # 表节点徽章
+    item_count: Optional[int] = None    # 字典节点徽章
+    scope: Optional[str] = None         # dict 节点：standard | global
+
+
+class GraphEdge(BaseModel):
+    """图谱边 — contains（层级/挂载）| binds（表↔字典，按字段数聚合）。
+
+    `source`/`target` 而非 `from`/`to`（Python 关键字 + JS 生态更常见）。
+    """
+    kind: str = Field(description="contains | binds")
+    source: str
+    target: str
+    field_count: Optional[int] = None   # binds：该表绑到该字典的字段数
+    primary: Optional[bool] = None      # contains：主/次归属；binds：含主绑定
+
+
+class StandardGraphResponse(BaseModel):
+    """单标准子图摘要。"""
+    standard_id: str
+    standard_name: str
+    nodes: list[GraphNode] = Field(default_factory=list)
+    edges: list[GraphEdge] = Field(default_factory=list)
+    stats: dict = Field(default_factory=dict)
+
+
+class GraphNodeDetailResponse(BaseModel):
+    """节点展开明细 — 表节点给字段（含 dict_codes），字典节点给条目。"""
+    node_id: str
+    kind: str = Field(description="table | dict")
+    name: str
+    fields: Optional[list[dict]] = None
+    items: Optional[list[dict]] = None
+
+
 # ── 前向引用解析 ──────────────────────────────────────────────────────────────
 
 DataStandardDetail.model_rebuild()

@@ -58,27 +58,71 @@ async def test_name_conflict_says_name(client, db_session):
 
 @pytest.mark.asyncio
 async def test_import_child_conflict_names_the_real_entity(client, db_session):
-    """导入时的子表冲突不得报成「标准名称已存在」——那是另一个实体。"""
+    """导入时的子表冲突不得报成「标准名称已存在」——那是另一个实体。
+
+    用重复表名造冲突（uq_st_layer_name）。注意不能用重复字段名造：
+    v2.22.3 起行级重复（字段名/字典项）走「保首个 + 告警」不再 409
+    （真实源数据五份全有字段重名，PLAN 达 116 处）；结构级重复
+    （表/字典）仍硬失败但按真实约束归因。
+    """
     raw, key = await _key(db_session, "cf_c")
     payload = {
         "name": "冲突导入", "layer_groups": [{
             "group_name": "道路",
-            "tables": [{
-                "table_name": "路面", "table_code": "SURF", "geometry_type": "polygon",
-                "fields": [
-                    {"field_name": "mat", "field_type": "string", "length": 32},
-                    {"field_name": "mat", "field_type": "string", "length": 64},
-                ],
-            }],
+            "tables": [
+                {"table_name": "路面", "table_code": "SURF_A",
+                 "geometry_type": "polygon", "fields": []},
+                {"table_name": "路面", "table_code": "SURF_B",
+                 "geometry_type": "polygon", "fields": []},
+            ],
         }],
     }
     r = await client.post("/api/v1/data-standards-v2/import/json",
                           headers={"X-API-Key": raw}, json=payload)
     assert r.status_code == 409, r.text
     detail = r.json()["detail"]
-    # 重复的是「字段名」，不是「标准名称」
-    assert "字段" in detail, detail
+    # 重复的是「数据表名称」，不是「标准名称」
+    assert "数据表" in detail, detail
     assert "标准名称" not in detail, detail
+
+
+class TestImportRowLevelDeduplication:
+    """行级重复（同表字段名/同字典条目码）保首个 + 告警，不再整单 409。"""
+
+    async def test_duplicate_fields_and_items_deduped_with_warning(
+            self, client, db_session):
+        raw, key = await _key(db_session, "cf_dedup")
+        payload = {
+            "name": "去重导入", "layer_groups": [{
+                "group_name": "道路",
+                "tables": [{
+                    "table_name": "路面", "table_code": "SURF",
+                    "fields": [
+                        {"field_name": "mat", "data_type": "string", "length": 32},
+                        {"field_name": "mat", "data_type": "string", "length": 64},
+                        {"field_name": "grade", "data_type": "string"},
+                    ],
+                }],
+            }],
+            "dictionaries": [{
+                "dict_name": "材质", "dict_code": "CZ",
+                "items": [
+                    {"item_code": "A", "item_name": "沥青"},
+                    {"item_code": "A", "item_name": "沥青（重复）"},
+                    {"item_code": "B", "item_name": "水泥"},
+                ],
+            }],
+        }
+        r = await client.post("/api/v1/data-standards-v2/import/json",
+                              headers={"X-API-Key": raw}, json=payload)
+        assert r.status_code == 201, r.text
+        body = r.json()
+        # 计数必须是去重后的真值：2 字段（mat 保首个）、2 条目（A 保首个）
+        assert body["fields_count"] == 2, body
+        assert body["dictionaries_count"] == 1
+        w = " ".join(body["warnings"])
+        assert "mat" in w and "重复" in w, body["warnings"]
+        assert "'A'" in w and "重复" in w, body["warnings"]
 
 
 class TestConflictDetailTranslation:

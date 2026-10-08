@@ -15,6 +15,7 @@ from .fields import router as fields_router
 from .dictionaries import router as dictionaries_router
 from .field_links import router as field_links_router
 from .versions import router as versions_router
+from .graph import router as graph_router
 from .import_export import router as import_export_router
 
 router = APIRouter()
@@ -35,6 +36,10 @@ router.include_router(field_links_router, tags=["字段字典关联"])
 # ── 版本管理 (含参数路径) ──
 
 router.include_router(versions_router, tags=["版本管理"])
+
+# ── 知识图谱纯视图 (参数路径，须在标准 CRUD 的 /{standard_id} 之前) ──
+
+router.include_router(graph_router, tags=["知识图谱"])
 
 # ── 标准 CRUD（stats 等静态路径在 {standard_id} 参数路径之前，内部已保证顺序） ──
 
