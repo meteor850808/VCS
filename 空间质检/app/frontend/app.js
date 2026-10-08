@@ -4116,7 +4116,9 @@ async function v2Rollback(versionNumber) {
 const V2_IE_FMT = {
   json:  { label: 'JSON',  accept: '.json', multiple: false, tpl: '/api/v1/data-standards-v2/template/json'  },
   excel: { label: 'Excel', accept: '.xlsx', multiple: false, tpl: '/api/v1/data-standards-v2/template/excel' },
-  csv:   { label: 'CSV',   accept: '.csv',  multiple: true,  tpl: '/api/v1/data-standards-v2/template/csv'   },
+  // v2.22.3 §六·补七：导出产出 ZIP 归档，导入须原样收得回来（后端自动解包）
+  csv:   { label: 'CSV',   accept: '.csv,.zip', multiple: true,  tpl: '/api/v1/data-standards-v2/template/csv',
+           hint: '可多选散装 CSV，或直接拖入导出的 ZIP 归档' },
 };
 
 function v2ShowImpExp() {
@@ -4181,6 +4183,7 @@ function v2IeFmt(fmt) {
 
 function v2IeDropText() {
   const cfg = V2_IE_FMT[V2.ieFmt] || V2_IE_FMT.excel;
+  if (cfg.hint) return cfg.hint;
   return cfg.accept + ' 格式，' + (cfg.multiple ? '可多选，每个文件对应一个数据表' : '单个文件');
 }
 

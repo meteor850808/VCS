@@ -1568,3 +1568,121 @@ class TestWarningAssertionsAreNotFooledByNames:
                             f"{fx!r} 的子串，会被名称冲突告警 {self._NAME_CONFLICT.format(name=fx)} 满足")
 
         assert not problems, "warnings 断言存在子串假阳性：\n  " + "\n  ".join(problems)
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 7. 整包 ZIP 回导（v2.22.3 §六·补七：归档回导缺口）
+#
+# 导出产出 ZIP，但端点此前只认拆开的散装 part —— 用户/前端把整个 ZIP 当
+# 单个文件上传会被当「非 CSV 文件」跳过 → 静默空导入（201 + 0 表）。
+# ═══════════════════════════════════════════════════════════════════════════
+
+class TestImportAcceptsWholeZip:
+    """整包 ZIP 自动解包：与拆包导入等价，坏包 400，散装打包仍走 legacy。"""
+
+    async def test_zip_as_single_part_roundtrips(self, client, db_session):
+        """整包 ZIP create 导入 ≡ 拆包导入（结构全等、无「跳过非 CSV」告警）。"""
+        raw, key = await _key(db_session, "zip_r1")
+        src = await _seed_rich_standard(db_session, key, "整包回导源")
+        await db_session.commit()
+        before = await _snapshot(db_session, src)
+        zip_bytes = await _export_csv(client, raw, src)
+
+        r = await _import_csv(
+            client, raw,
+            [("files", ("归档.zip", zip_bytes, "application/zip"))],
+            "整包回导副本")
+        assert r.status_code == 201, r.text[:400]
+        body = r.json()
+        w = " ".join(body["warnings"])
+        assert "跳过非 CSV 文件" not in w, body["warnings"]
+        after = await _snapshot(db_session, body["standard_id"])
+        assert after == before, "整包 ZIP 导入应与拆包导入结构全等"
+
+    async def test_zip_single_part_upsert_has_real_counts(self, client, db_session):
+        """upsert 整包 ZIP 必须走归档路径出真实计数（修复前空导入恒 0 表）。"""
+        raw, key = await _key(db_session, "zip_r2")
+        src = await _seed_rich_standard(db_session, key, "整包更新源")
+        await db_session.commit()
+        zip_bytes = await _export_csv(client, raw, src)
+
+        r = await _import_csv(
+            client, raw,
+            [("files", ("a.zip", zip_bytes, "application/zip"))],
+            "整包更新源", mode="upsert")
+        assert r.status_code == 201, r.text[:400]
+        body = r.json()
+        assert body["updated"] is True
+        assert body["tables_count"] > 0, (
+            f"整包 ZIP 应解包走归档路径，实际 {body}")
+
+    async def test_corrupt_zip_is_400(self, client, db_session):
+        """PK 魔数但已损坏 → 400，不能静默跳过变空导入（201+0 表）。"""
+        raw, _ = await _key(db_session, "zip_r3")
+        r = await _import_csv(
+            client, raw,
+            [("files", ("坏包.zip", b"PK\x03\x04broken-not-a-zip", "application/zip"))],
+            "坏包标准")
+        assert r.status_code == 400, f"期望 400，实际 {r.status_code}: {r.text[:200]}"
+        assert "ZIP" in r.json()["detail"], r.text
+
+    async def test_zip_of_plain_csvs_uses_legacy_path(self, client, db_session):
+        """用户自己打包的散装 CSV（无 manifest）→ 解包后仍按 legacy 每文件一表。
+
+        同时钉死解包细节：子目录条目按 basename 展平、目录条目与 `.` 开头的
+        系统垃圾（.DS_Store）直接跳过，不得变成表名或告警。
+        """
+        raw, _ = await _key(db_session, "zip_r4")
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("表A.csv", "地名,面积,用途\nx,y,z\n")
+            z.writestr("资料/", "")                       # 目录条目 → 跳过
+            z.writestr("资料/表B.csv", "路名,等级\na,3\n")  # 嵌套路径 → 展平
+            z.writestr(".DS_Store", b"junk")              # 系统垃圾 → 跳过
+        r = await _import_csv(
+            client, raw,
+            [("files", ("散装打包.zip", buf.getvalue(), "application/zip"))],
+            "散装表组")
+        assert r.status_code == 201, r.text[:300]
+        body = r.json()
+        assert body["tables_count"] == 2, body
+        assert body["fields_count"] == 5, body
+        assert ".DS_Store" not in " ".join(body["warnings"]), body["warnings"]
+
+    async def test_zip_detected_by_magic_without_zip_suffix(self, client, db_session):
+        """文件名不带 .zip 但内容是 ZIP → 魔数识别照样解包（前端可改名不改内容）。"""
+        raw, key = await _key(db_session, "zip_magic")
+        src = await _seed_rich_standard(db_session, key, "魔数识别源")
+        await db_session.commit()
+        zip_bytes = await _export_csv(client, raw, src)
+
+        r = await _import_csv(
+            client, raw,
+            [("files", ("归档文件", zip_bytes, "application/octet-stream"))],
+            "魔数识别副本")
+        assert r.status_code == 201, r.text[:400]
+        assert r.json()["tables_count"] > 0, r.json()
+
+    async def test_zip_and_loose_part_collision_warns_keeps_first(self, client, db_session):
+        """ZIP 内条目与外层散装 part 同名 → 保留先者 + 告警，归档结构不受污染。"""
+        raw, key = await _key(db_session, "zip_r5")
+        src = await _seed_rich_standard(db_session, key, "整包合并源")
+        await db_session.commit()
+        before = await _snapshot(db_session, src)
+        zip_bytes = await _export_csv(client, raw, src)
+
+        zin = zipfile.ZipFile(io.BytesIO(zip_bytes))
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            for info in zin.infolist():
+                z.writestr(info, zin.read(info.filename))
+            z.writestr("附加.csv", "x,y\n1,2\n")
+        files = [
+            ("files", ("归档与散装.zip", out.getvalue(), "application/zip")),
+            ("files", ("附加.csv", b"q,w\n9,9\n", "text/csv")),
+        ]
+        r = await _import_csv(client, raw, files, "整包合并副本")
+        assert r.status_code == 201, r.text[:400]
+        w = " ".join(r.json()["warnings"])
+        assert "重名" in w, r.json()["warnings"][:8]
+        after = await _snapshot(db_session, r.json()["standard_id"])
+        assert after == before, "重名合并不得破坏归档角色文件的导入"

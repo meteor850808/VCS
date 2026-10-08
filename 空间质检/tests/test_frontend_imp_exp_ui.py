@@ -134,6 +134,17 @@ class TestSingleFormatSelector:
         assert "v2IeExportBtn" in ie_js, "导出按钮文案须跟随格式"
         assert "v2IeTplBtn" in ie_js, "模板按钮文案须跟随格式"
 
+    def test_csv_accept_includes_zip(self, js: str):
+        """v2.22.3 §六·补七：CSV 导出产出 ZIP 归档，导入必须原样收得回来。
+
+        此前 accept='.csv'（v2.22.2 散装语义）—— UI 导出的归档自己都导不回去。
+        """
+        assert "'.csv,.zip'" in js, "CSV 格式须同时接受散装 .csv 与归档 .zip"
+
+    def test_csv_drop_hint_mentions_zip_archive(self, js: str):
+        """拖拽提示要如实告知可直接拖入导出的 ZIP，别让用户以为只能散装多选。"""
+        assert "可多选散装 CSV，或直接拖入导出的 ZIP 归档" in js
+
 
 # ══════════════════════════════════════════════════════════════════════
 # 4. 导入 mode 选择器暴露并下发

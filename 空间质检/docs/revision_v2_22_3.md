@@ -621,4 +621,38 @@ session，重建的实体与旧实体主键相同，查询会命中 identity map
 
 ---
 
+
+---
+
+## §六·补七 用户实测批次发现：CSV 归档「导得出、导不回」（已修复）
+
+### 症状
+
+v2.22.3 把 CSV 导出改成 ZIP 归档（manifest + 6 角色 CSV），但导入 UI 的
+`V2_IE_FMT.csv.accept` 还停在 `.csv`（v2.22.2 散装语义），后端
+`import_standard_csv` 也只认**拆开的散装 part** —— 整包 ZIP 会被 legacy
+路径当「非 CSV 文件」跳过，返回 **201 + 0 表的静默空导入**。
+`test_import_status_contract` 的 CSV 用例因只断言 201 + updated 而一路空转，
+没能拦住这个缺口。
+
+### 修法（前后端各一刀）
+
+1. **后端** `_expand_zip_blobs`：读完 blobs 后整包解包 —— `.zip` 后缀或
+   PK 魔数识别；坏包 400（不猜、不静默跳过）；内层按 basename 展平
+   （用户打包整个文件夹也能回导）；目录条目与 `.` 开头系统垃圾跳过；
+   与散装 part 同名 → 保留先者 + 告警；解包后移除 ZIP part 本身，
+   防止它再以「非 CSV 文件 / 未声明文件」身份污染告警。解包后仍按
+   manifest 有无分派归档 / legacy 路径 —— 用户自己打包的散装 CSV
+   （无 manifest）照样按 legacy 每文件一表导入。
+2. **前端** `V2_IE_FMT.csv.accept` 改 `'.csv,.zip'`，`v2IeDropText`
+   支持 `cfg.hint`，CSV 提示改「可多选散装 CSV，或直接拖入导出的 ZIP 归档」。
+
+### 回归
+
+`TestImportAcceptsWholeZip`（后端 5 例）：整包往返结构全等、upsert 真实
+计数、坏包 400、散装打包 legacy、重名合并保先者；前端 2 例钉 accept 与
+拖拽提示。变异 3/3 捕获（移除解包调用 / 移除重名告警 / 移除坏包 400）。
+
+全量 **1778 passed**，覆盖 **100.00%**（11665 stmts / 0 miss），随机序与固定序均通过。
+
 *详细基线见 `BASELINE.md`；历史修订记录见 `archive/revision_vX_Y.md`（v2.15.0 及更早）。*

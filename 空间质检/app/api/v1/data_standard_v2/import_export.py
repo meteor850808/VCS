@@ -847,8 +847,10 @@ async def import_standard_csv(
 ):
     """从 CSV 导入数据标准。
 
-    两条路径（v2.22.3 起）：
-    - **归档路径**：ZIP 内含 `_manifest.json` → 按 roles 映射读 6 个规范化 CSV，
+    三条接收形态（v2.22.3 §六·补七 起）：
+    - **整包 ZIP**：单个 .zip part（或 PK 魔数内容）→ 自动解包进 blobs，
+      再按下面两条路径分派 —— 导出的归档原样回导零拆包。
+    - **归档路径**：解包后含 `_manifest.json` → 按 roles 映射读 6 个规范化 CSV，
       可无损还原层组/表/字段/字典/字典项/字段-字典绑定。
     - **legacy 路径**：没有 manifest 的普通 CSV → 每个文件一张表、字段取首行，
       保持 v2.22.2 之前的行为，外部作者零破坏。
@@ -857,6 +859,8 @@ async def import_standard_csv(
         raise HTTPException(400, f"mode 必须是 {'/'.join(VALID_IMPORT_MODES)} 之一")
 
     blobs, unnamed = await _read_upload_blobs(files)
+    zip_warnings: list[str] = []
+    blobs = _expand_zip_blobs(blobs, zip_warnings)
 
     manifest = None
     if _CSV_MANIFEST_NAME in blobs:
@@ -884,7 +888,7 @@ async def import_standard_csv(
         return await _create_csv_children_legacy(db, standard_id, blobs, unnamed)
 
     def _prepend_warnings(warnings: list[str]) -> list[str]:
-        return [*meta_warnings, *warnings]
+        return [*zip_warnings, *meta_warnings, *warnings]
 
     if is_update:
         std = target
@@ -1022,6 +1026,51 @@ async def _read_upload_blobs(files) -> tuple[dict[str, bytes], int]:
             continue
         blobs[file.filename] = await file.read()
     return blobs, unnamed
+
+
+#: ZIP 文件头魔数（空包/分卷变体一并识别，避免只认 PK\x03\x04 漏掉合法空 ZIP）
+_ZIP_MAGICS = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
+
+
+def _expand_zip_blobs(
+    blobs: dict[str, bytes], warnings: list[str],
+) -> dict[str, bytes]:
+    """把整包 ZIP part 自动解包进 blobs（v2.22.3 §六·补七 归档回导缺口）。
+
+    导出产出 ZIP 归档，用户/前端可能把整个 ZIP 当单个文件上传 —— 此前会被
+    legacy 路径当「非 CSV 文件」跳过，造成 **201 + 0 表的静默空导入**。
+
+    - 识别：文件名 .zip 后缀，或内容以 ZIP 魔数开头（前端可改名不改内容）。
+    - 坏 ZIP → 400（带文件名）：坏了就明说，不猜、不静默跳过。
+    - 内层条目按 basename 展平（用户打包整个文件夹也能回导）；与已有 part
+      同名 → 保留先者 + 告警（散装 part 先读入，优先级天然更高）。
+    - 跳过目录条目与 `.` 开头的系统垃圾（.DS_Store / ._xxx / __MACOSX 内层）。
+    - 只展开一层：归档内不再嵌套 ZIP（导出侧从不产出嵌套包）。
+    - 解包后移除 ZIP part 本身，避免它再以「非 CSV 文件」或「未声明文件」
+      的身份污染后续告警。
+    """
+    out = dict(blobs)
+    for fname, data in list(blobs.items()):
+        if not (fname.lower().endswith(".zip") or data[:4] in _ZIP_MAGICS):
+            continue
+        try:
+            zf = zipfile.ZipFile(io.BytesIO(data))
+        except zipfile.BadZipFile:
+            raise HTTPException(400, f"{fname} 不是合法的 ZIP 文件")
+        with zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                base = info.filename.replace("\\", "/").rsplit("/", 1)[-1]
+                if not base or base.startswith("."):
+                    continue
+                if base in out:
+                    warnings.append(
+                        f"ZIP 内 {base} 与已有上传文件重名，保留先者")
+                    continue
+                out[base] = zf.read(info)
+        out.pop(fname, None)
+    return out
 
 
 def _validated_manifest(manifest) -> dict:
