@@ -1,0 +1,68 @@
+# Lightweight test runner for deploy scripts (no Pester dependency).
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\..\scripts\common.ps1"
+
+$script:Passed = 0
+$script:Failed = 0
+
+function Assert-True([bool]$cond, [string]$msg) {
+    if ($cond) { $script:Passed++ } else { $script:Failed++; Write-Host "FAIL: $msg" -ForegroundColor Red }
+}
+function Assert-Equal($actual, $expected, [string]$msg) {
+    Assert-True ($actual -eq $expected) "$msg (got '$actual' want '$expected')"
+}
+function Assert-Throws([scriptblock]$sb, [string]$msg) {
+    try { & $sb; Assert-True $false "$msg (expected throw, none)" }
+    catch { $script:Passed++ }
+}
+
+Write-Host "== deploy/scripts/common.ps1 tests =="
+
+# Test-CommandExists
+Assert-True (Test-CommandExists -Name 'powershell') "Test-CommandExists powershell"
+Assert-True (-not (Test-CommandExists -Name 'definitely_not_a_cmd_xyz')) "Test-CommandExists bogus -> false"
+
+# Get-DeployRoot / Get-ProjectRoot
+$dr = Get-DeployRoot
+Assert-True (Test-Path -LiteralPath (Join-Path $dr 'scripts')) "Get-DeployRoot has scripts/"
+$pr = Get-ProjectRoot
+Assert-True (Test-Path -LiteralPath (Join-Path $pr 'requirements.txt')) "Get-ProjectRoot is project root"
+
+# Get-FileSha256
+$tmp = Join-Path $env:TEMP ("vcs_hash_" + [guid]::NewGuid().ToString('N') + ".txt")
+Set-Content -LiteralPath $tmp -Value 'hello' -NoNewline -Encoding ASCII
+$h = Get-FileSha256 -Path $tmp
+Assert-Equal $h.Length 64 "sha256 hex length"
+Assert-Equal $h ((Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash.ToLower()) "sha256 matches Get-FileHash"
+Remove-Item -LiteralPath $tmp -Force
+
+# New-RandomKey
+$k = New-RandomKey -Bytes 32
+Assert-True ($k.Length -ge 40) "New-RandomKey length"
+Assert-True ((New-RandomKey -Bytes 32) -ne $k) "New-RandomKey unique"
+
+# Test-PortListening (port 1 almost certainly not listening)
+Assert-True (-not (Test-PortListening -Port 1)) "Test-PortListening 1 -> false"
+
+# Assert-Manifest: good fixture passes, tampered fixture throws
+$fix = Join-Path $env:TEMP ("vcs_manifest_" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $fix -Force | Out-Null
+Set-Content -LiteralPath (Join-Path $fix 'a.bin') -Value 'abc' -NoNewline -Encoding ASCII
+$entry = [ordered]@{ path='a.bin'; sha256=(Get-FileSha256 -Path (Join-Path $fix 'a.bin')); size=3 }
+$mf = [ordered]@{ version='1'; files=@($entry) } | ConvertTo-Json -Depth 5
+Set-Content -LiteralPath (Join-Path $fix 'manifest.json') -Value $mf -Encoding UTF8
+Assert-True ((Assert-Manifest -OfflineDir $fix).files.Count -eq 1) "Assert-Manifest good fixture passes"
+Set-Content -LiteralPath (Join-Path $fix 'a.bin') -Value 'TAMPERED' -NoNewline -Encoding ASCII
+Assert-Throws { Assert-Manifest -OfflineDir $fix } "Assert-Manifest tampered -> throws"
+Remove-Item -LiteralPath $fix -Recurse -Force
+
+# Detection functions return bool (values depend on machine)
+foreach ($fn in 'Test-Python313Installed','Test-Pg15Installed','Test-PostgisInstalled','Test-AceInstalled','Test-VcRuntimeInstalled','Test-RedisRunning') {
+    $v = & $fn
+    Assert-True ($v -is [bool]) "$fn returns bool"
+}
+
+Write-Host ""
+Write-Host "Passed: $script:Passed  Failed: $script:Failed"
+if ($script:Failed -gt 0) { exit 1 }
+exit 0
