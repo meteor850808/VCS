@@ -29,7 +29,7 @@ foreach ($f in $stages) {
     if ($Only -ge 0 -and $num -ne $Only) { continue }
 
     Write-StageLog ">>> $($f.Name)" 'INFO'
-    $childArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File', $f.FullName)
+    $childArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File', ('"{0}"' -f $f.FullName))
     if ($DryRun) { $childArgs += '-DryRun' }
     $p = Start-Process -FilePath 'powershell.exe' -ArgumentList $childArgs -NoNewWindow -Wait -PassThru
     $code = [int]$p.ExitCode
@@ -44,6 +44,11 @@ foreach ($f in $stages) {
 }
 
 $failed = @($results | Where-Object { -not $_.Ok })
+if ($results.Count -eq 0) {
+    Write-StageLog "=== summary: 0 stages executed (check -From/-Only) ==="
+    Write-StageLog "RESULT: FAILED" 'ERROR'
+    exit 1
+}
 Write-StageLog "=== summary: $($results.Count) stages, $($failed.Count) failed ==="
 if ($failed.Count -gt 0) { Write-StageLog "RESULT: FAILED" 'ERROR'; exit 1 }
 Write-StageLog "RESULT: SUCCESS" 'OK'

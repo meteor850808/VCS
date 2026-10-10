@@ -1,0 +1,2 @@
+# Windows cmd batch files must be CRLF on checkout regardless of core.autocrlf.
+*.bat text eol=crlf

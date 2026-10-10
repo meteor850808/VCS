@@ -36,6 +36,6 @@ for ($i=0; $i -lt 40; $i++) {
 }
 if (-not $ok) { Write-StageLog "[90_start] health check failed; see server_err.log" 'ERROR'; exit 1 }
 
-Start-Process "http://127.0.0.1:$port/app/"
+try { Start-Process "http://127.0.0.1:$port/app/" } catch { Write-StageLog "[90_start] could not open browser: $_" 'WARN' }
 Write-StageLog "[90_start] OK (frontend http://127.0.0.1:$port/app/)" 'OK'
 exit 0

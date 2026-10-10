@@ -1,8 +1,19 @@
 # VCS 空间质检 — 版本修订记录汇总
 
 > **维护规则**: 每次发版追加新版本段落，不修改旧段落。  
-> **最后更新**: 2026-09-29  
-> **当前版本**: v2.22.3
+> **最后更新**: 2026-10-09  
+> **当前版本**: v2.23.0
+
+---
+
+## v2.23.0 批 · Windows 离线一键部署子系统 (2026-10-09)
+
+**变更**: 新增 `deploy/` Windows 离线一键部署子系统，详见 `docs/revision_v2_23_0.md`。
+- **联网机构建**：`deploy/build_bundle.ps1` 生成离线资源包（安装包 + Redis/LibreDWG 二进制 + 全量 wheel + 种子，逐文件 SHA-256 落 `offline/manifest.json`），127 文件 / 752.6MB
+- **目标机安装**：`deploy/deploy_offline.bat` 十二阶段编排（00_preflight / 10 Python / 20 PG / 21 PostGIS / 22 ACE [非关键] / 25 VC++ [非关键] / 30 Redis / 40 venv / 50 建库迁移 / 60 凭证+种子 / 90 起服 / 99 验证），UAC 自提升、`--from N` 幂等续跑、`--dry-run`、失败分级 + `deploy/logs/` 日志
+- **凭证**：`ADMIN_INIT_KEY`/`API_KEY` 安装末尾打印并存 `deploy/.install_state.json`
+- **旧入口退役**：`deploy_windows.bat` 薄封装转调 `deploy\deploy_offline.bat`
+- 版本矩阵：Python 3.13.3 / PostgreSQL 15.15 / PostGIS 3.6.1 / Redis 8.10.0 / LibreDWG / VC++2019 / ACE2016
 
 ---
 

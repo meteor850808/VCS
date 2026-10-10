@@ -30,6 +30,9 @@ sandbox/
 *.gdb/
 raw_uploads/
 
+# ── 第三方二进制运行时（LibreDWG DWGTools，按需 vendor） ──
+空间质检/tools/libredwg/
+
 # ── 运行时日志 / 后台产物 ─────────────────────────────
 server_out.log
 server_err.log
