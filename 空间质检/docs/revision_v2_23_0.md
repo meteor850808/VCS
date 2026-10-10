@@ -139,8 +139,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File deploy\tests\run_tests.ps1
 |----|------|------|
 | **开发环境 PG16 vs 交付目标 PG15** | 开发机为 PostgreSQL 16；本版交付目标钉死 PG15.15 + PostGIS 3.6.1 bundle。`50_init_database` 用的 alembic 迁移 head 与 PG 版本无关，**实际迁移在目标机 PG15 上执行即验证** | §四(a) 呈现「按设计的 dev 失败」，不改 50 凑绿；目标机真装为终验 |
 | **本机无 PG15，`50_init_database` 真跑延后至目标机** | 干跑覆盖 00..40 + 60..99（(a)(b) 两段）；50 建库/迁移只在目标机执行一次 | 目标机安装后按 99_verify 报告核对 |
-| `deploy_linux.sh` / `restart.bat` 版本锚未同步 | 本版仅 Windows 部署面，两个文件仍停在 v2.22.3，BASELINE §15 已如实标注 | 下次发版随 Linux 部署面一起升 |
-| `docs/revision_history.md` 版本锚 | 该文件「当前版本」仍为 v2.22.3（本版按任务清单未触及，修订以 `docs/revision_v2_23_0.md` 为准） | 下版发版时同步 |
+| `deploy_linux.sh` / `restart.bat` 版本锚 | 本版交付时由 TC（`f680ad8`）同步至 **v2.23.0**（`deploy_linux.sh:27`、`restart.bat:2/20`），BASELINE §15 已如实更新 | 已同步 |
+| `docs/revision_history.md` 版本锚 | 「最后更新/当前版本」已同步至 **2026-10-09 / v2.23.0**，并追加 `## v2.23.0 批` 条目（TC `f680ad8`）；修订详情以 `docs/revision_v2_23_0.md` 为准 | 已同步 |
+| 自定义 PG 超级用户口令（`VCS_PG_SUPERPASSWORD`） | 交付路径锁定 `postgres/postgres`；该环境变量**仅**作用于安装/建库阶段的 psql 调用，alembic 迁移与应用 `.env` 连接串仍为默认口令，**自定义口令会致 50 阶段鉴权失败** | v2.23.0 不支持自定义口令，见 `deploy/README.md` §六 |
 | ACE 安装包未捕获 | `-AceInstaller` 未给时 `22` 阶段 SKIP，仅影响 MDB 导出（`pyodbc` + ADOX 链路） | 交付目标机按需补装 |
 | wheel 的 `--only-binary=:all:` | 规避 sdist 在目标机现场编译问题；个别包无 win amd64 wheel 时构建会失败 | 构建时换源或补 wheel，见 `deploy/README.md` |
 

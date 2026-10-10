@@ -1550,9 +1550,9 @@ DEBUG: "true"
 
 - **app/main.py**: 2.23.0
 - **CONTEXT.md**: v2.23.0
-- **deploy_linux.sh**: v2.22.3（本版未触及，Linux 部署面不在 v2.23.0 范围）
+- **deploy_linux.sh**: v2.23.0（标题版本号已随本版同步，Linux 部署面本身未变）
 - **deploy_windows.bat**: 退役（无版本标题；薄封装转调 `deploy\deploy_offline.bat`，离线部署入口见 `deploy/deploy_offline.bat`）
-- **restart.bat**: v2.22.3（本版未触及）
+- **restart.bat**: v2.23.0（标题版本号已随本版同步）
 
 ### 版本追踪位置
 
@@ -1561,7 +1561,7 @@ DEBUG: "true"
 | `CONTEXT.md` | 第 4 行 | `> **版本**: vX.Y.Z`（第 5 行为更新日期） |
 | `deploy_linux.sh` | 第 27 行 | `VCS vX.Y.Z One-Click Deploy (Linux)` |
 | `deploy_windows.bat` | 无版本标题（v2.23.0 起薄封装：`call deploy\deploy_offline.bat`） |
-| `restart.bat` | 第 2 行 | `title VCS vX.Y.Z Restart`（第 19 行 echo 同步） |
+| `restart.bat` | 第 2 行 | `title VCS vX.Y.Z Restart`（第 20 行 echo 同步） |
 | `app/main.py` | 第 67 行 | `version="X.Y.Z"` |
 
 ### 版本升级清单

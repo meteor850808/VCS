@@ -130,9 +130,10 @@ deploy_offline.bat --dry-run --from 55
 
 - **日志**：每次运行写 `deploy\logs\deploy_YYYYMMDD_HHMMSS.log`（每阶段一行，
   附时间戳与 INFO/OK/WARN/ERROR/SKIP 级别）。报错定位先看这里；干跑也照记。
-- **PG 口令**：安装 PG 时超级用户口令默认 `postgres`；需要指定时，运行前设置
-  环境变量 **`VCS_PG_SUPERPASSWORD`**（`20_install_postgres` / `50_init_database`
-  都会读取）。未设置则回落到 `postgres`。
+- **PG 口令**：v2.23.0 交付路径锁定 PG 默认账号 `postgres`（安装/建库/迁移/`.env` 连接串
+  全部一致）。`VCS_PG_SUPERPASSWORD` 环境变量**仅**作用于 `20_install_postgres` 与
+  `50_init_database` 的 psql 安装/建库调用，**自定义口令会造成 50 阶段 alembic 迁移
+  鉴权失败**（应用与 alembic 连接串仍为默认口令）——**本版不支持自定义口令**，请保持默认。
 - **非关键阶段不阻塞**：ACE（`22`）与 VC++（`25`）失败只记 **WARN 并继续** ——
   它们影响的是 MDB 导出（ACE）与部分二进制依赖（VC++），不阻断 HTTP 主链路；
   需要时事后单独补装即可。
