@@ -1,4 +1,4 @@
-# 修订记录 v2.23.1 — 修复 PG 安装器参数（引号丢失 + locale/静默 UI）（deploy/）
+# 修订记录 v2.23.1 — PG 安装器参数修复 + 已装 PG 复用/冲突处理（deploy/）
 
 > 前置版本：v2.23.0（Windows 离线一键部署子系统，见 `docs/revision_v2_23_0.md`）
 > 变更性质：**缺陷修复**（hotfix）· **0 项数据库变更** · 唯一业务代码改动为 `app/main.py` version 字段
@@ -147,10 +147,43 @@ EDB 安装器 `--help` 显示 `--unattendedmodeui` 默认值为 **`minimal`**（
 安装后追加「服务存在 **且** `bin\psql.exe` 就位」双重校验；失败时在日志指明去 `%TEMP%` 查
 `install-postgresql.log` / `bitrock_installer*.log`。
 
-> 说明：本批为**最小修复**（只保证 PG 能真正装上）。**尚未**加入「探测已装 PG → 比版本 → 合格跳过 /
-> 非 15 提示卸载」的复用逻辑（策略 A），留待后续批次。
+> 说明：本批（§七）为**最小修复**（只保证 PG 能真正装上）。「探测已装 PG → 比版本 → 合格跳过 /
+> 非 15 提示卸载」的复用逻辑见 §八。
 
-### 7.3 验证
+### 7.4 验证
 
 - `deploy/tests/run_tests.ps1` → **Passed: 30  Failed: 0**（23 + 新增 7：`Get-PostgresInstallerArg` 契约）。
 - `common.ps1` / `20_install_postgres.ps1` / `run_tests.ps1`：**纯 ASCII、无 BOM、解析 0 错**。
+
+---
+
+## §八 已装 PostgreSQL 复用 / 冲突处理（策略 A）
+
+目标机常**已装 PostgreSQL**（如 PG16）。旧逻辑只认服务 `postgresql-x64-15`，检测不到便强行安装 PG15 →
+因 **5432 端口被占 / 目录冲突** 而失败。按操作者确认的**策略 A**（仅复用 PG 15.x）改造 `20` 阶段。
+
+### 8.1 新增辅助（`common.ps1`，纯函数，可测）
+
+| 函数 | 作用 |
+|------|------|
+| `Get-InstalledPostgres` | 探测本机任意 PG 服务端：**注册表**（`HKLM\SOFTWARE\PostgreSQL\Installations\*`，64/32）→ **服务**（`postgresql*`）→ **PATH 上 psql**。返回 `{Version, Major, ServiceName, Prefix, Source}`，无则 `$null`。绝不抛异常。 |
+| `Get-PostgresInstallDecision` | **策略纯函数**：`$null`→`install`；`Major=15`→`skip`；其余 → `conflict`。 |
+| `Resolve-PostgresUninstaller` | 依次找 `<Prefix>\uninstall-postgresql.exe` → Windows「应用和功能」注册表项，返回卸载器路径或 `$null`。 |
+
+### 8.2 `20` 阶段流程
+
+1. `Test-Pg15Installed`（钉死的 `postgresql-x64-15` 服务）→ **SKIP**（原逻辑，快路径）。
+2. 否则 `Get-InstalledPostgres` + `Get-PostgresInstallDecision`：
+   - `install`（无 PG）→ 正常安装 PG15；
+   - **`skip`（探测到 PG 15）→ 复用，跳过安装**；
+   - **`conflict`（非 15）→ 控制台提示 `Uninstall PostgreSQL <ver> and continue? [y/N]`**：
+     - `y` → 用 `Resolve-PostgresUninstaller` 找到的卸载器**静默卸载**（`--mode unattended`），复核已清除后继续安装 PG15；
+     - 其他/无卸载器 → 打错误并中止（提示手动卸载后重跑）。
+- 支持环境变量 `VCS_ASSUME_YES=1` 自动确认（无人值守场景）。
+
+> 安全考量：卸载是**破坏性**操作，默认需人工确认（`Read-Host`），不静默自动执行；且卸载后会再用同一探测复核是否已清除。
+
+### 8.3 验证
+
+- `deploy/tests/run_tests.ps1` → **Passed: 35  Failed: 0**（30 + 新增 5：判定纯函数 3 例、探测形状 1 例、卸载器解析 1 例）。
+- 三个脚本**纯 ASCII、无 BOM、解析 0 错**。

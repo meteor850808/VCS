@@ -72,6 +72,19 @@ Assert-True ($pa -contains 'C:\Program Files\PostgreSQL\15') "PG args keep space
 Assert-True ($pa -contains 's3cret') "PG args carry superpassword"
 Assert-True (-not ($pa -contains 'Chinese_China.936')) "PG args drop installer-rejected locale literal"
 
+# Get-PostgresInstallDecision: pure policy (reuse only PG15, else conflict)
+Assert-Equal (Get-PostgresInstallDecision -Install $null) 'install' "decision: none -> install"
+Assert-Equal (Get-PostgresInstallDecision -Install ([pscustomobject]@{ Major=15 })) 'skip' "decision: major 15 -> skip"
+Assert-Equal (Get-PostgresInstallDecision -Install ([pscustomobject]@{ Major=16 })) 'conflict' "decision: major 16 -> conflict"
+
+# Get-InstalledPostgres: never throws; $null or an object exposing Major
+$ip = Get-InstalledPostgres
+Assert-True (($null -eq $ip) -or ($ip.PSObject.Properties.Name -contains 'Major')) "Get-InstalledPostgres: null or object with Major"
+
+# Resolve-PostgresUninstaller: bogus major + non-existent prefix -> $null (no throw)
+$ru = Resolve-PostgresUninstaller -Install ([pscustomobject]@{ Prefix='C:\__no_such_pg__'; Major=99 })
+Assert-True ($null -eq $ru) "Resolve-PostgresUninstaller bogus -> null"
+
 # Format-InstallerArg: quotes whitespace-containing elements (Start-Process does not)
 $qa = Format-InstallerArg -ArgumentList @('--prefix','C:\Program Files\PostgreSQL\15','/S')
 Assert-Equal $qa[0] '--prefix' "Format-InstallerArg leaves flag unchanged"

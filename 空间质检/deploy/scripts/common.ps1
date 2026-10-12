@@ -112,6 +112,97 @@ function Get-PostgresInstallerArg {
     )
 }
 
+function Get-InstalledPostgres {
+    # Detect any PostgreSQL *server* install on this machine. Never throws.
+    # Returns $null, or a PSCustomObject:
+    #   Version     string  ("" when unknown, e.g. "16.4")
+    #   Major       int     (0 when unknown)  <-- used for policy decisions
+    #   ServiceName string  (may be $null)
+    #   Prefix      string  (install dir, may be $null)
+    #   Source      string  ('registry' | 'service' | 'path')
+    # ASCII-only (PowerShell 5.1 safe).
+
+    # 1) EDB registry: HKLM\SOFTWARE\PostgreSQL\Installations\<key>
+    foreach ($hive in @('HKLM:\SOFTWARE\PostgreSQL\Installations',
+                        'HKLM:\SOFTWARE\WOW6432Node\PostgreSQL\Installations')) {
+        if (-not (Test-Path -LiteralPath $hive)) { continue }
+        foreach ($s in @(Get-ChildItem -LiteralPath $hive -ErrorAction SilentlyContinue)) {
+            $p = Get-ItemProperty -LiteralPath $s.PSPath -ErrorAction SilentlyContinue
+            if (-not $p) { continue }
+            $base = [string]$p.'Base Directory'
+            if (-not $base) { continue }
+            $ver = [string]$p.Version
+            $svc = [string]$p.'Service ID'
+            $major = 0
+            if ($ver -match '^(\d+)') { $major = [int]$Matches[1] }
+            elseif ($svc -match '(\d+)') { $major = [int]$Matches[1] }
+            return [pscustomobject]@{ Version=$ver; Major=$major; ServiceName=$svc; Prefix=$base; Source='registry' }
+        }
+    }
+
+    # 2) Windows services named postgresql*
+    $svc = Get-Service -Name 'postgresql*' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($svc) {
+        $major = 0
+        if ($svc.Name -match '(\d+)') { $major = [int]$Matches[1] }
+        $prefix = if ($major -gt 0) { 'C:\Program Files\PostgreSQL\{0}' -f $major } else { $null }
+        return [pscustomobject]@{ Version=''; Major=$major; ServiceName=$svc.Name; Prefix=$prefix; Source='service' }
+    }
+
+    # 3) psql on PATH
+    if (Test-CommandExists -Name 'psql') {
+        $out = (& psql --version 2>$null | Out-String)
+        if ($out -match '(\d+)\.') {
+            return [pscustomobject]@{ Version=''; Major=[int]$Matches[1]; ServiceName=$null; Prefix=$null; Source='path' }
+        }
+    }
+
+    return $null
+}
+
+function Get-PostgresInstallDecision {
+    # Policy A: reuse only a matching PostgreSQL 15. Anything else is a conflict
+    # that must be removed first (the caller prompts), nothing found -> install.
+    # Pure function (unit-testable). Returns: 'install' | 'skip' | 'conflict'.
+    param($Install)
+    if ($null -eq $Install) { return 'install' }
+    if ([int]$Install.Major -eq 15) { return 'skip' }
+    return 'conflict'
+}
+
+function Resolve-PostgresUninstaller {
+    # Given an install object from Get-InstalledPostgres, return the path to a
+    # usable uninstaller, or $null. Tries the install dir first, then the Windows
+    # 'Apps and features' registry entry matching the same major version.
+    param([Parameter(Mandatory)]$Install)
+
+    if ($Install.Prefix) {
+        $cand = Join-Path ([string]$Install.Prefix) 'uninstall-postgresql.exe'
+        if (Test-Path -LiteralPath $cand) { return $cand }
+    }
+
+    $major = [int]$Install.Major
+    if ($major -le 0) { return $null }
+    foreach ($r in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+                     'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')) {
+        if (-not (Test-Path -LiteralPath $r)) { continue }
+        foreach ($k in @(Get-ChildItem -LiteralPath $r -ErrorAction SilentlyContinue)) {
+            $p = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
+            if (-not $p -or -not $p.UninstallString) { continue }
+            if ([string]$p.DisplayName -like ('PostgreSQL {0}*' -f $major)) {
+                $s = [string]$p.UninstallString
+                if ($s.StartsWith('"')) {
+                    $m = [regex]::Match($s, '^"([^"]+)"')
+                    if ($m.Success) { return $m.Groups[1].Value }
+                } else {
+                    return ($s -split '\s+')[0]
+                }
+            }
+        }
+    }
+    return $null
+}
+
 function Test-PortListening {
     param([Parameter(Mandatory)][int]$Port)
     [bool](Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)
