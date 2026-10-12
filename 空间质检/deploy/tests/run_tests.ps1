@@ -62,6 +62,32 @@ foreach ($fn in 'Test-Python313Installed','Test-Pg15Installed','Test-PostgisInst
     Assert-True ($v -is [bool]) "$fn returns bool"
 }
 
+# Format-InstallerArg: quotes whitespace-containing elements (Start-Process does not)
+$qa = Format-InstallerArg -ArgumentList @('--prefix','C:\Program Files\PostgreSQL\15','/S')
+Assert-Equal $qa[0] '--prefix' "Format-InstallerArg leaves flag unchanged"
+Assert-Equal $qa[1] '"C:\Program Files\PostgreSQL\15"' "Format-InstallerArg quotes path with space"
+Assert-Equal $qa[2] '/S' "Format-InstallerArg leaves slash-flag unchanged"
+Assert-Equal (Format-InstallerArg -ArgumentList @()).Count 0 "Format-InstallerArg empty -> empty"
+
+# Invoke-SilentInstaller must deliver a path-with-space as ONE argv token (regression:
+# previously it was split into [C:\Program] [Files\...] -> installer exit 1).
+$ad  = Join-Path $env:TEMP ("vcs_argdump_" + [guid]::NewGuid().ToString('N') + ".bat")
+$ado = Join-Path $env:TEMP ("vcs_argdump_" + [guid]::NewGuid().ToString('N') + ".out")
+$batLines = @(
+    '@echo off',
+    ':loop',
+    'if "%~1"=="" goto :eof',
+    ('echo [%~1]>>"{0}"' -f $ado),
+    'shift',
+    'goto loop'
+)
+Set-Content -LiteralPath $ad -Value $batLines -Encoding ASCII
+Invoke-SilentInstaller -FilePath $ad -ArgumentList @('--prefix','C:\Program Files\PostgreSQL\15') | Out-Null
+$got = @(Get-Content -LiteralPath $ado)
+Assert-True ($got -contains '[C:\Program Files\PostgreSQL\15]') "Invoke-SilentInstaller keeps path-with-space as one token"
+Assert-True ($got -contains '[--prefix]') "Invoke-SilentInstaller delivers flag unchanged"
+Remove-Item -LiteralPath $ad,$ado -Force -ErrorAction SilentlyContinue
+
 Write-Host ""
 Write-Host "Passed: $script:Passed  Failed: $script:Failed"
 if ($script:Failed -gt 0) { exit 1 }

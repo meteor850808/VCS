@@ -68,6 +68,15 @@ function Assert-Manifest {
     return $m
 }
 
+function Format-InstallerArg {
+    # Start-Process -ArgumentList does NOT quote array elements. An element such
+    # as "C:\Program Files\PostgreSQL\15" would be split into several argv tokens
+    # by the child process, breaking the installer's argument parser. Wrap any
+    # element that contains whitespace in double quotes. ASCII-only.
+    param([string[]]$ArgumentList = @())
+    @($ArgumentList | ForEach-Object { if ($_ -match '\s') { '"{0}"' -f $_ } else { $_ } })
+}
+
 function Invoke-SilentInstaller {
     param(
         [Parameter(Mandatory)][string]$FilePath,
@@ -75,7 +84,8 @@ function Invoke-SilentInstaller {
         [int]$TimeoutSec = 1800
     )
     if (-not (Test-Path -LiteralPath $FilePath)) { throw "installer not found: $FilePath" }
-    $p = Start-Process -FilePath $FilePath -ArgumentList $ArgumentList -NoNewWindow -Wait -PassThru
+    $argv = Format-InstallerArg -ArgumentList $ArgumentList
+    $p = Start-Process -FilePath $FilePath -ArgumentList $argv -NoNewWindow -Wait -PassThru
     return [int]$p.ExitCode
 }
 

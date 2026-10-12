@@ -1,8 +1,18 @@
 # VCS 空间质检 — 版本修订记录汇总
 
 > **维护规则**: 每次发版追加新版本段落，不修改旧段落。  
-> **最后更新**: 2026-10-09  
-> **当前版本**: v2.23.0
+> **最后更新**: 2026-10-12  
+> **当前版本**: v2.23.1
+
+---
+
+## v2.23.1 批 · 修复 PG 安装器参数引号丢失 (2026-10-12)
+
+**变更**: 修复 `20_install_postgres` 在目标机静默安装 PostgreSQL 15 时 `installer exit 1` 的最早失败。详见 `docs/revision_v2_23_1.md`。
+- **根因**：`common.ps1::Invoke-SilentInstaller` 把参数数组直接交给 `Start-Process -ArgumentList`，而后者**不会**为含空格的元素加引号 —— `--prefix C:\Program Files\PostgreSQL\15` 被拆成 `[C:\Program]` `[Files\PostgreSQL\15]` 两个 token，安装器参数解析失败（约 15s 退出码 1）。
+- **修复**：新增 `Format-InstallerArg`（对含空白字符的元素加双引号）并在 `Invoke-SilentInstaller` 中调用。
+- **回归**：`deploy/tests/run_tests.ps1` 23/23（新增 6 项：含空格路径/标志原样/空数组 + 端到端 argv 契约）。
+- **版本锚**：`app/main.py` / `CONTEXT.md` / `restart.bat` / `deploy_linux.sh` / `BASELINE.md` / 本文件 → v2.23.1。
 
 ---
 
