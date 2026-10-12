@@ -89,6 +89,29 @@ function Invoke-SilentInstaller {
     return [int]$p.ExitCode
 }
 
+function Get-PostgresInstallerArg {
+    # Argument list for the EDB PostgreSQL 15 Windows unattended installer.
+    #
+    # --unattendedmodeui none : the installer default is "minimal", which still
+    #   draws a UI (progress + post-install Stack Builder prompt). On a console
+    #   run that prompt can block or confuse the deploy. "none" = fully silent.
+    # --locale must be a form the installer parser accepts (long name or BCP47,
+    #   e.g. "en-US"). "Chinese_China.936" is an initdb-style literal that the
+    #   installer rejects -> early exit 1 (~15s). Use BCP47 "zh-CN".
+    # ASCII-only (PowerShell 5.1 safe).
+    param([Parameter(Mandatory)][string]$SuperPassword)
+    @(
+        '--mode','unattended',
+        '--unattendedmodeui','none',
+        '--prefix','C:\Program Files\PostgreSQL\15',
+        '--datadir','C:\Program Files\PostgreSQL\15\data',
+        '--superpassword',$SuperPassword,
+        '--serverport','5432',
+        '--locale','zh-CN',
+        '--enable-components','server,pgAdmin,commandlinetools'
+    )
+}
+
 function Test-PortListening {
     param([Parameter(Mandatory)][int]$Port)
     [bool](Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)

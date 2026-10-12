@@ -1,4 +1,4 @@
-# 修订记录 v2.23.1 — 修复 PG 安装器参数引号丢失（deploy/）
+# 修订记录 v2.23.1 — 修复 PG 安装器参数（引号丢失 + locale/静默 UI）（deploy/）
 
 > 前置版本：v2.23.0（Windows 离线一键部署子系统，见 `docs/revision_v2_23_0.md`）
 > 变更性质：**缺陷修复**（hotfix）· **0 项数据库变更** · 唯一业务代码改动为 `app/main.py` version 字段
@@ -120,7 +120,37 @@ function Invoke-SilentInstaller {
 > 若仍失败：安装器自带日志在目标机 `%TEMP%`（`install-postgresql.log` 或 `bitrock_installer*.log`），
 > 以其为准定位；此时才需进一步排查（如集群 initdb 阶段）。
 
-> 附带说明：`--locale Chinese_China.936` 采用 Windows initdb 命名约定（`Language_Country.codepage`，
-> 如官方文档示例 `German_Germany`、`Swedish_Sweden.1252`），非安装器 `--help` 所举例的
-> “Long name / BCP47”形态；安装器实测越过参数解析且未因该值报错。若目标机在建集群阶段（50 之后）
-> 出现 locale 相关报错，再评估改用长名 `Chinese (Simplified), China` 或省略 `--locale` 走 OS 默认。
+> 附带说明（**已修正，见 §七**）：一旦确认安装器对 `--locale` 只接受长名或 BCP47，
+> 原用的 `Chinese_China.936` 即为不被接受的格式，已改用 BCP47 `zh-CN`。
+
+---
+
+## §七 补充修复（同一 hotfix 内，目标机复测后追加）
+
+首次修复（§二–§三）解决「含空格参数被拆 token」。目标机再复测时另有两位问题一并修复（本批为**最小修复**）：
+
+### 7.1 `--unattendedmodeui` 未显式指定 → 默认 `minimal` 仍弹 UI
+
+EDB 安装器 `--help` 显示 `--unattendedmodeui` 默认值为 **`minimal`**（允许 `none minimal minimalWithDialogs`）。
+即「静默安装」仍会绘制最简 UI（进度条 + **安装结束后拉起 Stack Builder 的提示**）。在目标机受限会话下，
+该提示会阻塞或让操作者误判为失败。**修复**：显式传 `--unattendedmodeui none`（完全无 UI）。
+
+### 7.2 `--locale Chinese_China.936` 不被安装器参数解析器接受
+
+安装器 `--help` 对 `--locale` 的定义为：**长名（`"English, United States"`）或 BCP47（`en-US`）**，默认 `DEFAULT`。
+而 `Chinese_China.936` 是 `initdb` 风格字面量，**不在安装器认可格式内**，安装器在参数阶段即拒绝 →
+早期退出码 1（≈15s，与 §一现象一致）。**修复**：改用文档认可的 BCP47 `zh-CN`。
+
+### 7.3 安装后无结构性校验
+
+原脚本仅判「服务是否存在」，失败信息笼统。**修复**：参数抽为可测纯函数 `Get-PostgresInstallerArg`，
+安装后追加「服务存在 **且** `bin\psql.exe` 就位」双重校验；失败时在日志指明去 `%TEMP%` 查
+`install-postgresql.log` / `bitrock_installer*.log`。
+
+> 说明：本批为**最小修复**（只保证 PG 能真正装上）。**尚未**加入「探测已装 PG → 比版本 → 合格跳过 /
+> 非 15 提示卸载」的复用逻辑（策略 A），留待后续批次。
+
+### 7.3 验证
+
+- `deploy/tests/run_tests.ps1` → **Passed: 30  Failed: 0**（23 + 新增 7：`Get-PostgresInstallerArg` 契约）。
+- `common.ps1` / `20_install_postgres.ps1` / `run_tests.ps1`：**纯 ASCII、无 BOM、解析 0 错**。

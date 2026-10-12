@@ -62,6 +62,16 @@ foreach ($fn in 'Test-Python313Installed','Test-Pg15Installed','Test-PostgisInst
     Assert-True ($v -is [bool]) "$fn returns bool"
 }
 
+# Get-PostgresInstallerArg: unattended + explicit no-UI + installer-accepted locale
+$pa = Get-PostgresInstallerArg -SuperPassword 's3cret'
+Assert-True ($pa -contains '--mode') "PG args include --mode"
+Assert-Equal $pa[$pa.IndexOf('--mode')+1] 'unattended' "PG args mode=unattended"
+Assert-Equal $pa[$pa.IndexOf('--unattendedmodeui')+1] 'none' "PG args unattendedmodeui=none"
+Assert-Equal $pa[$pa.IndexOf('--locale')+1] 'zh-CN' "PG args locale=zh-CN (installer-accepted form)"
+Assert-True ($pa -contains 'C:\Program Files\PostgreSQL\15') "PG args keep space-containing prefix"
+Assert-True ($pa -contains 's3cret') "PG args carry superpassword"
+Assert-True (-not ($pa -contains 'Chinese_China.936')) "PG args drop installer-rejected locale literal"
+
 # Format-InstallerArg: quotes whitespace-containing elements (Start-Process does not)
 $qa = Format-InstallerArg -ArgumentList @('--prefix','C:\Program Files\PostgreSQL\15','/S')
 Assert-Equal $qa[0] '--prefix' "Format-InstallerArg leaves flag unchanged"
