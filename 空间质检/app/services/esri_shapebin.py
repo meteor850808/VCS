@@ -243,11 +243,12 @@ if __name__ == "__main__":
     import sys
     import pyodbc
 
+    from app.services._odbc import access_conn_str
+
     path = sys.argv[1] if len(sys.argv) > 1 else (
         r"C:\Users\Administrator\Desktop\AI项目\空间质检\data\uploads\quality"
         r"\7e230648-1922-42e1-88a5-90d1937357c8\1779864305770_Migration_KCDJ.mdb")
-    conn = pyodbc.connect(
-        f"DRIVER={{Microsoft Access Driver (*.mdb, *.accdb)}};DBQ={path};")
+    conn = pyodbc.connect(access_conn_str(path))
     cursor = conn.cursor()
     for tbl in ("LANDSURVEY_DEMARCATE_RANGE", "LANDSURVEY_DETAIL_PARCEL",
                 "LANDSURVEY_PLANNING_RANGE"):

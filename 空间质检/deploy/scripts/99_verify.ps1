@@ -20,8 +20,9 @@ foreach ($r in $rows) { Write-StageLog ("{0,-14} {1}" -f $r.Item, $r.Detail) 'IN
 
 if (Test-Path -LiteralPath $stateFile) {
     $s = Get-Content -LiteralPath $stateFile -Raw -Encoding UTF8 | ConvertFrom-Json
-    Write-StageLog "ADMIN_INIT_KEY : $($s.admin_init_key)" 'OK'
-    Write-StageLog "API_KEY        : $($s.api_key)" 'OK'
+    # Fingerprints, not values: this output also lands in deploy\logs\.
+    Write-StageLog (Format-SecretLine -Label 'ADMIN_INIT_KEY' -Secret $s.admin_init_key -Source '.install_state.json') 'OK'
+    Write-StageLog (Format-SecretLine -Label 'API_KEY' -Secret $s.api_key -Source '.install_state.json') 'OK'
 }
 Write-StageLog "Frontend : http://127.0.0.1:$port/app/" 'OK'
 Write-StageLog "API Docs : http://127.0.0.1:$port/docs" 'OK'

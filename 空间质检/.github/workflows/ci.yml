@@ -109,3 +109,25 @@ jobs:
       - name: Tear down
         if: always()
         run: docker compose down -v
+
+  # ── 生产编排静态校验（compose 语法/引用 + 脚本 sh 语法）──────────────────────
+  prod-config:
+    runs-on: ubuntu-latest
+    needs: [test]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate prod compose
+        run: |
+          cp .env.example .env
+          sh docker/scripts/gen_secrets.sh || true
+          echo "admin:pass" > secrets/flower_basic_auth.txt
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q
+
+      - name: Shell syntax check
+        run: |
+          bash -n docker/entrypoint.sh
+          bash -n docker/scripts/gen_secrets.sh
+          bash -n docker/scripts/gen_certs.sh
+          bash -n docker/scripts/build_push.sh
+          bash -n docker/registry/gen_htpasswd.sh

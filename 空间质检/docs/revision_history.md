@@ -1,18 +1,21 @@
 # VCS 空间质检 — 版本修订记录汇总
 
 > **维护规则**: 每次发版追加新版本段落，不修改旧段落。  
-> **最后更新**: 2026-10-12  
-> **当前版本**: v2.23.1
+> **最后更新**: 2026-10-13  
+> **当前版本**: v2.24.0
 
 ---
 
-## v2.23.1 批 · 修复 PG 安装器参数引号丢失 (2026-10-12)
+## v2.24.0 批 · Docker 生产加固 (2026-10-13)
 
-**变更**: 修复 `20_install_postgres` 在目标机静默安装 PostgreSQL 15 时 `installer exit 1` 的最早失败。详见 `docs/revision_v2_23_1.md`。
-- **根因**：`common.ps1::Invoke-SilentInstaller` 把参数数组直接交给 `Start-Process -ArgumentList`，而后者**不会**为含空格的元素加引号 —— `--prefix C:\Program Files\PostgreSQL\15` 被拆成 `[C:\Program]` `[Files\PostgreSQL\15]` 两个 token，安装器参数解析失败（约 15s 退出码 1）。
-- **修复**：新增 `Format-InstallerArg`（对含空白字符的元素加双引号）并在 `Invoke-SilentInstaller` 中调用。
-- **回归**：`deploy/tests/run_tests.ps1` 23/23（新增 6 项：含空格路径/标志原样/空数组 + 端到端 argv 契约）。
-- **版本锚**：`app/main.py` / `CONTEXT.md` / `restart.bat` / `deploy_linux.sh` / `BASELINE.md` / 本文件 → v2.23.1。
+**变更**: 把既有 Docker 化升级为内网 Linux 单机可交付的生产部署，详见 `docs/revision_v2_24_0.md`。
+- **Nginx 反代**：新增 `docker/nginx/*`（自签 TLS，80→443；反代 `/api/ /ws /health /docs /redoc /openapi.json`，托管前端静态 `/app/`）；`docker-compose.prod.yml` 覆盖层默认不外发 api/pg/redis 端口
+- **Docker secrets**：`POSTGRES_PASSWORD`/`ADMIN_INIT_KEY`/`FLOWER_BASIC_AUTH` 走 `secrets/*.txt`；`docker/entrypoint.sh` 从 `/run/secrets/*` 装载并按需覆盖 env
+- **单一真源连接串**：`DATABASE_URL`/`DATABASE_URL_SYNC` 由 entrypoint 从 `POSTGRES_*` 派生，compose 不再硬编码
+- **Linux 能力补齐**：镜像源码构建 LibreDWG（`dwg2dxf`）+ mdbtools/unixodbc；新增 `app/services/_odbc.py` 平台感知驱动（Windows Access / POSIX MDBTools）；DWG 转换与 MDB **读取** Linux 可用，MDB **导出**加平台守卫（非 Windows 明确报错）
+- **既有缺陷修复**：D1 卷路径/env 不一致、D3 beat 命令缺 `.celery_app`、D2 Flower `$FLOWER_BASIC_AUTH` 未展开、D4 镜像缺 DWG/MDB 能力、D6 `version:` 废弃、D7 基础镜像浮动 tag
+- **发布脚本**：`Makefile` + `docker/scripts/gen_secrets.sh`/`gen_certs.sh`；`.gitattributes` 钉脚本 LF
+- **测试**：新增 `tests/test_odbc_platform.py`/`tests/test_export_mdb_platform.py`；`test_dwg_converter.py`/`test_export_service_branches.py`/`test_data_download_export.py` 平台无关化（Windows-only 用例加 skipif），Windows 行为零回归
 
 ---
 

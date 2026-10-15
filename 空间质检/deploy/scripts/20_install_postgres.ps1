@@ -2,42 +2,65 @@ param([switch]$DryRun)
 . "$PSScriptRoot\common.ps1"
 
 Write-StageLog "[20_postgres] begin"
-if (Test-Pg15Installed) { Write-StageLog "[20_postgres] postgresql-x64-15 present -> SKIP" 'SKIP'; exit 0 }
+$pgRoot = 'C:\Program Files\PostgreSQL\15'
+$psql = Join-Path $pgRoot 'bin\psql.exe'
+$port = 5432
+
+# Detect first, decide second - even under -DryRun the operator must be able to
+# see "this machine already has PostgreSQL 16" before anything is touched.
+$existing = Get-InstalledPostgres
+$decision = Get-PostgresInstallDecision -Install $existing
+
+# Log-only remediation hint. Deliberately does NOT run any uninstaller.
+function Write-PgManualRemediation {
+    param([string]$Reason)
+    Write-StageLog "[20_postgres] $Reason" 'ERROR'
+    Write-StageLog "[20_postgres] this script never removes an existing PostgreSQL automatically." 'INFO'
+    Write-StageLog "[20_postgres] do this on the target machine, then re-run: deploy_offline.bat --from 20" 'INFO'
+    Write-StageLog "[20_postgres]   1) Control Panel > Programs and Features > uninstall the PostgreSQL entry above" 'INFO'
+    Write-StageLog "[20_postgres]   2) delete the leftover directory if any: 'C:\Program Files\PostgreSQL\<major>'" 'INFO'
+    Write-StageLog "[20_postgres]   3) remove the leftover registry key: HKLM\SOFTWARE\PostgreSQL\Installations\<key>" 'INFO'
+    Write-StageLog "[20_postgres]   4) also clear: sc delete postgresql-x64-<major>" 'INFO'
+    Write-StageLog "[20_postgres]   5) confirm port $port is free: netstat -ano | findstr :$port" 'INFO'
+}
+
+if ($decision -eq 'skip') {
+    $src = if ($existing.Source) { $existing.Source } else { 'detected' }
+    Write-StageLog "[20_postgres] usable PostgreSQL 15 detected ($src) -> reuse, SKIP" 'SKIP'
+    exit 0
+}
+
+if ($decision -eq 'conflict') {
+    $ver = if ($existing.Version) { $existing.Version } else { "major $($existing.Major)" }
+    Write-PgManualRemediation -Reason "incompatible PostgreSQL $ver found (service '$($existing.ServiceName)'); this deploy requires 15.x on port $port"
+    exit 1
+}
+
+if ($decision -eq 'unknown') {
+    Write-StageLog "[20_postgres] a PostgreSQL install or listener was detected but its major version is unknown; refusing to guess" 'ERROR'
+    Write-PgManualRemediation -Reason "cannot determine the installed PostgreSQL version"
+    exit 1
+}
+
+# decision = install. Everything below is destructive-ish (writes Program Files,
+# registers a service, creates a cluster), so dry-run stops right here.
 if ($DryRun) { Write-StageLog "[20_postgres] DRY-RUN would install PostgreSQL 15.15" 'INFO'; exit 0 }
 
 Assert-Admin
 
-# Policy A: any existing PostgreSQL other than our pinned 15.x must be removed
-# before installing, otherwise the installer fails (port 5432 taken / files in
-# the way). A single PG15 install is reused as-is.
-$existing = Get-InstalledPostgres
-$decision = Get-PostgresInstallDecision -Install $existing
-if ($decision -eq 'skip') {
-    Write-StageLog "[20_postgres] existing PostgreSQL 15 detected ($($existing.Source)) -> reuse, SKIP" 'SKIP'
-    exit 0
-}
-if ($decision -eq 'conflict') {
-    $ver = if ($existing.Version) { $existing.Version } else { "major $($existing.Major)" }
-    Write-StageLog "[20_postgres] incompatible PostgreSQL $ver present (service '$($existing.ServiceName)'); PG 15.x is required" 'WARN'
-    $ans = if ($env:VCS_ASSUME_YES -eq '1') { 'y' } else { Read-Host "Uninstall PostgreSQL $ver and continue? [y/N]" }
-    if ($ans -notmatch '^[Yy]') {
-        Write-StageLog "[20_postgres] removal declined by operator -> abort" 'ERROR'
-        exit 1
-    }
-    $un = Resolve-PostgresUninstaller -Install $existing
-    if (-not $un) {
-        Write-StageLog "[20_postgres] no uninstaller found for PostgreSQL $ver; remove it manually then re-run" 'ERROR'
-        exit 1
-    }
-    Write-StageLog "[20_postgres] uninstalling PostgreSQL $ver via $un" 'INFO'
-    $uc = Invoke-SilentInstaller -FilePath $un -ArgumentList @('--mode','unattended')
-    if ($uc -notin @(0,3010)) { Write-StageLog "[20_postgres] uninstaller exit $uc" 'ERROR'; exit 1 }
-    $still = Get-InstalledPostgres
-    if ($still) {
-        Write-StageLog "[20_postgres] PostgreSQL still present after uninstall (service '$($still.ServiceName)'); remove manually then re-run" 'ERROR'
-        exit 1
-    }
-    Write-StageLog "[20_postgres] existing PostgreSQL removed" 'OK'
+# If something is already serving the port, the EDB installer cannot create the
+# cluster and fails with an opaque exit code (~15s to 3min depending on where it
+# dies). Catch it here so the operator gets a one-line, actionable reason.
+if (Test-PortListening -Port $port) {
+    $owner = ''
+    try {
+        $c = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Stop | Select-Object -First 1
+        $op = Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue
+        if ($op) { $owner = " (pid $($op.Id), $($op.ProcessName))" }
+    } catch { }
+    Write-StageLog "[20_postgres] port $port is already in use$owner - PostgreSQL 15 cannot create its cluster" 'ERROR'
+    Write-PgManualRemediation -Reason "port $port is occupied before the PostgreSQL 15 install"
+    exit 1
 }
 
 $saPwd = if ($env:VCS_PG_SUPERPASSWORD) { $env:VCS_PG_SUPERPASSWORD } else { 'postgres' }
@@ -50,14 +73,24 @@ if ($code -notin @(0,3010)) {
     exit 1
 }
 
-# Post-install verification: service registered AND client binary laid down.
-if (Test-Pg15Installed) {
-    Start-Service -Name 'postgresql-x64-15' -ErrorAction SilentlyContinue
-    if (-not (Test-Path -LiteralPath 'C:\Program Files\PostgreSQL\15\bin\psql.exe')) {
-        Write-StageLog "[20_postgres] FAILED - service present but bin\psql.exe missing (partial install)" 'ERROR'
-        exit 1
-    }
-    Write-StageLog "[20_postgres] OK" 'OK'; exit 0
+# Post-install verification: service registered AND client binary laid down
+# AND the server actually answers on the port.
+if (-not (Test-Pg15Installed)) {
+    Write-StageLog "[20_postgres] FAILED - service postgresql-x64-15 not found after install" 'ERROR'
+    exit 1
 }
-Write-StageLog "[20_postgres] FAILED - service postgresql-x64-15 not found after install" 'ERROR'
-exit 1
+Start-Service -Name 'postgresql-x64-15' -ErrorAction SilentlyContinue
+if (-not (Test-Path -LiteralPath $psql)) {
+    Write-StageLog "[20_postgres] FAILED - service present but bin\psql.exe missing (partial install)" 'ERROR'
+    Write-StageLog "[20_postgres] uninstall the PostgreSQL 15 entry, delete '$pgRoot', then re-run --from 20" 'INFO'
+    exit 1
+}
+$listening = $false
+for ($i = 0; $i -lt 30; $i++) { if (Test-PortListening -Port $port) { $listening = $true; break }; Start-Sleep -Seconds 1 }
+if (-not $listening) {
+    Write-StageLog "[20_postgres] FAILED - service registered but $port is not listening (cluster init failed?)" 'ERROR'
+    Write-StageLog "[20_postgres] inspect '$pgRoot\data\log' and %TEMP%\install-postgresql.log" 'INFO'
+    exit 1
+}
+Write-StageLog "[20_postgres] OK (service up, port $port listening)" 'OK'
+exit 0

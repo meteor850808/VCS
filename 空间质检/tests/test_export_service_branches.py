@@ -162,6 +162,7 @@ class TestJet4Template:
             fh.read.return_value = b"\x00" * 64
             assert export_service._is_jet4_mdb("/x.mdb") is False
 
+    @pytest.mark.skipif(sys.platform != "win32", reason="ADOX/win32com 仅 Windows")
     def test_create_empty_mdb_adox_fallback(self, tmp_path):
         """模板不可用 → ADOX(win32com) 建库回退链。"""
         from app.services import export_service
@@ -177,6 +178,7 @@ class TestJet4Template:
         # 断言 Create 调用含 Provider/ACE 连接串
         assert "ACE.OLEDB.12.0" in fake_cat.Create.call_args[0][0]
 
+    @pytest.mark.skipif(sys.platform != "win32", reason="ADOX/win32com 仅 Windows")
     def test_create_empty_mdb_import_error_raises(self, tmp_path):
         """win32com.client 不可导入 → RuntimeError 说明需 pywin32。"""
         from app.services import export_service
@@ -242,7 +244,9 @@ class TestShapeFallback:
         import json as _json
         import pyodbc
         from app.services.export_service import export_mdb
+        from app.services import export_service as _es
 
+        monkeypatch.setattr(_es, "is_windows", lambda: True)
         fc = _fc([_feat("Point", [1, 2], layer="A", name="x")])
         fake_conn = MagicMock()
 
@@ -297,12 +301,14 @@ class TestExportGpkgMixed:
 class TestExportMdbMergeType:
     """export_mdb 跨行混型 → _merge_access_type 列类型升格（L653）。"""
 
-    def test_same_column_mixed_numeric_upgrade(self):
+    def test_same_column_mixed_numeric_upgrade(self, monkeypatch):
         """同一属性首行 int、次行 float → 该列升 DOUBLE，不中断导出。"""
         import json as _json
         import pyodbc
         from app.services.export_service import export_mdb
+        from app.services import export_service as _es
 
+        monkeypatch.setattr(_es, "is_windows", lambda: True)
         fc = _fc([
             _feat("Point", [1, 2], layer="A", area=100),
             _feat("Point", [3, 4], layer="A", area=100.5),  # int→float 跨行

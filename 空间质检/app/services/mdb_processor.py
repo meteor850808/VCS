@@ -14,6 +14,7 @@ import json
 import logging
 from typing import Any
 
+from app.services._odbc import access_conn_str
 from app.services.esri_shapebin import decode_esri_shapebin
 
 logger = logging.getLogger(__name__)
@@ -43,7 +44,7 @@ def extract_mdb_features(mdb_path: str) -> list[dict[str, Any]]:
     results = []
 
     try:
-        conn_str = f"DRIVER={{Microsoft Access Driver (*.mdb, *.accdb)}};DBQ={mdb_path};"
+        conn_str = access_conn_str(mdb_path)
         conn = pyodbc.connect(conn_str)
         cursor = conn.cursor()
 

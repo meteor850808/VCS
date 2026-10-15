@@ -11,10 +11,18 @@ build/
 .env
 .env.*
 !.env.example
+!.env.prod.example
 venv/
 .venv/
 *.db
 *.sqlite3
+
+# Docker 生产密钥与自签证书（绝不入库）
+secrets/
+certs/
+
+# 本地私有 registry 认证文件
+docker/registry/auth/
 
 # IDE
 .vscode/

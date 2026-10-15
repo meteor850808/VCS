@@ -9,6 +9,7 @@
 """
 import json
 import os
+import sys
 import uuid
 
 import pytest
@@ -17,6 +18,9 @@ from sqlalchemy import text
 
 from app.models.stored_file import StoredFile
 from app.models.spatial_feature import PointFeature
+
+# MDB/Access 写入依赖 ADOX/ACE OLEDB + Access ODBC 驱动，仅 Windows 可用
+_WIN_ONLY = pytest.mark.skipif(sys.platform != "win32", reason="MDB/Access 写入仅 Windows")
 
 # 同步单元测试（TestExportMdb/TestExportCsv）不标 asyncio；
 # 异步端点测试类 TestDownloadExportEndpoint 单独标记。
@@ -41,6 +45,8 @@ def _feat(geom, layer, **props):
 
 class TestExportMdb:
     """export_mdb：按 layer_name 拆分多表（MEMO 存几何 JSON），pyodbc 往返可读。"""
+
+    pytestmark = _WIN_ONLY
 
     def test_export_mdb_layered_tables(self):
         from app.services.export_service import export_mdb
@@ -132,6 +138,7 @@ class TestExportAccessLiteral:
         assert _scalar_sql_type(-2**31 - 1) == _ACCESS_MEMO
         assert _scalar_sql_type(11_0023_0546_425258) == _ACCESS_MEMO
 
+    @_WIN_ONLY
     def test_export_mdb_bigint_preserved(self):
         # 真实 Access 回读：大整数以 MEMO 文本保整，不回退 DOUBLE 丢精度
         import pyodbc
@@ -165,6 +172,7 @@ class TestExportAccessLiteral:
         finally:
             os.remove(p)
 
+    @_WIN_ONLY
     def test_is_jet4_mdb(self):
         """_is_jet4_mdb 识别 Jet4 头（Standard Jet DB + ver 0x01）。"""
         import tempfile
@@ -190,6 +198,7 @@ class TestExportAccessLiteral:
         from unittest.mock import MagicMock
 
         import app.services.export_service as es
+        monkeypatch.setattr(es, "is_windows", lambda: True)
         def _fake_create(path):
             open(path, "wb").write(b"\x00")
         monkeypatch.setattr(es, "_create_empty_mdb", _fake_create)
@@ -688,6 +697,7 @@ class TestDownloadExportEndpoint:
         assert resp.status_code == 200, resp.text
         assert resp.content[:4] == b"SQLi"  # sqlite magic
 
+    @_WIN_ONLY
     async def test_export_mdb(self, client, _file_with_point_feature):
         fid, raw = _file_with_point_feature["id"], _file_with_point_feature["key"]
         resp = await client.get(

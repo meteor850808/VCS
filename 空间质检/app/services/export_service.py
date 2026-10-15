@@ -28,6 +28,8 @@ import zipfile
 from pathlib import Path
 from typing import Any, Iterable
 
+from app.services._odbc import access_conn_str, is_windows
+
 logger = logging.getLogger(__name__)
 
 # Shapefile geometry 类型 → fiona 允许值
@@ -552,6 +554,15 @@ def _is_jet4_mdb(path: str) -> bool:
             and len(head) > 20 and head[20:21] == _JET4_TEMPLATE_VER)
 
 
+def _ensure_mdb_export_supported() -> None:
+    """MDB 写入依赖 ADOX/ACE OLEDB + Access ODBC 驱动，仅 Windows 可用。"""
+    if not is_windows():
+        raise RuntimeError(
+            "MDB 导出仅支持 Windows（ADOX/ACE OLEDB + Access ODBC 写入）；"
+            "当前平台不支持，请改用 GeoJSON/Shapefile/GeoPackage/CSV。"
+        )
+
+
 def _create_empty_mdb(path: str) -> None:
     """创建空 .mdb（**Jet4 / Access 2000 格式**）。
 
@@ -592,7 +603,7 @@ def _drop_all_user_tables(path: str) -> None:
     """用 pyodbc 删除模板中残留的用户表（保 MSys* 系统表），逐表容错。"""
     import pyodbc
     conn = pyodbc.connect(
-        r"DRIVER={Microsoft Access Driver (*.mdb, *.accdb)};DBQ=" + path,
+        access_conn_str(path),
         autocommit=True,
     )
     try:
@@ -616,6 +627,7 @@ def _drop_all_user_tables(path: str) -> None:
 
 def export_mdb(output_data: bytes, stem: str = "export") -> bytes:
     """导出 .mdb：按 `layer_name` 拆分多表，几何 JSON 存 MEMO 列（另付 WKT 列）。"""
+    _ensure_mdb_export_supported()
     import os
     import tempfile
     import pyodbc
@@ -633,7 +645,7 @@ def export_mdb(output_data: bytes, stem: str = "export") -> bytes:
     try:
         _create_empty_mdb(mdb_path)
         conn = pyodbc.connect(
-            r"DRIVER={Microsoft Access Driver (*.mdb, *.accdb)};DBQ=" + mdb_path,
+            access_conn_str(mdb_path),
             autocommit=True,
         )
         try:

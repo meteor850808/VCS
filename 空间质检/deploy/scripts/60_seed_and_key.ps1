@@ -53,13 +53,19 @@ try {
         if ($LASTEXITCODE -ne 0) { Write-StageLog "[60_seed] seed import reported failures (non-fatal)" 'WARN' }
     } else { Write-StageLog "[60_seed] no seed files -> skip import" 'WARN' }
 
-    # persist state
+    # persist state (this file is the ONE place the credentials live)
     [ordered]@{ admin_init_key=$adminKey; api_key=$apiKey; created=(Get-Date).ToString('s') } |
         ConvertTo-Json | Set-Content -LiteralPath $stateFile -Encoding UTF8
+    # Lock it down to Administrators/SYSTEM/current user (best-effort).
+    if (Protect-SecretFile -Path $stateFile) {
+        Write-StageLog "[60_seed] restricted ACL on .install_state.json" 'OK'
+    }
     Write-StageLog "" 'INFO'
     Write-StageLog "================ BOOTSTRAP CREDENTIALS ================" 'OK'
-    Write-StageLog "ADMIN_INIT_KEY : $adminKey" 'OK'
-    Write-StageLog "API_KEY        : $apiKey" 'OK'
+    # Fingerprints only: the deploy log is a shareable artifact.
+    Write-StageLog (Format-SecretLine -Label 'ADMIN_INIT_KEY' -Secret $adminKey -Source '.install_state.json') 'OK'
+    Write-StageLog (Format-SecretLine -Label 'API_KEY' -Secret $apiKey -Source '.install_state.json') 'OK'
+    Write-StageLog "The full values are ONLY in: deploy\.install_state.json" 'OK'
     Write-StageLog "=======================================================" 'OK'
 }
 finally {

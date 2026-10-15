@@ -1,4 +1,4 @@
-param([switch]$DryRun)
+param([switch]$DryRun, [switch]$Unattended)
 . "$PSScriptRoot\common.ps1"
 
 Write-StageLog "[90_start] begin"
@@ -7,6 +7,7 @@ $py = Join-Path $pr '.venv\Scripts\python.exe'
 $uvicorn = Join-Path $pr '.venv\Scripts\uvicorn.exe'
 $celery  = Join-Path $pr '.venv\Scripts\celery.exe'
 $port = 45679
+$unattended = $Unattended -or ($env:VCS_DEPLOY_UNATTENDED -eq '1')
 
 if ($DryRun) { Write-StageLog "[90_start] DRY-RUN would start API+celery+flower on $port" 'INFO'; exit 0 }
 
@@ -34,8 +35,21 @@ for ($i=0; $i -lt 40; $i++) {
     }
     Start-Sleep -Seconds 1
 }
-if (-not $ok) { Write-StageLog "[90_start] health check failed; see server_err.log" 'ERROR'; exit 1 }
+if (-not $ok) {
+    Write-StageLog "[90_start] health check failed; see server_err.log" 'ERROR'
+    if (Test-Path -LiteralPath (Join-Path $pr 'server_err.log')) {
+        Get-Content -LiteralPath (Join-Path $pr 'server_err.log') -Tail 15 | ForEach-Object { Write-StageLog "  server_err: $_" 'ERROR' }
+    }
+    exit 1
+}
 
-try { Start-Process "http://127.0.0.1:$port/app/" } catch { Write-StageLog "[90_start] could not open browser: $_" 'WARN' }
+# Opening a browser is a convenience for a human at the console; it is noise (and
+# can fail) when the deploy runs from a scheduler. -Unattended / --unattended
+# (or VCS_DEPLOY_UNATTENDED=1) suppresses it.
+if ($unattended) {
+    Write-StageLog "[90_start] unattended mode - not opening a browser" 'INFO'
+} else {
+    try { Start-Process "http://127.0.0.1:$port/app/" } catch { Write-StageLog "[90_start] could not open browser: $_" 'WARN' }
+}
 Write-StageLog "[90_start] OK (frontend http://127.0.0.1:$port/app/)" 'OK'
 exit 0

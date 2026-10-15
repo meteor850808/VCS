@@ -1,21 +1,28 @@
-version: "3.9"
-
 # ── 公共配置 ──────────────────────────────────────────────────────────────────
 x-app-common: &app-common
   build:
     context: .
     target: base
   env_file: .env
-  # 覆盖 .env 中的本地连接串，容器内固定指向 compose 服务名（postgres/redis）
+  # 容器内连接串由 docker/entrypoint.sh 从 POSTGRES_* 派生（单一真源）
   environment: &app-env
-    DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/vcs_db
-    DATABASE_URL_SYNC: postgresql://postgres:postgres@postgres:5432/vcs_db
+    POSTGRES_HOST: postgres
+    POSTGRES_PORT: "5432"
+    POSTGRES_DB: ${POSTGRES_DB:-vcs_db}
+    POSTGRES_USER: ${POSTGRES_USER:-postgres}
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     REDIS_URL: redis://redis:6379/0
     CELERY_BROKER_URL: redis://redis:6379/0
     CELERY_RESULT_BACKEND: redis://redis:6379/1
+    UPLOAD_DIR: /data/uploads
+    OUTPUT_DIR: /data/outputs
+    QUALITY_REPORT_DIR: /data/quality_reports
+    LOG_FILE: /data/logs/vcs.log
   volumes:
     - vector_uploads:/data/uploads
     - vector_outputs:/data/outputs
+    - vector_reports:/data/quality_reports
+    - vector_logs:/data/logs
   depends_on:
     postgres:
       condition: service_healthy
@@ -67,8 +74,7 @@ services:
   # ── 数据库迁移（一次性 Job）─────────────────────────────────────────────────
   migrate:
     <<: *app-common
-    command: >
-      sh -c "alembic upgrade head; python scripts/init_db.py"
+    command: ["sh", "-c", "alembic upgrade head && python scripts/init_db.py"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -127,8 +133,8 @@ services:
     <<: *app-common
     build:
       context: .
-      target: base
-    command: celery -A app.workers.celery_app beat --loglevel=info
+      target: beat
+    command: ["celery", "-A", "app.workers.celery_app.celery_app", "beat", "--loglevel=info"]
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -142,6 +148,8 @@ volumes:
   redis_data:
   vector_uploads:
   vector_outputs:
+  vector_reports:
+  vector_logs:
 
 # ── 网络 ──────────────────────────────────────────────────────────────────────
 networks:

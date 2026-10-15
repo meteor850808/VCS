@@ -43,6 +43,34 @@ uvicorn app.main:app --host 127.0.0.1 --port 45679 --reload
 
 ---
 
+## Docker 生产部署（内网 Linux 单机）
+
+面向内网单机、自签 TLS、离线交付的生产部署路径（v2.24.0）。
+
+```bash
+# 1) 生成 secrets（POSTGRES_PASSWORD / ADMIN_INIT_KEY / FLOWER_BASIC_AUTH）
+sh docker/scripts/gen_secrets.sh      # 或: make secrets
+# 2) 生成自签证书
+sh docker/scripts/gen_certs.sh        # 或: make certs
+# 3) 复制生产 env
+cp .env.prod.example .env
+# 4) 起服（基线 + 生产覆盖层）
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# 或: make prod-up
+```
+
+访问 `https://<host>/app/`（HTTPS，自签证书浏览器需手动信任）；Nginx 反代 `/api/`、`/ws`、
+`/health`、`/docs`，并托管前端静态；80 自动 301 → 443。
+
+**离线交付**：在联网机 `docker compose ... build` 后 `docker build` 产物用
+`docker save -o vcs-images.tar <镜像...>` 导出 → 目标机 `docker load -i vcs-images.tar`。
+
+**容器内 DWG/MDB**：镜像内置 LibreDWG（`dwg2dxf`，源码构建）+ mdbtools ODBC 驱动 ——
+DWG 转换与 MDB **读取**在 Linux 可用；MDB **导出**依赖 Windows（ADOX/ACE），非 Windows
+会返回明确错误，请改用 GeoJSON/Shapefile/GeoPackage/CSV。
+
+---
+
 ## 技术栈
 
 | 层 | 技术 |

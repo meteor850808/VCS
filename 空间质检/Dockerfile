@@ -1,44 +1,59 @@
-# ── 构建阶段 ──────────────────────────────────────────────────────────────────
-FROM python:3.11-slim AS base
+# syntax=docker/dockerfile:1.7
 
-# 系统依赖：GDAL 运行时 + 构建工具（构建后移除）
+# ── LibreDWG 构建阶段（Debian bookworm 无 libredwg-utils 包，须源码构建）──
+FROM debian:bookworm-slim AS libredwg-builder
+ARG LIBREDWG_VERSION=0.13.3
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    gdal-bin \
-    libgdal-dev \
-    libgeos-dev \
-    libproj-dev \
-    libpq-dev \
-    gcc \
-    g++ \
-    curl \
+        build-essential ca-certificates curl pkg-config libpcre2-dev \
+    && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL -o /tmp/libredwg.tar.gz \
+        "https://github.com/LibreDWG/libredwg/releases/download/${LIBREDWG_VERSION}/libredwg-${LIBREDWG_VERSION}.tar.gz" \
+    && mkdir -p /src && tar -xzf /tmp/libredwg.tar.gz -C /src --strip-components=1 \
+    && cd /src && ./configure --disable-bindings --disable-docs --disable-dependency-tracking \
+    && make -j"$(nproc)" \
+    && make install DESTDIR=/out
+
+# ── 运行时基础阶段 ────────────────────────────────────────────────────────────
+FROM python:3.11.11-slim AS base
+
+# GDAL 运行时 + ODBC/MDB + LibreDWG 运行依赖 + 构建工具（构建后移除）
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        gdal-bin libgdal-dev libgeos-dev libproj-dev libpq-dev \
+        unixodbc unixodbc-dev mdbtools libmdbodbc1 libpcre2-8-0 \
+        gcc g++ curl \
     && rm -rf /var/lib/apt/lists/*
 
-# 自动检测系统 GDAL 版本
-RUN GDAL_VERSION=$(gdal-config --version) && \
-    echo "GDAL_VERSION=${GDAL_VERSION}"
+ENV CPLUS_INCLUDE_PATH=/usr/include/gdal \
+    C_INCLUDE_PATH=/usr/include/gdal \
+    PYTHONUNBUFFERED=1
 
-ENV CPLUS_INCLUDE_PATH=/usr/include/gdal
-ENV C_INCLUDE_PATH=/usr/include/gdal
+# LibreDWG 运行时（dwg2dxf + libredwg.so）
+COPY --from=libredwg-builder /out/usr/local/ /usr/local/
+RUN ldconfig
+
+# MDBTools ODBC 驱动注册（pyodbc 经 odbcinst.ini 解析 DRIVER={MDBTools}）
+RUN printf '[MDBTools]\nDescription=MDB Tools ODBC\nDriver=/usr/lib/x86_64-linux-gnu/odbc/libmdbodbc.so\n' \
+        > /etc/odbcinst.ini \
+    && (dwg2dxf --version 2>/dev/null || true)
 
 WORKDIR /app
 
-# 安装 Python 依赖（分层缓存）
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt \
-    && apt-get remove -y gcc g++ libgdal-dev \
+    && apt-get remove -y gcc g++ libgdal-dev unixodbc-dev \
     && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 
-# 复制项目代码
 COPY . .
 
-# 创建数据目录
-RUN mkdir -p /data/uploads /data/outputs
+RUN mkdir -p /data/uploads /data/outputs /data/quality_reports /data/logs \
+    && adduser --disabled-password --gecos "" appuser \
+    && chown -R appuser:appuser /app /data \
+    && chmod +x /app/docker/entrypoint.sh \
+    && cp /app/docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 
-# 非 root 用户运行（安全最佳实践）
-RUN adduser --disabled-password --gecos "" appuser && \
-    chown -R appuser:appuser /app /data
 USER appuser
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 
 # ── API 服务入口 ───────────────────────────────────────────────────────────────
 FROM base AS api
@@ -50,9 +65,11 @@ FROM base AS worker
 CMD ["celery", "-A", "app.workers.celery_app.celery_app", "worker", \
      "--loglevel=info", "--concurrency=4", "-Q", "vector_conversion,celery"]
 
-# ── Flower 监控 ───────────────────────────────────────────────────────────────
+# ── Celery Beat 入口 ─────────────────────────────────────────────────────────
+FROM base AS beat
+CMD ["celery", "-A", "app.workers.celery_app.celery_app", "beat", "--loglevel=info"]
+
+# ── Flower 监控（shell 形式以展开 $FLOWER_BASIC_AUTH）──────────────────────────
 FROM base AS flower
 EXPOSE 5555
-CMD ["celery", "-A", "app.workers.celery_app.celery_app", "flower", \
-     "--port=5555", "--broker_api=http://redis:6379/0", \
-     "--basic-auth=$FLOWER_BASIC_AUTH"]
+CMD ["sh", "-c", "celery -A app.workers.celery_app.celery_app flower --port=5555 --broker_api=redis://redis:6379/0 --basic-auth=$FLOWER_BASIC_AUTH"]

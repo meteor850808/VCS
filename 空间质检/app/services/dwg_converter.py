@@ -14,6 +14,7 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -27,9 +28,24 @@ _DWG2DXF = _TOOLS_DIR / "dwg2dxf.exe"
 CONVERT_TIMEOUT_SECONDS = 120
 
 
+def _resolve_dwg2dxf() -> str | None:
+    """定位 dwg2dxf 可执行文件，找不到返回 None。
+
+    优先级：
+    1) 模块属性 `_DWG2DXF` 指向真实文件（打包的 win64 exe / 测试覆盖）；
+    2) Windows：仅用打包工具，忽略 PATH（避免误用未知版本）；
+    3) POSIX：系统安装（apt/源码 install 后位于 PATH）。
+    """
+    if _DWG2DXF.is_file():
+        return str(_DWG2DXF)
+    if sys.platform == "win32":
+        return None
+    return shutil.which("dwg2dxf")
+
+
 def is_dwg_converter_available() -> bool:
-    """检查 LibreDWG dwg2dxf 工具是否已部署。"""
-    return _DWG2DXF.is_file()
+    """检查 LibreDWG dwg2dxf 工具是否可用（平台感知）。"""
+    return _resolve_dwg2dxf() is not None
 
 
 def dwg_to_dxf(dwg_path: str, timeout: int = CONVERT_TIMEOUT_SECONDS) -> str | None:
@@ -42,20 +58,21 @@ def dwg_to_dxf(dwg_path: str, timeout: int = CONVERT_TIMEOUT_SECONDS) -> str | N
     Note:
         返回的 DXF 为临时文件，调用方负责用后清理。
     """
-    if not is_dwg_converter_available():
-        logger.warning("LibreDWG 未部署（%s 不存在），跳过 DWG 转换", _DWG2DXF)
+    exe = _resolve_dwg2dxf()
+    if exe is None:
+        logger.warning("LibreDWG 未部署（dwg2dxf 不可用），跳过 DWG 转换")
         return None
 
     workdir = tempfile.mkdtemp(prefix="dwg_conv_")
     dxf_path = os.path.join(workdir, "out.dxf")
     try:
         proc = subprocess.run(
-            [str(_DWG2DXF), "-y", "-o", dxf_path, str(dwg_path)],
+            [exe, "-y", "-o", dxf_path, str(dwg_path)],
             capture_output=True,
             text=True,
             errors="replace",
             timeout=timeout,
-            cwd=str(_TOOLS_DIR),   # 确保 exe 能找到同目录 DLL
+            cwd=str(_TOOLS_DIR) if sys.platform == "win32" else None,
         )
         if proc.returncode != 0 or not os.path.isfile(dxf_path):
             stderr_tail = (proc.stderr or "").strip().splitlines()[-3:]

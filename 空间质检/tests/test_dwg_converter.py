@@ -7,6 +7,7 @@ LibreDWG 封装（dwg2dxf.exe）。工具未部署 → 降级返回 None 是设�
 """
 import logging
 import subprocess
+import sys
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -38,12 +39,14 @@ class TestIsDwgConverterAvailable:
 
     def test_false_when_missing(self, monkeypatch):
         monkeypatch.setattr(dc, "_DWG2DXF", Path(str(uuid.uuid4())) / "dwg2dxf.exe")
+        monkeypatch.setattr(dc.shutil, "which", lambda *a, **k: None)
         assert dc.is_dwg_converter_available() is False
 
 
 class TestDwgToDxf:
     def test_converter_missing_returns_none(self, tmp_path, monkeypatch):
         monkeypatch.setattr(dc, "_DWG2DXF", tmp_path / "nope.exe")
+        monkeypatch.setattr(dc.shutil, "which", lambda *a, **k: None)
         monkeypatch.setattr(dc, "subprocess", SimpleNamespace(run=lambda *a, **k: (_ for _ in ()).throw(AssertionError("不应调用"))))
         assert dc.dwg_to_dxf(str(tmp_path / "a.dwg")) is None
 
@@ -62,7 +65,7 @@ class TestDwgToDxf:
         assert result == str(tmp_path / "out.dxf")
         assert "图纸.dwg" in str(calls["cmd"][-1])
         assert str(dc._DWG2DXF) in str(calls["cmd"][0])
-        assert calls["cwd"] == str(dc._TOOLS_DIR)  # 保证 exe 找到同目录 DLL
+        assert calls["cwd"] == (str(dc._TOOLS_DIR) if sys.platform == "win32" else None)  # win 需同目录 DLL
 
     def test_returncode_nonzero_returns_none(self, tmp_path, monkeypatch, caplog):
         _install_tool_fake(tmp_path, monkeypatch)
