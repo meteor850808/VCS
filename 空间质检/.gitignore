@@ -35,6 +35,10 @@ static/
 Redis8/*.pid
 *.pid
 
+# 第三方二进制运行时（按需 vendor，不入库；与 tools/libredwg 策略一致）
+Redis8/*.exe
+Redis8/*.dll
+
 # Logs
 *.log
 
