@@ -33,6 +33,14 @@
 
 `archive/` 包含更早期的 revision/spec/test_manual 等文档，以及 `legacy_root/` 下的早期中文文档、plans/refactors 等历史材料。一般只需查阅最新 revision 或 `BASELINE.md` 即可获知当前状态。
 
+## 部署与运维（Deployment & Ops）
+
+| 文件/目录 | 说明 |
+|---|---|
+| [`docker/README.md`](docker/README.md) | Docker 相关资产索引（Dockerfile、docker-compose*.yml、entrypoint、Nginx、脚本等） |
+| [`deploy/README.md`](deploy/README.md) | 部署相关文件索引（Windows 离线一键部署子系统、Linux 部署脚本、一键重启等） |
+| [`docker_ops_manual_v2_24_0.md`](docker_ops_manual_v2_24_0.md) | Docker 部署·使用·调试操作手册（最全面的容器化运维指引） |
+
 ## 工程执行材料（superpowers/）
 
 `superpowers/plans/` 与 `superpowers/specs/` 为近期工程计划/设计文档（与当前实现直接相关的已在 revision 中体现）。
