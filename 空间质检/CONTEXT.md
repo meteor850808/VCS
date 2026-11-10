@@ -1,9 +1,9 @@
 # VCS 空间质检 — 项目压缩上下文
 
 > **详细基准线**：详见 `BASELINE.md`（包含完整的数据库表结构、API 端点、服务模块、目录结构等全量信息）。  
-> **版本**: v2.24.0  
-> **最后更新**: 2026-10-13  
-> **v2.24.0 要点**：Docker 生产加固（Nginx 反代/自签 TLS、Docker secrets、entrypoint 派生连接串、LibreDWG+mdbtools Linux 适配、Flower/Beat 修复、Makefile 发布脚本）。
+> **版本**: v2.25.0  
+> **最后更新**: 2026-11-10  
+> **v2.25.0 要点**：五维评分口径 v3——维度分改由要素级派生（`1 - Σfailed/Σtotal_checked`），条目通过率降为诊断字段；T06–T10 与 A7–A9 降为诊断项；未评价维度为 NULL 并从权重归一化中剔除；迁移 0014 加口径元数据三列并放宽五列为可空；回滚开关 `SCORING_PROFILE=v2`。
 
 ### 🎯 核心定位
 **矢量数据质检微服务（Vector Conversion Service, VCS）** —— 集格式转换、坐标系变换、质量检查、空间数据存储于一体。
