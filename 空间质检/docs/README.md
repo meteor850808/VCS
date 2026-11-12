@@ -7,6 +7,8 @@
 
 | 文件 | 说明 |
 |---|---|
+| `revision_v2_25_1.md` | v2.25.1 修订记录（归属列 `owner_id` 语义 + 迁移 0015–0018 对齐模型，补丁版） |
+| `revision_v2_25_0.md` | v2.25.0 修订记录（五维评分口径 v3：要素级派生） |
 | `revision_v2_24_0.md` | v2.24.0 修订记录（CI 双架构镜像构建发布、Docker 生产加固等） |
 | `revision_v2_23_0.md` | v2.23.0 Windows 离线一键部署子系统（deploy/） |
 | `revision_v2_22_3.md` | v2.22.3 CSV 无损归档往返 + 字段-字典绑定模板往返 |
@@ -28,6 +30,9 @@
 | `adr/ADR-0001-route-split-needs-tests-first.md` | 路由拆分需先写测试 |
 | `adr/ADR-0002-service-layer-transaction-boundary.md` | 服务层事务边界设计决策 |
 | `adr/ADR-0003-knowledge-graph-pure-view.md` | 知识图谱采用纯视图方案（不引入图数据库） |
+| `adr/ADR-0004-dual-line-repo-topology.md` | 双线仓库拓扑（monorepo 源 / root 布局发布） |
+| `adr/ADR-0005-cross-layout-porting-flow.md` | 跨布局端口流程（format-patch → am -p2 → 全量测试 → PR） |
+| `adr/ADR-0006-ownership-columns-owner-id.md` | 归属列只写 `AuthContext.owner_id`；超管归属落 NULL |
 
 ## 历史归档（archive/）
 
