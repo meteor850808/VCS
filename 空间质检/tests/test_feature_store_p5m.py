@@ -128,8 +128,21 @@ def _scalres(*feats) -> _FakeResult:
     return _FakeResult(scalars_rows=list(feats))
 
 
-def _wktres(wkt) -> _FakeResult:
-    return _FakeResult(scalar_val=wkt)
+class _WbRow:
+    """写回首查询的结果行：row[0]=ORM 实体，row._wkt / row._srid 为计算列。"""
+
+    def __init__(self, feat, wkt, srid=None):
+        self.feat = feat
+        self._wkt = wkt
+        self._srid = srid
+
+    def __getitem__(self, i):
+        return (self.feat, self._wkt, self._srid)[i]
+
+
+def _wbres(*rows) -> _FakeResult:
+    """一次返回带计算列的实体行（替代旧的 _scalres + N 个逐要素查询）。"""
+    return _FakeResult(rows=list(rows))
 
 
 def _cntrow(layer, c):
@@ -435,9 +448,9 @@ class TestTransformFeaturesByFile:
         f5, f6 = SimpleNamespace(id="f5", geometry=None), SimpleNamespace(id="f6", geometry=None)
 
         db = _FakeDB([
-            _scalres(f1, f2), _wktres("POINT (1 2)"), _wktres(None),
-            _scalres(f3, f4), _wktres("POLYGON EMPTY"), _wktres("POINT (5 6)"),
-            _scalres(f5, f6), _wktres("POINT (7 8)"), _wktres("POINT (9 10)"),
+            _wbres(_WbRow(f1, "POINT (1 2)"), _WbRow(f2, None)),
+            _wbres(_WbRow(f3, "POLYGON EMPTY"), _WbRow(f4, "POINT (5 6)")),
+            _wbres(_WbRow(f5, "POINT (7 8)"), _WbRow(f6, "POINT (9 10)")),
         ])
         geojson_out = {"type": "Point", "coordinates": [2.0, 3.0]}
         calls = iter([geojson_out, None, ValueError("boom"), geojson_out])
@@ -456,6 +469,7 @@ class TestTransformFeaturesByFile:
                 db, "sf", "ak", "EPSG:4326", "EPSG:4490", target_srid=4490)
 
         assert out == {"transformed": 2, "total": 6, "failed": 2}
+        assert len(db.executed) == 3  # 每表 1 次 execute，无逐要素二次查询
         from geoalchemy2 import WKTElement
         assert isinstance(f1.geometry, WKTElement) and f1.geometry.srid == 4490
         assert isinstance(f6.geometry, WKTElement)
@@ -465,10 +479,6 @@ class TestTransformFeaturesByFile:
 # ── repair_features_by_file ──────────────────────────────────────────────────
 
 _BOWTIE = "POLYGON ((0 0, 2 2, 0 2, 2 0, 0 0))"
-
-
-def _oneres(wkt, srid=4326):
-    return _FakeResult(rows=[(wkt, srid)])
 
 
 class TestRepairFeaturesByFile:
@@ -482,12 +492,13 @@ class TestRepairFeaturesByFile:
         p6 = SimpleNamespace(id="p6", geometry=None)
 
         db = _FakeDB([
-            _scalres(p1, p2), _oneres("POINT (1 2)"), _oneres(_BOWTIE),
-            _scalres(p3, p4), _oneres(None), _oneres(_BOWTIE),
-            _scalres(p5, p6), _oneres("POINT (7 8)"), _oneres(_BOWTIE, 4490),
+            _wbres(_WbRow(p1, "POINT (1 2)"), _WbRow(p2, _BOWTIE, 4326)),
+            _wbres(_WbRow(p3, None, 4326), _WbRow(p4, _BOWTIE, 4326)),
+            _wbres(_WbRow(p5, "POINT (7 8)"), _WbRow(p6, _BOWTIE, 4490)),
         ])
         out = await fs.repair_features_by_file(db, "sf", "ak")
         assert out == {"repaired": 3, "total": 6}
+        assert len(db.executed) == 3  # 每表 1 次 execute，无逐要素二次查询
         assert p2.geometry is not None and p4.geometry is not None
         assert p6.geometry is not None and p6.geometry.srid == 4490
 
@@ -504,12 +515,13 @@ class TestRepairFeaturesByFile:
         e2 = SimpleNamespace(id="e2", geometry=None)
         e3 = SimpleNamespace(id="e3", geometry=None)
         db = _FakeDB([
-            _scalres(e1, e2), _oneres("POINT (1 2)"), _oneres("POINT (1 2)"),
-            _scalres(e3), _oneres("POINT (1 2)"),
-            _scalres(),
+            _wbres(_WbRow(e1, "POINT (1 2)"), _WbRow(e2, "POINT (1 2)")),
+            _wbres(_WbRow(e3, "POINT (1 2)")),
+            _wbres(),
         ])
         out = await fs.repair_features_by_file(db, "sf", "ak")
         assert out == {"repaired": 0, "total": 3}
+        assert len(db.executed) == 3
         assert all(f.geometry is None for f in (e1, e2, e3))
 
     async def test_make_valid_fallback(self, monkeypatch):
@@ -532,11 +544,12 @@ class TestRepairFeaturesByFile:
         monkeypatch.setattr(fs.shp_wkt, "loads", lambda w: _Geom())
         fixed = SimpleNamespace(id="fx", geometry=None)
         db = _FakeDB([
-            _scalres(fixed), _oneres("POINT (0 0)"),
-            _scalres(), _scalres(),
+            _wbres(_WbRow(fixed, "POINT (0 0)")),
+            _wbres(), _wbres(),
         ])
         out = await fs.repair_features_by_file(db, "sf", "ak")
         assert out == {"repaired": 1, "total": 1}
+        assert len(db.executed) == 3
         from geoalchemy2 import WKTElement
         assert isinstance(fixed.geometry, WKTElement)
 
