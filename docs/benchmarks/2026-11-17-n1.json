@@ -1,0 +1,81 @@
+{
+  "created_at": "2026-11-17T11:10:36.383299+00:00",
+  "date": "2026-11-17",
+  "env": {
+    "asyncpg": "0.31.0",
+    "fiona": "1.10.1",
+    "gdal": null,
+    "os": "Windows-10-10.0.19045-SP0",
+    "pg": "PostgreSQL 16.4, compiled by Visual C++ build 1940, 64-bit",
+    "python": "3.13.5"
+  },
+  "features": 1000,
+  "results": {
+    "export": {
+      "features": 1000,
+      "median_seconds": 0.016533,
+      "no_standard": false,
+      "runs": [
+        0.028498,
+        0.016533,
+        0.01634
+      ]
+    },
+    "insert": {
+      "features": 1000,
+      "median_seconds": 0.133465,
+      "no_standard": false,
+      "runs": [
+        0.127264,
+        0.162588,
+        0.133465
+      ]
+    },
+    "page": {
+      "features": 1000,
+      "median_seconds": 0.010784,
+      "no_standard": false,
+      "runs": [
+        0.021385,
+        0.010784,
+        0.010482
+      ]
+    },
+    "quality": {
+      "features": 1000,
+      "median_seconds": 0.680519,
+      "no_standard": true,
+      "runs": [
+        0.707362,
+        0.652929,
+        0.680519
+      ]
+    },
+    "repair": {
+      "features": 1000,
+      "median_seconds": 0.023414,
+      "no_standard": false,
+      "runs": [
+        0.025794,
+        0.023414,
+        0.023359
+      ]
+    },
+    "transform": {
+      "features": 1000,
+      "median_seconds": 0.049869,
+      "no_standard": false,
+      "runs": [
+        0.068436,
+        0.049869,
+        0.024867
+      ]
+    }
+  },
+  "runs_per_scenario": 3,
+  "scenarios": [
+    "transform"
+  ],
+  "schema_version": 1,
+  "target_db": "vcs_bench"
+}
