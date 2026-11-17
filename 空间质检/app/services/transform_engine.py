@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 import pyproj
 
@@ -320,6 +321,15 @@ def _transform_coord_tree(geojson: dict, transformer) -> None:
 
 # ── 单要素变换（含校验）─────────────────────────────────────────────────────
 
+@lru_cache(maxsize=16)
+def _get_transformer(src_crs: str, dst_crs: str) -> pyproj.Transformer:
+    """按 (源, 目标) CRS 字符串缓存 Transformer，避免逐要素重复构造。
+
+    key 仅用两个字符串（`pyproj_crs`），不含可变对象；`always_xy=True` 固定不变。
+    """
+    return pyproj.Transformer.from_crs(src_crs, dst_crs, always_xy=True)
+
+
 def transform_geometry(geojson: dict, src: "ResolvedCRS", dst: "ResolvedCRS",
                        warnings: list[str] | None = None) -> dict | None:
     """对单个 GeoJSON geometry 做坐标变换，并在变换前后做坐标域校验。
@@ -358,9 +368,7 @@ def transform_geometry(geojson: dict, src: "ResolvedCRS", dst: "ResolvedCRS",
                     f"±180/±90，疑为投影坐标误标源 CRS"
                 )
 
-    transformer = pyproj.Transformer.from_crs(
-        src.pyproj_crs, dst.pyproj_crs, always_xy=True,
-    )
+    transformer = _get_transformer(src.pyproj_crs, dst.pyproj_crs)
 
     # 深拷贝后原地变换（避免污染调用方对象）
     import copy

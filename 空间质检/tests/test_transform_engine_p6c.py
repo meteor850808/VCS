@@ -34,6 +34,14 @@ MERC = ResolvedCRS(srid=3857, pyproj_crs="EPSG:3857", epsg=3857,
                    is_custom=False, source="epsg", display="EPSG:3857")
 
 
+@pytest.fixture(autouse=True)
+def clear_transformer_cache():
+    """lru_cache 是进程级的：monkeypatch from_crs 的用例不得污染后续用例。"""
+    te._get_transformer.cache_clear()
+    yield
+    te._get_transformer.cache_clear()
+
+
 @pytest.fixture
 def sync_session():
     eng = create_engine(SYNC_URL)
@@ -230,6 +238,24 @@ class TestTransformGeometry:
         out = te.transform_geometry({"type": "Point", "coordinates": [121.0, 31.0, 100.0]},
                                     WGS, MERC)
         assert out["coordinates"][2] == 100.0 and len(out["coordinates"]) == 3
+
+    def test_transformer_cache(self, monkeypatch):
+        """相同 CRS 对复用同一 Transformer：from_crs 仅构造一次，输出一致。"""
+        import pyproj
+        real_from_crs = pyproj.Transformer.from_crs
+        calls = []
+
+        def counting_from_crs(*args, **kwargs):
+            calls.append((args, kwargs))
+            return real_from_crs(*args, **kwargs)
+
+        monkeypatch.setattr(pyproj.Transformer, "from_crs", counting_from_crs)
+
+        geom = {"type": "Point", "coordinates": [121.0, 31.0]}
+        out1 = te.transform_geometry(geom, WGS, WGS)
+        out2 = te.transform_geometry(geom, WGS, WGS)
+        assert len(calls) == 1
+        assert out1 == out2
 
 
 class TestSridIsGeographic:
