@@ -1,7 +1,7 @@
 # VCS 空间质检 — 版本修订记录汇总
 
 > **维护规则**: 每次发版追加新版本段落，不修改旧段落。  
-> **最后更新**: 2026-11-13  
+> **最后更新**: 2026-11-17  
 > **当前版本**: v2.25.1
 
 ---
@@ -23,6 +23,7 @@
 - **遗留**：`scripts/migrate_auth_patterns.py:81-82` 仍教写 `auth.id`（不在 `app/` 下，守卫覆盖不到）
 - **后续收敛（2026-11-13，版本号不变）**：上面两条遗留已处理——① `docs/README.md` / `docs/docker/README.md` / `docs/deploy/README.md` 端口到 root，并修掉子索引少一层 `../` 的既有路径 bug（`docs/revision_v2_25_1.md` §10）；② `scripts/migrate_auth_patterns.py` 加「已执行完毕」声明、删死路径、改正 Pattern 3 注释（原文教写 `auth.id`，与 ADR-0006 相反）
 - **文档体系整理 + 守卫精度（2026-11-13，版本号不变）**：`BASELINE` §2 目录树 / §10 docs 体系 / §15 发版清单 / 顶部历史累计串的陈旧项收敛；`docs/README.md` 补齐 17 个 revision、`qc_redesign_v5.html`、`superpowers/`、archive 计数；`CLAUDE.md` §2–§4 同步；静态守卫 `TestNoVirtualKeyIdWrites` 由子串匹配改 AST 扫描（`oauth.id` 误报、`auth .id` / `Auth.id` / 跨行链 / `getattr(auth,"id")` 漏拦归零）；新增 2 条 docs 结构守卫（`docs/revision_v2_25_1.md` §11）
+- **N+1 批量化 + 基准（2026-11-17，版本号不变）**：本批为性能改造，**无 API / 表结构 / 评分口径变更，版本号不变，随下次发版统一 bump**。① 基准：新增 `scripts/bench_n1.py` 六场景（insert / export / page / quality / transform / repair）N+1 基准，每场景 3 次取中位数；独立 AsyncEngine + `validate_target_db` 强制 `vcs_bench` 隔离库（幂等建库/建扩展），结果以 JSON 入库 `docs/benchmarks/2026-11-17-n1.json`（1k 冒烟），用法/字段/前后对比见 `docs/benchmarks/README.md`。② 只读 N+1：`feature_store._iter_geometry_rows` / `_geojson_from_geometry_row` 共享批量几何读取 helper（跨三分区表每表 1 条 SELECT、几何计算列下推），`load_file_features_geojson` 与 `transform_engine.transform_db_features` 收敛复用，DB 往返与要素数无关。③ 写回 N+1：`feature_store.transform_features_by_file` / `repair_features_by_file` 同步批量化。④ Transformer 缓存：`transform_engine._get_transformer` 以 `@lru_cache(maxsize=16)` 按 (源, 目标) CRS 缓存 pyproj Transformer，避免逐要素重复构造。`transform_geometry` 签名与行为、两处写回返回 dict 键、六场景 CLI 名均不变；空/NULL 几何、逐要素 SRID、GeoJSON 等价性由 Task 2/3 测试钉死。⑤ 服务层零 `commit()` 守卫（ADR-0002）保持：`app/services/` 全目录 `.commit()` 0 命中；`-k "guard or transaction or commit"` **31 passed**。全量回归 **1915 passed / 9 skipped / 1 failed**；唯一失败 `tests/test_api.py::TestConversion::test_submit_conversion` 为既有环境缺口（Redis 未启动 → 降级路径 `pending != running`，见本文件 v2.22.0 条；启动 Redis 后单跑该例 1 passed），与 Tasks 1–4 无关；`data_standard_template.xlsx` / LibreDWG 两个既有缺口未再现。
 
 ---
 
