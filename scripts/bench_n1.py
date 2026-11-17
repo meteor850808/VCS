@@ -16,8 +16,9 @@
   连到维护库 postgres 执行 CREATE DATABASE，再在目标库执行
   CREATE EXTENSION postgis。幂等，可重复执行。
 * 场景：insert / export / page / quality / transform / repair，每个场景取
-  3 次 ``time.perf_counter()`` 测量的中位数。transform / repair 为原地写回，
-  每次测量前都会清掉分区并重新灌入干净的基准数据（准备时间不计入测量）。
+  3 次 ``time.perf_counter()`` 测量的中位数。export / page / quality / transform
+  为只读路径（只 seed 一次）；insert / repair 为写入/写回路径（每轮重灌干净数据）。
+  准备时间不计入测量。transform 命中 ``transform_db_features`` 只读批量热点。
 * 结果写入 ``docs/benchmarks/YYYY-MM-DD-n1.json``，用于改造前后对比。
 """
 
@@ -321,18 +322,27 @@ async def bench_quality(session, n: int, ctx: BenchCtx) -> float:
 
 
 async def bench_transform(session, n: int, ctx: BenchCtx) -> float:
-    """transform：原地写回变换（每轮重灌干净数据，SRID 4326 → 4490）。"""
-    from app.services import feature_store
+    """transform：只读批量坐标变换（transform_db_features，SRID 4326 → 4490）。
+
+    设计规格 line 88/93：本场景命中 Task 2 批量化的 ``transform_db_features``
+    （返回副本、不写回）；原地写回的同类函数不单独设场景，
+    以与 export / repair 分别覆盖三个不同的批量化热点。
+    CRS 解析属于 setup，放在计时循环外；只读路径只 seed 一次。
+    """
+    from app.services import transform_engine
+
+    # CRS 解析是每请求一次的 setup（设计约束：循环外各解析一次），不计入测量。
+    src = await transform_engine.resolve_transform_crs(session, "EPSG:4326")
+    dst = await transform_engine.resolve_transform_crs(session, "EPSG:4490")
+
+    await _seed_features(session, ctx)
 
     runs: list[float] = []
     for _ in range(RUNS):
-        await _seed_features(session, ctx)
         t0 = time.perf_counter()
-        await feature_store.transform_features_by_file(
-            session, ctx.stored_file_id, ctx.api_key_id,
-            "EPSG:4326", "EPSG:4490", target_srid=4490,
+        await transform_engine.transform_db_features(
+            session, ctx.stored_file_id, src, dst,
         )
-        await session.commit()
         runs.append(time.perf_counter() - t0)
     return _record(ctx, "transform", runs)
 
