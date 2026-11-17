@@ -143,6 +143,156 @@ class TestRoundtripCount:
         assert inspect.isasyncgenfunction(_iter_geometry_rows)
 
 
+# ── Task 3 / Step 1-2：写回路径往返计数（RED：当前每要素多一次 execute）──────
+
+class _WbFeature:
+    """写回的 ORM 实体替身（只需 id / 可变 geometry）。"""
+
+    def __init__(self, fid):
+        self.id = fid
+        self.geometry = None
+
+
+class _WbRow:
+    """写回首查询的结果行：row[0]=实体，row._wkt / row._srid 为计算列。
+
+    新形状 `select(tbl, ST_AsText(tbl.geometry).label("_wkt"),
+    ST_SRID(tbl.geometry).label("_srid"))`；同时暴露 id/geometry 让旧 N+1
+    实现也能跑完（便于 RED 时清晰暴露 execute 次数，而非 AttributeError）。
+    """
+
+    def __init__(self, feat, wkt, srid=4326):
+        self.feat = feat
+        self._wkt = wkt
+        self._srid = srid
+
+    @property
+    def id(self):
+        return self.feat.id
+
+    @property
+    def geometry(self):
+        return self.feat.geometry
+
+    @geometry.setter
+    def geometry(self, value):
+        self.feat.geometry = value
+
+    def __getitem__(self, i):
+        return (self.feat, self._wkt, self._srid)[i]
+
+
+class _WbResult:
+    """同时支持新路径 .all() 与旧路径 .scalars()/.scalar()/.one()。"""
+
+    def __init__(self, rows):
+        self._rows = rows
+
+    def all(self):
+        return self._rows
+
+    def scalars(self):
+        return self
+
+    def scalar(self):
+        return self._rows[0]._wkt if self._rows else None
+
+    def one(self):
+        return (self._rows[0]._wkt, self._rows[0]._srid) if self._rows else (None, None)
+
+
+class _WbCountingDb:
+    """按三表轮换结果；记录 execute 次数与语句文本。"""
+
+    def __init__(self, batches):
+        self.batches = batches
+        self.calls = 0
+        self.statements: list[str] = []
+
+    async def execute(self, stmt, params=None):
+        self.statements.append(str(stmt))
+        idx = self.calls % TABLE_COUNT
+        self.calls += 1
+        return _WbResult(self.batches[idx])
+
+
+_BOWTIE = "POLYGON ((0 0, 2 2, 0 2, 2 0, 0 0))"
+
+
+class TestWritebackRoundtripCount:
+
+    async def test_transform_features_by_file_one_query_per_table(self):
+        from unittest.mock import AsyncMock, patch
+
+        from geoalchemy2 import WKTElement
+
+        from app.services.feature_store import transform_features_by_file
+
+        f00, f01 = _WbFeature("f00"), _WbFeature("f01")
+        f10, f11 = _WbFeature("f10"), _WbFeature("f11")
+        f20, f21 = _WbFeature("f20"), _WbFeature("f21")
+        db = _WbCountingDb([
+            [_WbRow(f00, "POINT (1 2)"), _WbRow(f01, None)],
+            [_WbRow(f10, "POLYGON EMPTY"), _WbRow(f11, "POINT (5 6)")],
+            [_WbRow(f20, "POINT (7 8)"), _WbRow(f21, "POINT (9 10)")],
+        ])
+
+        geojson_out = {"type": "Point", "coordinates": [2.0, 3.0]}
+        calls = iter([geojson_out, None, ValueError("boom"), geojson_out])
+
+        def fake_transform(geojson, src, dst, warnings=None):
+            r = next(calls)
+            if isinstance(r, Exception):
+                raise r
+            return r
+
+        with patch("app.services.transform_engine.resolve_transform_crs",
+                   new=AsyncMock(side_effect=[WGS, WGS])), \
+             patch("app.services.transform_engine.transform_geometry",
+                   side_effect=fake_transform):
+            out = await transform_features_by_file(
+                db, "sf", "ak", "EPSG:4326", "EPSG:4490", target_srid=4490)
+
+        # 6 要素 / 3 表 → 仅 3 次 execute；旧实现为 3 + 6 = 9 次
+        assert db.calls == TABLE_COUNT, (db.calls, db.statements)
+        assert out == {"transformed": 2, "total": 6, "failed": 2}
+        assert isinstance(f00.geometry, WKTElement) and f00.geometry.srid == 4490
+        assert isinstance(f21.geometry, WKTElement) and f21.geometry.srid == 4490
+        # NULL / 空 wkt 跳过；变换失败计 failed 且不写回
+        assert all(f.geometry is None for f in (f01, f10, f11, f20))
+        assert all("ST_AsText" in s for s in db.statements)
+        assert not any("ST_Transform" in s for s in db.statements)
+
+    async def test_repair_features_by_file_one_query_per_table(self):
+        from geoalchemy2 import WKTElement
+
+        from app.services.feature_store import repair_features_by_file
+
+        p00, p01 = _WbFeature("p00"), _WbFeature("p01")
+        p10, p11 = _WbFeature("p10"), _WbFeature("p11")
+        p20, p21 = _WbFeature("p20"), _WbFeature("p21")
+        db = _WbCountingDb([
+            [_WbRow(p00, "POINT (1 2)", 4326), _WbRow(p01, _BOWTIE, 4326)],
+            [_WbRow(p10, None, 4326), _WbRow(p11, _BOWTIE, 4326)],
+            [_WbRow(p20, "POINT (7 8)", 4326), _WbRow(p21, _BOWTIE, 4490)],
+        ])
+
+        out = await repair_features_by_file(db, "sf", "ak")
+
+        # 6 要素 / 3 表 → 仅 3 次 execute；旧实现为 3 + 6 = 9 次
+        assert db.calls == TABLE_COUNT, (db.calls, db.statements)
+        assert out == {"repaired": 3, "total": 6}
+        for fixed in (p01, p11, p21):
+            assert isinstance(fixed.geometry, WKTElement)
+        assert p01.geometry.srid == 4326   # 显式 srid
+        assert p11.geometry.srid == 4326   # srid or 4326 默认
+        assert p21.geometry.srid == 4490   # 逐行 SRID，不假设统一
+        # 有效几何 / NULL wkt → 跳过
+        assert all(f.geometry is None for f in (p00, p10, p20))
+        assert all("ST_AsText" in s and "ST_SRID" in s for s in db.statements)
+        assert not any("ST_Transform" in s for s in db.statements)
+
+
 # ── Step 5：真实 PostGIS 等价性裁决 ─────────────────────────────────────────
 
 class TestGeojsonWktEquivalence:

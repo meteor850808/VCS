@@ -405,18 +405,18 @@ async def transform_features_by_file(
     failed = 0
 
     for tbl in ALL_FEATURE_TABLES:
+        # N+1 → 每表 1 次：几何计算列下推进首条批量 SELECT，随实体行一起取回。
+        # target_srid 固定，无需 ST_SRID；原始 geometry 不做 ST_Transform。
         rows = await db.execute(
-            select(tbl).where(
-                tbl.stored_file_id == stored_file_id,
-            )
+            select(
+                tbl,
+                geo_func.ST_AsText(tbl.geometry).label("_wkt"),
+            ).where(tbl.stored_file_id == stored_file_id)
         )
-        features = rows.scalars().all()
-        for feat in features:
+        for row in rows.all():
+            feat = row[0]
+            wkt_str = row._wkt
             total += 1
-            wkt_row = await db.execute(
-                select(geo_func.ST_AsText(feat.geometry)).where(tbl.id == feat.id)
-            )
-            wkt_str = wkt_row.scalar()
             if not wkt_str:
                 continue
             geom = shp_wkt.loads(wkt_str)
@@ -453,22 +453,21 @@ async def repair_features_by_file(
     fixed = 0
 
     for tbl in ALL_FEATURE_TABLES:
+        # N+1 → 每表 1 次：ST_AsText / ST_SRID 随实体行一起取回。
+        # 几何列无 SRID typmod，必须逐行读 ST_SRID，不假设统一 SRID；
+        # 原始 geometry 不做 ST_Transform。
         rows = await db.execute(
-            select(tbl).where(
-                tbl.stored_file_id == stored_file_id,
-            )
+            select(
+                tbl,
+                geo_func.ST_AsText(tbl.geometry).label("_wkt"),
+                geo_func.ST_SRID(tbl.geometry).label("_srid"),
+            ).where(tbl.stored_file_id == stored_file_id)
         )
-        features = rows.scalars().all()
-        for feat in features:
+        for row in rows.all():
+            feat = row[0]
+            wkt_str = row._wkt
+            feat_srid = row._srid or 4326
             total += 1
-            wkt_row = await db.execute(
-                select(
-                    geo_func.ST_AsText(feat.geometry),
-                    geo_func.ST_SRID(feat.geometry),
-                ).where(tbl.id == feat.id)
-            )
-            row = wkt_row.one()
-            wkt_str, feat_srid = row[0], row[1] or 4326
             if not wkt_str:
                 continue
             geom = shp_wkt.loads(wkt_str)
