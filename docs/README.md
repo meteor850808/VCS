@@ -2,13 +2,14 @@
 
 > 项目基准线与当前状态请以 `../BASELINE.md`、`../CONTEXT.md` 为准。
 > 本文件仅做文档分类导航，不覆盖所有历史文件，历史文档统一归档于 `archive/`。
-> **最后核对**：2026-11-13（与 `docs/` 实际文件逐项比对；结构由 `tests/test_docs_index_links.py` 守卫）。
+> **最后核对**：2026-11-18（与 `docs/` 实际文件逐项比对；结构由 `tests/test_docs_index_links.py` 守卫）。
 > 本文件在 monorepo（`空间质检/docs/`）与 root 布局（`docs/`）中**内容相同、相对链接相同**，不需要端口时改写。
 
 ## 核心文档（根目录）
 
 | 文件 | 说明 |
 |---|---|
+| `revision_v2_25_2.md` | v2.25.2 修订记录（N+1 批量化 + 可测基准；无 API/表结构/评分口径变更，补丁版）——当前版本 |
 | `revision_v2_25_1.md` | v2.25.1 修订记录（归属列 `owner_id` 语义 + 迁移 0015–0018 对齐模型，补丁版；含 §10 遗留收敛、§11 文档体系整理） |
 | `revision_v2_25_0.md` | v2.25.0 修订记录（五维评分口径 v3：要素级派生） |
 | `revision_v2_24_0.md` | v2.24.0 修订记录（CI 双架构镜像构建发布、Docker 生产加固等） |
@@ -52,14 +53,21 @@
 | [`../deploy/README.md`](../deploy/README.md) | Windows 离线部署**运维手册**（交付/安装/排障/凭证），与上面的文件索引定位不同 |
 | [`docker_ops_manual_v2_24_0.md`](docker_ops_manual_v2_24_0.md) | Docker 部署·使用·调试操作手册（最全面的容器化运维指引） |
 
+## 性能基准（benchmarks/）
+
+| 文件 | 说明 |
+|---|---|
+| [`benchmarks/README.md`](benchmarks/README.md) | N+1 六场景基准脚本 `scripts/bench_n1.py` 的用法、隔离库 `vcs_bench`、`vcs_bench` 字段与前后对比方法 |
+| `benchmarks/2026-11-17-n1.json` | 1k 冒烟基准结果（六场景 median/runs，1k 规模） |
+
 ## 工程执行材料（superpowers/）
 
-`superpowers/plans/`（5 个）与 `superpowers/specs/`（4 个）为近期工程计划/设计文档，与当前实现直接相关的结论已收进对应 revision。
+`superpowers/plans/`（6 个）与 `superpowers/specs/`（5 个）为近期工程计划/设计文档，与当前实现直接相关的结论已收进对应 revision。
 
 | 目录 | 内容 |
 |---|---|
-| `superpowers/plans/` | 2026-08-27 MDB 支持 · 2026-09-11 CAD 导出 · 2026-10-09 离线部署 · 2026-10-13 Docker · 2026-11-10 评分优化 |
-| `superpowers/specs/` | 2026-09-11 CAD 导出 · 2026-10-09 离线部署 · 2026-10-13 Docker · 2026-11-10 评分优化 |
+| `superpowers/plans/` | 2026-08-27 MDB 支持 · 2026-09-11 CAD 导出 · 2026-10-09 离线部署 · 2026-10-13 Docker · 2026-11-10 评分优化 · 2026-11-17 perf-n1 |
+| `superpowers/specs/` | 2026-09-11 CAD 导出 · 2026-10-09 离线部署 · 2026-10-13 Docker · 2026-11-10 评分优化 · 2026-11-17 perf-n1 |
 
 ## 历史归档（archive/）
 
