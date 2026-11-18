@@ -3,11 +3,10 @@ name: Docker — 构建并推送镜像（amd64 + arm64）
 # 触发方式：
 #  1) 手动：Actions 页 → 本 workflow → Run workflow（可填 tag）
 #  2) 打 tag：git tag v2.24.0 && git push origin v2.24.0
-# 必需 Secrets（Settings → Secrets and variables → Actions）：
-#  DOCKERHUB_USERNAME  镜像仓库用户名/命名空间（如 meteor850808）
-#  DOCKERHUB_TOKEN     登录凭据（PAT / Robot Token）
+# 认证（ghcr.io）：使用 GitHub Actions 内置 GITHUB_TOKEN + packages: write，
+#  无需任何额外 Secret。namespace 自动取仓库 owner（meteor850808）。
 # 可选 Variables：
-#  DOCKERHUB_REGISTRY  镜像仓库地址，默认 docker.io；换成内网 Harbor 即可切换仓库
+#  DOCKERHUB_REGISTRY  镜像仓库地址，默认 ghcr.io；换成内网 Harbor 时需另行配置登录凭据
 #
 # 架构策略：使用 GitHub 原生 runner（公开仓库免费）——
 #   linux/amd64 → ubuntu-latest（x86_64）
@@ -28,6 +27,7 @@ jobs:
   build:
     permissions:
       contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -49,8 +49,8 @@ jobs:
         env:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
-          REGISTRY="${{ vars.DOCKERHUB_REGISTRY || 'docker.io' }}"
-          NS="${{ secrets.DOCKERHUB_USERNAME }}"
+          REGISTRY="${{ vars.DOCKERHUB_REGISTRY || 'ghcr.io' }}"
+          NS="${{ github.repository_owner }}"
           if [ -n "$INPUT_TAG" ]; then
             TAG="$INPUT_TAG"
           elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
@@ -72,8 +72,8 @@ jobs:
         uses: docker/login-action@v3
         with:
           registry: ${{ steps.meta.outputs.registry }}
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push (${{ matrix.runner.arch }})
         uses: docker/build-push-action@v6
@@ -94,14 +94,15 @@ jobs:
     needs: build
     permissions:
       contents: read
+      packages: write
     steps:
       - name: Resolve registry / namespace / tag
         id: meta
         env:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
-          REGISTRY="${{ vars.DOCKERHUB_REGISTRY || 'docker.io' }}"
-          NS="${{ secrets.DOCKERHUB_USERNAME }}"
+          REGISTRY="${{ vars.DOCKERHUB_REGISTRY || 'ghcr.io' }}"
+          NS="${{ github.repository_owner }}"
           if [ -n "$INPUT_TAG" ]; then
             TAG="$INPUT_TAG"
           elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
@@ -122,8 +123,8 @@ jobs:
         uses: docker/login-action@v3
         with:
           registry: ${{ steps.meta.outputs.registry }}
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Merge multi-arch manifests
         env:
