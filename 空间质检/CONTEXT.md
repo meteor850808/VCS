@@ -1,9 +1,9 @@
 # VCS 空间质检 — 项目压缩上下文
 
 > **详细基准线**：详见 `BASELINE.md`（包含完整的数据库表结构、API 端点、服务模块、目录结构等全量信息）。  
-> **版本**: v2.25.1  
-> **最后更新**: 2026-11-12  
-> **v2.25.1 要点**：归属列写入统一 `AuthContext.owner_id`（超管归属落 NULL），`app/` 静态守卫禁 `api_key.id`/`auth.id`；迁移 `0015`–`0018` 把迁移链、生产库与模型三方对齐（JSONB / 注释 / NOT NULL / 索引 / 约束 / 要素表 FK），两库 `alembic check` 真绿。
+> **版本**: v2.25.2  
+> **最后更新**: 2026-11-18  
+> **v2.25.2 要点**：N+1 批量化 + 基准（无 API / 表结构 / 评分口径变更）——几何计算列下推进批量查询，跨三分区表每表 1 条 SELECT，DB 往返与要素数无关；`load_file_features_geojson` / `transform_db_features` 两条只读路径与 `transform_features_by_file` / `repair_features_by_file` 两条写回路径全部批量化；`_get_transformer` 按 (源, 目标) CRS 缓存 pyproj Transformer；新增六场景基准 `scripts/bench_n1.py` + 隔离库 `vcs_bench`，结果入库 `docs/benchmarks/`。详见 `docs/revision_v2_25_2.md`。
 
 ### 🎯 核心定位
 **矢量数据质检微服务（Vector Conversion Service, VCS）** —— 集格式转换、坐标系变换、质量检查、空间数据存储于一体。

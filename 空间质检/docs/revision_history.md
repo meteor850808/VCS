@@ -1,8 +1,22 @@
 # VCS 空间质检 — 版本修订记录汇总
 
 > **维护规则**: 每次发版追加新版本段落，不修改旧段落。  
-> **最后更新**: 2026-11-17  
-> **当前版本**: v2.25.1
+> **最后更新**: 2026-11-18  
+> **当前版本**: v2.25.2
+
+---
+
+## v2.25.2 批 · N+1 批量化与可测基准 (2026-11-18)
+
+**变更**: 路线 B（规模化性能）垂直切片；详见 `docs/revision_v2_25_2.md`。**无 API 契约 / 表结构语义 / 评分口径变更**。
+- **批量几何读取**：`feature_store._iter_geometry_rows` / `_geojson_from_geometry_row` 共享批量 helper——跨三张要素分区表每表 1 条 SELECT，几何计算列（`ST_AsGeoJSON` / `ST_AsText`）下推进批量查询，DB 往返从「每要素 1 次」降为「每表 1 次」、与要素数无关；raw geometry 不加 `ST_Transform`（未知 SRID 的 `ST_AsGeoJSON` 在 PostGIS 3.6 报错），必要时 `ST_AsText` 回退
+- **只读 + 写回两条路径收敛**：`load_file_features_geojson`（导出）与 `transform_engine.transform_db_features`（变换）复用批量 helper；写回路径 `transform_features_by_file` / `repair_features_by_file` 同步批量化，返回 dict 键与旧实现一致，行为等价由 `tests/test_n1_batch.py` 钉死（空/NULL 几何、逐要素 SRID、GeoJSON 等价性）
+- **Transformer 缓存**：`transform_engine._get_transformer` 以 `@lru_cache(maxsize=16)` 按 (源, 目标) CRS 缓存 pyproj Transformer，`transform_geometry` 签名与行为不变
+- **六场景基准**：新增 `scripts/bench_n1.py`（insert / export / page / quality / transform / repair），独立 AsyncEngine + `validate_target_db` 强制隔离库 `vcs_bench`，每场景 3 次取中位数，结果 JSON 入库 `docs/benchmarks/YYYY-MM-DD-n1.json`；1k 冒烟 `docs/benchmarks/2026-11-17-n1.json`（transform 0.0499s / export 0.0165s / repair 0.0234s），用法见 `docs/benchmarks/README.md`
+- **裁决**：`transform` 基准场景用只读 `transform_db_features`（`transform_features_by_file` 无生产调用者，CRS 解析移出计时循环），非遗漏
+- **验收**：全量 **1915 passed / 9 skipped / 1 failed**；唯一 failed `test_submit_conversion` 为 Redis 未启动的既有环境缺口（启动 Redis 后单跑 1 passed，见 v2.22.0 条），与 N+1 无关；ADR-0002 守卫 **31 passed**，`app/services/` 全目录 `.commit()` 0 命中
+- **终审**：整分支 Ready to merge = Yes，无 Critical / Important，9 项 deferred-minor 均 safely deferrable
+- **发版收尾**：此前 Task 5 把设计 AC7「版本号不变，随下次发版 bump」窄化为「本次不 bump + 不做 BASELINE 完整清单」，本版一并修正——补齐 BASELINE §2/§10/§13 与 docs 索引，正式 bump 六个版本位点（v2.25.1 → v2.25.2）、新建 `docs/revision_v2_25_2.md`
 
 ---
 
