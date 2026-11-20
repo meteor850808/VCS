@@ -158,7 +158,13 @@ services:
     <<: *app-common
     image: ${REGISTRY:-docker.io}/${NAMESPACE:?请设置 NAMESPACE（镜像命名空间）}/vcs-flower:${TAG:-2.24.0}
     secrets:
-      - flower_basic_auth            # 覆盖 app-common 的 secrets（Flower 仅需认证）
+      - postgres_password
+      - admin_init_key               # app.config 启动校验必需；缺失会导致 Flower 反复重启
+      - flower_basic_auth
+    # 已发布镜像的 Dockerfile 写死了 --broker_api=redis://...，新版 Flower 不接受该 scheme。
+    # 这里覆盖 command 去掉该参数（Redis broker 由 CELERY_BROKER_URL 提供）。
+    # $$ 是 compose 转义，传入容器后由 shell 展开为 entrypoint 导出的 FLOWER_BASIC_AUTH。
+    command: ["sh", "-c", "exec celery -A app.workers.celery_app.celery_app flower --port=5555 --broker=redis://redis:6379/0 --basic-auth=$$FLOWER_BASIC_AUTH"]
     depends_on:
       - redis
 

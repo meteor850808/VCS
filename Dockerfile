@@ -74,6 +74,8 @@ FROM base AS beat
 CMD ["celery", "-A", "app.workers.celery_app.celery_app", "beat", "--loglevel=info"]
 
 # ── Flower 监控（shell 形式以展开 $FLOWER_BASIC_AUTH）──────────────────────────
+# --broker_api 仅适用于 RabbitMQ 管理 API；新版 Flower 只接受 http/https，
+# 传 redis:// 会导致启动即退出。Redis broker 由 CELERY_BROKER_URL 提供，无需该参数。
 FROM base AS flower
 EXPOSE 5555
-CMD ["sh", "-c", "celery -A app.workers.celery_app.celery_app flower --port=5555 --broker_api=redis://redis:6379/0 --basic-auth=$FLOWER_BASIC_AUTH"]
+CMD ["sh", "-c", "exec celery -A app.workers.celery_app.celery_app flower --port=5555 --basic-auth=$FLOWER_BASIC_AUTH"]
