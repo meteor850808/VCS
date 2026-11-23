@@ -1,6 +1,7 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
+> **最后更新**: 2026-11-23 · **v2.25.3 补丁发版（部署/运维修复）**：① CI `docker-publish.yml` 镜像仓库切换为 ghcr.io 并用 `GITHUB_TOKEN` 认证（commit `c935dd9`）；② 修复 Flower 容器启动即退出——compose 补齐 `admin_init_key` / `postgres_password` secrets 并加 `command` 覆盖，Dockerfile 移除新版 Flower 拒绝的 `--broker_api=redis://` 参数并加 `exec`（commit `8a73b29`）。无 API / 表结构 / 评分口径变更；详见 `docs/revision_v2_25_3.md`。
 > **最后更新**: 2026-11-18 · **v2.25.2 正式发版（N+1 批量化 + 基准）**：补齐 BASELINE §2/§10/§13 与 docs 索引清单，正式 bump 六个版本位点（v2.25.1 → v2.25.2）并新建 `docs/revision_v2_25_2.md`。本版无 API / 表结构 / 评分口径变更；变更内容与验收见下方 2026-11-17 条与 `docs/revision_v2_25_2.md`。
 > **最后更新**: 2026-11-17 · **N+1 批量化 + 基准（无 API/表结构/评分口径变更；本次随 v2.25.2 发版，版本号已 bump）**：① `feature_store._iter_geometry_rows` / `_geojson_from_geometry_row` 共享批量几何读取 helper——跨三分区表每表 1 条 SELECT，几何计算列（`ST_AsGeoJSON` / `ST_AsText`）下推进批量查询，DB 往返从「每要素 1 次」降为「每表 1 次」、与要素数无关；`load_file_features_geojson`（导出）与 `transform_db_features`（变换）两条只读路径收敛复用，`transform_features_by_file` / `repair_features_by_file` 两条写回路径同步批量化消除 N+1（§5.2）。② `transform_engine._get_transformer` 以 `@lru_cache(maxsize=16)` 按 (源 CRS, 目标 CRS) 字符串缓存 pyproj Transformer，避免逐要素重复构造，`transform_geometry` 签名与行为不变（§5.2）。③ 新增 `scripts/bench_n1.py` 六场景基准脚本，`vcs_bench` 隔离库，结果以 JSON 入库 `docs/benchmarks/YYYY-MM-DD-n1.json`（§6、`docs/benchmarks/README.md`）。
 > **最后更新**: 2026-11-13 · **文档体系整理 + 静态守卫精度（无功能变更）**：① `BASELINE` §2 目录树、§10 docs 体系（重写为 2026-11-13 复核版）、§15 发版清单（`deploy_windows.bat` 标退役）与顶部历史累计串的陈旧项收敛；② `docs/README.md` 补齐索引、`docs/revision_history.md` 追加收敛条目、`CLAUDE.md` §2/§3/§4 同步；③ 静态守卫 `TestNoVirtualKeyIdWrites` 由子串匹配改为 AST 扫描，`oauth.id` 误报与 `auth .id` / `Auth.id` / 跨行属性链 / `getattr(auth,"id")` 漏拦全部归零；④ 新增 2 条 docs 结构守卫。**版本号仍 v2.25.1**。详见 `docs/revision_v2_25_1.md` §11。
@@ -1104,7 +1105,8 @@ docs/
 ├── revision_v2_24_0.md      # v2.24.0 Docker 生产加固 + CI 双架构镜像构建发布
 ├── revision_v2_25_0.md      # v2.25.0 五维评分口径 v3（要素级派生）
 ├── revision_v2_25_1.md      # v2.25.1 归属列 `owner_id` 语义 + 迁移 0015–0018
-├── revision_v2_25_2.md      # v2.25.2 N+1 批量化 + 可测基准（当前版本）
+├── revision_v2_25_2.md      # v2.25.2 N+1 批量化 + 可测基准
+├── revision_v2_25_3.md      # v2.25.3 部署/运维修复（CI 切 ghcr.io + Flower 启动修复；当前版本）
 ├── benchmarks/              # N+1 六场景基准结果（README.md + 2026-11-17-n1.json，1k 冒烟）
 ├── review_v2.16.0.md        # v2.16.0 审查报告
 ├── qc_redesign_v5.html      # 最终质检页设计原型（v2.6 实现依据）
@@ -1617,12 +1619,12 @@ DEBUG: "true"
 
 ### 当前版本
 
-- **app/main.py**: 2.25.2
-- **CONTEXT.md**: v2.25.2
-- **deploy_linux.sh**: v2.25.2
+- **app/main.py**: 2.25.3
+- **CONTEXT.md**: v2.25.3
+- **deploy_linux.sh**: v2.25.3
 - **deploy_windows.bat**: 退役（无版本标题；薄封装转调 `deploy\deploy_offline.bat`，离线部署入口见 `deploy/deploy_offline.bat`）
-- **restart.bat**: v2.25.2（标题版本号）
-- **docs/revision_v2_25_2.md**: 本版修订记录（新建）
+- **restart.bat**: v2.25.3（标题版本号）
+- **docs/revision_v2_25_3.md**: 本版修订记录（新建）
 
 ### 版本追踪位置
 

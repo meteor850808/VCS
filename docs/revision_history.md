@@ -1,10 +1,16 @@
 # VCS 空间质检 — 版本修订记录汇总
 
 > **维护规则**: 每次发版追加新版本段落，不修改旧段落。  
-> **最后更新**: 2026-11-18  
-> **当前版本**: v2.25.2
+> **最后更新**: 2026-11-23  
+> **当前版本**: v2.25.3
 
 ---
+
+## v2.25.3 批 · 部署/运维修复 (2026-11-23)
+
+**变更**: 补丁版，详见 `docs/revision_v2_25_3.md`。**无 API 契约 / 表结构语义 / 评分口径变更**。
+- **CI 仓库切换**：`docker-publish.yml` 改用 ghcr.io + GITHUB_TOKEN 认证，发布 2.25.3 双架构镜像（commit `c935dd9`）。
+- **Flower 启动修复**：compose 补齐 `admin_init_key` / `postgres_password` secrets + `command` 覆盖（兼容已发布镜像）；Dockerfile 移除新版 Flower 拒绝的 `--broker_api=redis://` 并加 `exec`（commit `8a73b29`）。源 compose 实测 Flower 稳定 Up、无认证 401 / 带认证 200。
 
 ## v2.25.2 批 · N+1 批量化与可测基准 (2026-11-18)
 

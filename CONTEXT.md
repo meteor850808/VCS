@@ -1,9 +1,9 @@
 # VCS 空间质检 — 项目压缩上下文
 
 > **详细基准线**：详见 `BASELINE.md`（包含完整的数据库表结构、API 端点、服务模块、目录结构等全量信息）。  
-> **版本**: v2.25.2  
-> **最后更新**: 2026-11-18  
-> **v2.25.2 要点**：N+1 批量化 + 基准（无 API / 表结构 / 评分口径变更）——几何计算列下推进批量查询，跨三分区表每表 1 条 SELECT，DB 往返与要素数无关；`load_file_features_geojson` / `transform_db_features` 两条只读路径与 `transform_features_by_file` / `repair_features_by_file` 两条写回路径全部批量化；`_get_transformer` 按 (源, 目标) CRS 缓存 pyproj Transformer；新增六场景基准 `scripts/bench_n1.py` + 隔离库 `vcs_bench`，结果入库 `docs/benchmarks/`。详见 `docs/revision_v2_25_2.md`。
+> **版本**: v2.25.3  
+> **最后更新**: 2026-11-23  
+> **v2.25.3 要点**：部署/运维补丁（无 API / 表结构 / 评分口径变更）——CI `docker-publish.yml` 镜像仓库切换为 ghcr.io 并使用 GITHUB_TOKEN 认证，发布 2.25.3 双架构镜像；修复 Flower 容器启动即退出（compose 补齐 `admin_init_key` / `postgres_password` secrets 并加 `command` 覆盖，Dockerfile 移除新版 Flower 拒绝的 `--broker_api=redis://`）。详见 `docs/revision_v2_25_3.md`。上一版 v2.25.2（N+1 批量化 + 基准）见 `docs/revision_v2_25_2.md`。
 
 ### 🎯 核心定位
 **矢量数据质检微服务（Vector Conversion Service, VCS）** —— 集格式转换、坐标系变换、质量检查、空间数据存储于一体。
