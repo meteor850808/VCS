@@ -16,6 +16,7 @@
 | `revision_v2_21_0.md` | v2.21.0 报告→预览定位联动（方案 A） |
 | `revision_v2_20_0.md` | v2.20.0 架构收敛批次（C7/C2/C3/C1/C4 评估） |
 | `revision_v2_19_6.md` ~ `revision_v2_19_0.md` | 数据导出与混合几何分组、依赖补全、真实数据导出根因修复、MDB/FGDB 导出等 |
+| `coordinate-transform-implementation.md` | 坐标转换系统技术方案（背景问题、总体架构、选型论证、详细设计、接口/数据/安全设计、测试验收、风险演进） |
 | `revision_history.md` | 历史修订总览（通用汇总） |
 | `docker_ops_manual_v2_24_0.md` | Docker 部署·使用·调试操作手册（架构、三路径镜像获取、配置、三种部署模式、运维、排障、备份恢复、升级回滚、安全） |
 | `review_v2.16.0.md` | v2.16.0 代码评审报告 |
