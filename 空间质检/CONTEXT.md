@@ -2,8 +2,9 @@
 
 > **详细基准线**：详见 `BASELINE.md`（包含完整的数据库表结构、API 端点、服务模块、目录结构等全量信息）。  
 > **版本**: v2.24.0  
-> **最后更新**: 2026-10-13  
-> **v2.24.0 要点**：Docker 生产加固（Nginx 反代/自签 TLS、Docker secrets、entrypoint 派生连接串、LibreDWG+mdbtools Linux 适配、Flower/Beat 修复、Makefile 发布脚本）。
+> **最后更新**: 2026-12-14  
+> **v2.24.0 要点**：Docker 生产加固（Nginx 反代/自签 TLS、Docker secrets、entrypoint 派生连接串、LibreDWG+mdbtools Linux 适配、Flower/Beat 修复、Makefile 发布脚本）。  
+> **近期状态**：2026-10-19 仓库整洁化（文档归并 + 第三方二进制跟踪策略统一）；v2.25.0「质检评分口径 v3」已完成设计/计划（`docs/superpowers/specs|plans/2026-11-10-quality-scoring-optimization*.md`）但**代码未落地**（无 0014 迁移，`quality_reports` 五维列仍为 NOT NULL），版本号及一切代码仍为 **v2.24.0**。
 
 ### 🎯 核心定位
 **矢量数据质检微服务（Vector Conversion Service, VCS）** —— 集格式转换、坐标系变换、质量检查、空间数据存储于一体。

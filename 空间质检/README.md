@@ -100,10 +100,10 @@ DWG 转换与 MDB **读取**在 Linux 可用；MDB **导出**依赖 Windows（AD
 │                         │  │                              │
 │  app/                    │  │  app/workers/                │
 │  ├── main.py            │  │  ├── tasks.py                │
-│  ├── api/v1/ (8 路由)   │  │  ├── batch_tasks.py          │
-│  ├── services/ (15+)    │  │  ├── celery_app.py           │
-│  ├── models/ (10 ORM)   │  │  └── beat_schedule.py        │
-│  ├── schemas/ (9 模块)  │  │                              │
+│  ├── api/v1/ (13 路由)  │  │  ├── batch_tasks.py          │
+│  ├── services/ (28)     │  │  ├── celery_app.py           │
+│  ├── models/ (32 模型)  │  │  └── beat_schedule.py        │
+│  ├── schemas/ (13 模块) │  │                              │
 │  ├── core/ (安全/缓存)   │  └──────────────────────────────┘
 │  └── workers/            │
 └──────┬──────────┬───────┘
@@ -477,7 +477,9 @@ curl -X POST -H "X-API-Key: vcs_xxx" http://127.0.0.1:45679/api/v1/quality-rules
 
 ---
 
-## 全量 API 端点矩阵
+## 常用 API 端点（节选）
+
+> 后端共 **149** 个端点（148 HTTP + 1 WebSocket，装饰器静态计数），**完整清单以 `BASELINE.md` §4 为准**。下表仅列高频/代表性端点。
 
 | 模块 | 方法 | 路径 | 说明 | 鉴权 |
 |------|------|------|------|------|
@@ -487,8 +489,9 @@ curl -X POST -H "X-API-Key: vcs_xxx" http://127.0.0.1:45679/api/v1/quality-rules
 | 转换 | GET | `/api/v1/jobs` | 任务列表 | X-API-Key |
 | 转换 | GET | `/api/v1/jobs/{id}` | 任务详情 | X-API-Key |
 | 转换 | DELETE | `/api/v1/jobs/{id}` | 取消任务 | X-API-Key |
+| 转换 | POST | `/api/v1/jobs/delete` | 批量硬删除任务（仅终态，v2.14） | X-API-Key |
 | 转换 | POST | `/api/v1/detect` | 格式预检 | X-API-Key |
-| 批量 | POST | `/api/v1/batch` | 批量转换 | X-API-Key |
+| 批量 | POST | `/api/v1/batch/convert` | 批量转换 | X-API-Key |
 | 批量 | GET | `/api/v1/batch` | 批量列表 | X-API-Key |
 | 批量 | GET | `/api/v1/batch/{id}` | 批量详情 | X-API-Key |
 | 批量 | GET | `/api/v1/batch/{id}/jobs` | 子任务列表 | X-API-Key |
@@ -499,11 +502,22 @@ curl -X POST -H "X-API-Key: vcs_xxx" http://127.0.0.1:45679/api/v1/quality-rules
 | 质检 | GET | `/api/v1/quality/{id}/html` | HTML 报告 | X-API-Key |
 | 质检 | GET | `/api/v1/quality/{id}/json` | JSON 报告 | X-API-Key |
 | 质检 | GET | `/api/v1/quality/{id}/export` | 导出违规 | X-API-Key |
+| 质检 | DELETE | `/api/v1/quality/{id}` | 删除单份报告 | X-API-Key |
+| 质检 | POST | `/api/v1/quality/batch-delete` | 批量删除报告 | X-API-Key |
+| 质检 | POST | `/api/v1/quality/delete-all` | 清空权限范围内全部报告 | X-API-Key |
 | 规则 | GET | `/api/v1/quality-rules` | 规则列表 | X-API-Key |
 | 规则 | POST | `/api/v1/quality-rules` | 创建规则 | X-API-Key |
 | 规则 | PUT | `/api/v1/quality-rules/{rule_id}` | 更新规则 | X-API-Key |
 | 规则 | DELETE | `/api/v1/quality-rules/{rule_id}` | 删除规则 | X-API-Key |
 | 规则 | POST | `/api/v1/quality-rules/generate/{standard_id}` | 从标准生成规则 | X-API-Key |
+| 方案 | GET | `/api/v1/quality-plans` | 质检方案列表 | X-API-Key |
+| 方案 | POST | `/api/v1/quality-plans` | 创建/保存质检方案 | X-API-Key |
+| 方案 | PUT | `/api/v1/quality-plans/{plan_id}` | 更新方案 | X-API-Key |
+| 方案 | DELETE | `/api/v1/quality-plans/{plan_id}` | 删除方案 | X-API-Key |
+| CAD | GET | `/api/v1/cad/{file_id}/info` | CAD 文件元数据（未缓存 421） | X-API-Key |
+| CAD | GET | `/api/v1/cad/{file_id}/layers` | CAD 图层清单 | X-API-Key |
+| CAD | GET | `/api/v1/cad/{file_id}/entities` | CAD 实体分页 | X-API-Key |
+| CAD | GET | `/api/v1/cad/{file_id}/preview` | CAD 预览图（svg/png） | X-API-Key |
 | 数据 | POST | `/api/v1/data/upload` | 上传文件 | X-API-Key |
 | 数据 | GET | `/api/v1/data` | 文件列表 | X-API-Key |
 | 数据 | GET | `/api/v1/data/stats` | 存储统计 | X-API-Key |
@@ -513,6 +527,7 @@ curl -X POST -H "X-API-Key: vcs_xxx" http://127.0.0.1:45679/api/v1/quality-rules
 | 数据 | DELETE | `/api/v1/data/{id}` | 删除文件 | X-API-Key |
 | 数据 | POST | `/api/v1/data/batch-delete` | 批量删除 | X-API-Key |
 | 数据 | POST | `/api/v1/data/{id}/quality-check` | 文件原地质检 | X-API-Key |
+| 空间 | GET | `/api/v1/spatial/crs/catalog` | 坐标系目录（常用中国 CRS + 自定义 SRID） | X-API-Key |
 | 空间 | POST | `/api/v1/spatial/{id}/transform` | 坐标变换 | X-API-Key |
 | 空间 | POST | `/api/v1/spatial/{id}/repair` | 几何修复 | X-API-Key |
 | 标准 | POST | `/api/v1/data-standards/import` | 导入标准 | X-API-Key |
@@ -560,6 +575,8 @@ curl -X POST -H "X-API-Key: vcs_xxx" http://127.0.0.1:45679/api/v1/quality-rules
 | 标准v2 | GET | `/api/v1/data-standards-v2/template/{json,excel,csv}` | 下载导入模板 | X-API-Key |
 | 标准v2 | POST | `/api/v1/data-standards-v2/{standard_id}/export` | 导出标准 | X-API-Key |
 | 标准v2 | POST | `/api/v1/data-standards-v2/{standard_id}/auto-create-table` | 按文件结构自动建表 | X-API-Key |
+| 标准v2 | GET | `/api/v1/data-standards-v2/{standard_id}/graph` | 知识图谱纯视图摘要（v2.22.3） | X-API-Key |
+| 标准v2 | GET | `/api/v1/data-standards-v2/{standard_id}/graph/nodes/{node_id}` | 图谱节点展开明细（表→字段 / 字典→条目） | X-API-Key |
 | 管理 | POST | `/api/v1/admin/apikeys` | 创建 Key | Admin |
 | 管理 | GET | `/api/v1/admin/apikeys` | Key 列表 | Admin |
 | 管理 | DELETE | `/api/v1/admin/apikeys/{id}` | 吊销 Key（软删除） | Admin |
@@ -579,6 +596,8 @@ curl -X POST -H "X-API-Key: vcs_xxx" http://127.0.0.1:45679/api/v1/quality-rules
 | 源数据 | POST | `/api/v1/field-dict-links` | 字段字典关联 | X-API-Key |
 | WS | WS | `/api/v1/ws/progress` | 实时进度 | 握手鉴权 |
 
+> 表中为高频端点节选：**数据**（19）、**标准 v2**（56）、**源数据**（13）等模块的完整端点见 `BASELINE.md` §4.6/§4.8/§4.10。
+
 ---
 
 ## 项目结构
@@ -586,97 +605,41 @@ curl -X POST -H "X-API-Key: vcs_xxx" http://127.0.0.1:45679/api/v1/quality-rules
 ```
 空间API服务/
 ├── app/
-│   ├── main.py                     FastAPI 入口（生命周期/CORS/路由）
+│   ├── main.py                     FastAPI 入口（生命周期/CORS/路由；version 字段）
 │   ├── config.py                   pydantic-settings 配置
-│   ├── core/
-│   │   ├── security.py             API Key SHA-256 生成/验证
-│   │   ├── deps.py                 鉴权依赖注入（O(1) 哈希查询）
-│   │   ├── constants.py            全局常量（OUTPUT_SUFFIX_MAP / CRITICAL_FIELDS）
-│   │   ├── rate_limit.py           slowapi 令牌桶限流
-│   │   ├── cache.py                Redis 缓存装饰器
-│   │   ├── file_utils.py           文件名安全验证
-│   │   ├── db_utils.py             数据标准字段加载
-│   │   ├── logging_setup.py        structlog 结构化日志
-│   │   └── trace_middleware.py     请求追踪（trace_id）
+│   ├── core/                       (12) 鉴权/安全/缓存/限流/日志/追踪/清理杂项
 │   ├── db/session.py               异步 SQLAlchemy 会话管理
-│   ├── models/
-│   │   ├── api_key.py              API Key（SHA-256 哈希 + is_active 软删除）
-│   │   ├── conversion_job.py       转换任务（含进度/脚本/修复统计）
-│   │   ├── batch_job.py            批量任务
-│   │   ├── quality_report.py        质检报告（含 topology_violations JSON）
-│   │   ├── quality_rule.py          质检规则（支持 7 种规则类型）
-│   │   ├── quality_rule_result.py   规则执行结果 + 违规明细
-│   │   ├── quality_daily_snapshot.py每日质量快照（趋势分析）
-│   │   ├── stored_file.py           存储文件（BYTEA）
-│   │   ├── spatial_feature.py       空间要素分表（point/line/polygon + GIST）
-│   │   ├── data_standard.py         数据标准（Standard → Sheet → Field 三表）
-│   │   └── __init__.py              模型统一导出
-│   ├── schemas/                    9 个 Pydantic 模型模块
-│   ├── api/v1/
+│   ├── models/                     (22 文件 → 32 模型类，31 张应用表)
+│   │   ├── api_key.py / key_group.py
+│   │   ├── conversion_job.py / batch_job.py
+│   │   ├── data_standard.py / standard_{layer_group,table,field,dictionary}.py
+│   │   ├── standard_field_dict_link.py / standard_layer_group_table_link.py
+│   │   ├── dictionary_item.py / source_data.py
+│   │   ├── quality_{report,rule,rule_result,plan,daily_snapshot}.py
+│   │   ├── stored_file.py / stored_file_layer.py / spatial_feature.py
+│   │   └── transform_result.py
+│   ├── schemas/                    (13) Pydantic 请求/响应模型
+│   ├── api/v1/                     (13 路由模块)
 │   │   ├── router.py               路由聚合
-│   │   ├── convert.py              格式转换/任务管理/格式检测
-│   │   ├── admin.py                API Key 管理
-│   │   ├── batch.py                批量转换
-│   │   ├── quality.py              质量检查/报告/违规导出
-│   │   ├── quality_rules.py        质检规则管理 CRUD + 自动生成
-│   │   ├── data.py                 文件上传/管理/空间要素查询
-│   │   ├── data_standards.py       数据标准导入/管理
-│   │   ├── spatial.py              坐标转换/几何修复
-│   │   └── ws.py                   WebSocket 实时进度
-│   ├── services/                   18+ 业务服务
-│   │   └── quality/                质检子包（models.py / reporter.py / rule_generator.py / rule_engine.py）
-│   ├── frontend/
-│   │   ├── index.html              SPA 主页（6 页一体化工作台）
-│   │   └── test.html               API 全功能测试台
-│   └── workers/
-│       ├── celery_app.py           Celery 应用实例
-│       ├── tasks.py                转换主任务（6 步骤流水线）
-│       ├── batch_tasks.py          批量协调任务
-│       └── beat_schedule.py        定时清理/指标快照
-├── alembic/                        数据库迁移（env.py + 2 个迁移版本）
-├── scripts/
-│   ├── init_db.py                  初始化数据库 + 创建首个 API Key
-│   └── restart.sh / restart.bat    一键重启脚本
-├── tests/
-│   └── test_api.py                 38 个测试用例
-├── static/templates/
-│   └── data_standard_template.xlsx  数据标准导入模板
-├── requirements.txt
-├── docker-compose.yml
-├── Dockerfile
-└── .github/workflows/ci.yml        CI 流水线
-│   ├── services/
-│   │   ├── format_detection.py      Magic bytes + 扩展名 + 编码 + CRS 检测
-│   │   ├── quality_checker.py       字段完整性 + 关键字段 + 约束检查 + 评分
-│   │   ├── topology_checker.py      6 种拓扑规则（重叠/间隙/自交/重复/碎面/未闭合）
-│   │   ├── spatial_loader.py       矢量文件读取 + PostGIS 入库
-│   │   ├── archive_extractor.py    压缩包解压 + GDB 检测 + 路径遍历防护
-│   │   ├── data_standard_parser.py  Excel 标准解析（中英双语表头）
-│   │   ├── quality_exporter.py      违规导出（GeoJSON / Excel）
-│   │   ├── crs_transform.py         CRS 解析 + pyproj 坐标变换
-│   │   ├── geometry_repair.py       Shapely 几何修复（buffer(0) + make_valid）
-│   │   ├── attribute_processing.py  属性读写 + 编码检测 + 字段过滤
-│   │   ├── script_generation.py     ogr2ogr / Fiona 脚本生成 + 沙箱执行
-│   │   └── progress_tracker.py      Redis Pub/Sub 进度推送
-│   ├── workers/
-│   │   ├── celery_app.py            Celery 实例
-│   │   ├── tasks.py                 转换任务定义（5 步流水线）
-│   │   └── batch_tasks.py           批量任务编排
-│   └── frontend/                    前端 SPA
-│       ├── index.html               主应用（~2200 行，6 页 SPA）
-│       └── test.html                全功能 API 测试台（~1260 行，22 项测试）
-├── scripts/
-│   ├── init_db.py                   数据库初始化（建表 + 种子数据）
-│   ├── start_redis.bat              Windows 启动 Redis 脚本
-│   ├── frontend_redesign.py         前端重构脚本
-│   ├── restore_standards.py         前端功能恢复脚本
-│   └── *.py                         其他迁移/修复脚本
-├── alembic/                         数据库迁移
-├── tests/test_api.py                pytest 测试套件
-├── docker-compose.yml               全栈编排（6 服务）
-├── Dockerfile                       多阶段构建
-├── requirements.txt                 依赖清单
-└── .env.example                     环境变量模板
+│   │   ├── convert.py / admin.py / batch.py / spatial.py
+│   │   ├── quality.py / quality_rules.py / quality_plans.py
+│   │   ├── data.py / data_standards.py / source_data.py / ws.py
+│   │   ├── cad/                    CAD 检查（info/layers/entities/preview）
+│   │   └── data_standard_v2/       数据标准 v2 包（11 子模块，含 graph.py）
+│   ├── services/                   (28) 业务服务 + quality/ 子包（5）
+│   ├── frontend/                   SPA（index.html / app.js / test.html / vendor/）
+│   └── workers/                    Celery（celery_app / tasks / batch_tasks / beat_schedule）
+├── alembic/versions/               数据库迁移（最新 0013_cad_enhancement，共 13 个）
+├── scripts/                        (20) 初始化/迁移/修复/冒烟/变异测试等
+├── tests/                          88 个 test_*.py + fixtures/ + e2e/ + integration/
+├── deploy/                         Windows 离线一键部署子系统（v2.23）
+├── docker/                         Dockerfile/compose/nginx/entrypoint（v2.24 生产加固）
+├── docs/                           BASELINE/设计文档/ADR/revision/archive
+├── tools/libredwg/                 DWG 转换二进制（不入库，见 tools/README.md）
+├── requirements.txt / requirements-linux.txt
+├── docker-compose.yml / docker-compose.prod.yml
+├── Makefile / deploy_linux.sh / restart.bat
+└── .env.example
 ```
 
 ---
@@ -705,7 +668,7 @@ curl -X POST -H "X-API-Key: vcs_xxx" http://127.0.0.1:45679/api/v1/quality-rules
 - 支持格式：GeoJSON, SHP, GPKG, KML, KMZ, DXF, GML, GDB, GeoTIFF, MDB, CSV
 - 压缩包自动解压（ZIP, TAR, TGZ），GDB/MDB 自动转为 GeoJSON 图层
 - MDB (ESRI Personal Geodatabase) 支持：通过 pyodbc + MS Access Driver 读取，提取空间表并转为 GeoJSON features 入库
-- 文件入库到 PostgreSQL BYTEA，空间要素展开到 PostGIS `spatial_features` 表
+- 文件入库到 PostgreSQL BYTEA，空间要素展开到 PostGIS 分区表 `point_features` / `line_features` / `polygon_features`
 - 路径遍历防护、文件类型白名单、大小限制
 
 ### 质量检查
@@ -714,7 +677,7 @@ curl -X POST -H "X-API-Key: vcs_xxx" http://127.0.0.1:45679/api/v1/quality-rules
 - **数据标准约束**：与导入的 Excel 标准对比字段类型、长度、可空性、枚举值
 - **规则引擎**：从数据标准自动生成质检规则（NOT_NULL / VALUE_IN_SET / TYPE_MATCH / LENGTH_LIMIT），支持手动创建/编辑/启用/禁用
 - **规则管理 API**：完备的规则 CRUD（创建/查询/更新/删除）+ 一键从标准自动生成
-- **五维评分模型**：完整性(0.25) + 准确性(0.25) + 一致性(0.20) + 唯一性(0.15) + 及时性(0.15)
+- **五维评分模型**：完整性(0.25) + 准确性(0.25) + 一致性(0.20) + 唯一性(0.15) + 拓扑(0.15)
 - **属性检查**（v2.4+，9 项，标准驱动）：必要图层/要素类型/属性结构/字段必填/值域控制/字段唯一/图层非空/小数位/长度限制
 - **拓扑检查**（v2.4+，13 项 T01-T13）：空几何/自相交/极大面/极小面/微短线/面重叠/点重叠/线重叠/面裂隙/线连通/不规则面/环方向/多部件（8 项可调阈值）
 - **纯拓扑检查**（v2.6+）：不选标准也可执行质检（仅拓扑检查，`attr_summary` 返回零值）
@@ -777,7 +740,10 @@ curl -X POST -H "X-API-Key: vcs_xxx" http://127.0.0.1:45679/api/v1/quality-rules
 | `quality_violations` | 违规明细（每条违规溯源至具体要素） |
 | `quality_daily_snapshots` | 每日质量快照（趋势分析用） |
 | `stored_files` | 上传文件（BYTEA 存储，含 data_type/geometry_type/standard 关联字段） |
-| `spatial_features` | 空间要素（PostGIS Geometry 列，GIST 索引） |
+| `point_features` / `line_features` / `polygon_features` | 空间要素分区表（PostGIS Geometry 列，GIST 索引） |
+| `stored_file_layers` | 文件-图层聚合（每层 P/L/G 计数，v2.10.5） |
+| `transform_results` | 坐标转换结果（v2.11，非原地修改） |
+| `quality_plans` | 质检方案（保存/加载检查配置，v2.10） |
 | `data_standards` | 数据标准定义（v2.x 重构） |
 | `standard_layer_groups` | 标准层组（v2.2） |
 | `standard_tables` | 标准表（v2.2） |
@@ -804,10 +770,22 @@ pytest tests/ -v
 
 ## 版本与优化记录
 
-**当前版本**: 2.12.0 — MDB (ESRI Personal Geodatabase) 支持
+> 下表为**重点版本摘要**；逐版本完整明细见 [`docs/revision_history.md`](docs/revision_history.md) 与 `docs/revision_vX_Y.md`。
+
+**当前版本**: 2.24.0 — Docker 生产加固（内网 Linux 单机可交付）
 
 | 版本 | 日期 | 变更 |
 |------|------|------|
+| **2.24.0** | **2026-10-13** | **Docker 生产加固：Nginx 反代 + 自签 TLS、Docker secrets、entrypoint 派生连接串、镜像内构建 LibreDWG + mdbtools（Linux DWG/MDB 可用）、Flower/Beat 修复、CI 双架构镜像构建发布 + Makefile 发布脚本** |
+| **2.23.0** | **2026-10-09** | **Windows 离线一键部署子系统 `deploy/`：联网机构建离线资源包（manifest SHA-256）+ 目标机十二阶段安装（PG 15.15 / PostGIS 3.6.1 / Redis / venv / 迁移 / 凭证落盘）** |
+| **2.22.0–2.22.3** | 2026-09-22~29 | data.py 纯函数收口 + 孤儿模块清除 + pytest 基建现代化 + 导入/导出/模板单框三段重构 + CSV 无损归档往返 + 字段-字典绑定模板往返；全代码库 100% 覆盖 |
+| **2.20.0–2.21.0** | 2026-09-20~21 | 架构收敛（切片上限/日志轮转/评分权重单一权威/`score_overall` 落库）+ 报告→预览定位联动 |
+| **2.18.0** | 2026-09-11 | CAD 检查（ezdxf 解析 + 上传缓存 + 4 个 CAD 端点 + 前端 CAD Tab；迁移 0013） |
+| **2.17.0–2.17.2** | 2026-09-10~11 | 全代码库 100% 覆盖（1455 passed）+ Leaflet 自托管（零 CDN）+ 数据预览属性表分页/点击定位 |
+| **2.16.0** | 2026-09-02 | 安全加固 + 覆盖率基线 + 前端脚本外置 + 全链路冒烟 |
+| **2.14.0–2.15.0** | 2026-09-02 | 任务看板重做（汇总概览 + Kanban 任务管理）+ 批量硬删除 + 数据/图层/标准四维统计 |
+| **2.13.0** | 2026-08-28 | 统一坐标变换引擎 + 手动输入坐标系修复；转换结果按需导出 GeoJSON / SHP(zip) / GeoPackage + 目标 CRS 与 .prj 修复 |
+| **2.12.1** | 2026-08-28 | MDB 几何解码与 CRS 修正 + 上传回填修复 |
 | **2.12.0** | **2026-08-27** | **MDB (ESRI Personal Geodatabase) 支持：pyodbc + MS Access Driver 读取、格式检测归类为空间格式、upload 端点集成、mdb_processor 处理器 + extract_mdb_to_stored_files 入库流水线 + 11 项单元测试 + 集成测试** |
 | **2.9.0** | **2026-08-12** | **数据字典展示拆分：全局字典 / 对应数据标准字典两个独立维度（不与表/字段关联）——后端 6 处（标准端点强制 standard + 新增全局创建端点 + 全局列表过滤 + scope 一致性）+ 前端双 tab（🌐 全局字典 / 📋 标准字典）+ 隐身脏字典清理** |
 | **2.7.0** | **2026-08-04** | **使用问题批量修复（密钥启用/重生成 + 字典查重 409 + Excel 4-sheet 模板导入 + 空要素 400 校验 + 健康检查限时 + 下载 RFC 5987 + 前端 esc/fetch 通用修复）+ restart.bat 卡住修复** |
@@ -821,5 +799,5 @@ pytest tests/ -v
 | 2.1.0 | 2026-06-16 | 连接池配置、Redis 缓存鉴权、安全响应头、CORS 可配置、Celery Beat、SRI/CSP、20 项优化 |
 | 2.0.0 | 2026-06-15 | 空间分表存储、四层验证、增量同步、Webhook、审计日志、CI/CD |
 
-完整的优化实施追溯见 [VCS_优化实施记录.md](VCS_优化实施记录.md)（S/A/B/C 四级分类）。
-全量修订时间线与需求溯源见 [VCS_项目修订全纪录.md](VCS_项目修订全纪录.md)（含非项目内容归档）。
+完整的优化实施追溯见 [docs/archive/legacy_root/VCS_优化实施记录.md](docs/archive/legacy_root/VCS_优化实施记录.md)（S/A/B/C 四级分类）。
+全量修订时间线与需求溯源见 [docs/archive/legacy_root/VCS_项目修订全纪录.md](docs/archive/legacy_root/VCS_项目修订全纪录.md)（含非项目内容归档）。

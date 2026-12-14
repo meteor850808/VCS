@@ -20,6 +20,7 @@
 | `revision_history.md` | 历史修订总览（通用汇总） |
 | `docker_ops_manual_v2_24_0.md` | Docker 部署·使用·调试操作手册（架构、三路径镜像获取、配置、三种部署模式、运维、排障、备份恢复、升级回滚、安全） |
 | `review_v2.16.0.md` | v2.16.0 代码评审报告 |
+| `review_2026-11-17_oss_benchmark.md` | 同类开源项目对标调研与调优路线图（2026-11-17，提案，未改代码；P0 判定评分口径 v3 为最高优先级） |
 | `stage_report_2026-09-01.md` | 阶段性汇报（2026-09-01） |
 
 ## 架构决策记录（ADR）
@@ -44,6 +45,12 @@
 
 ## 工程执行材料（superpowers/）
 
-`superpowers/plans/` 与 `superpowers/specs/` 为近期工程计划/设计文档（与当前实现直接相关的已在 revision 中体现）。
+`superpowers/specs/`（设计）与 `superpowers/plans/`（实施计划）为近期工程计划/设计文档。与当前实现直接相关的变更已在 revision 中体现；**尚待实施的提案**需明确标注状态。
+
+| 文件 | 说明 |
+|---|---|
+| `specs/2026-11-10-quality-scoring-optimization-design.md` | 质检评分口径 v3 设计（**状态：待批准/未实施**，拟随 v2.25.0 落地） |
+| `plans/2026-11-10-quality-scoring-optimization.md` | 评分口径 v3 实施计划（将诊断项聚合、`SCORING_PROFILE=v2` 回滚等，**代码未落地**） |
+| `specs/`、`plans/` 其余文件 | CAD 增强、Windows 离线部署、Docker 生产加固等（已在 `revision_v2_18/v2_23/v2_24` 中交付） |
 
 > 如需查找某个具体变更的技术细节，优先阅读对应 `revision_vX_Y.md`。

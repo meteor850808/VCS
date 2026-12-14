@@ -1,6 +1,7 @@
 # VCS 空间质检 — 项目基准线文档
 
 > **维护规则**: 每次功能变更后，同步更新本文档对应章节。  
+> **最后更新**: 2026-12-14 · **文档复核批次（查缺补漏，无代码/无版本变更）**：按代码实测重算并对齐 §2/§3/§4/§5/§6/§10/§13/§17 —— ① 端点 **149**（148 HTTP + 1 WebSocket）：`quality` 7→**10**（补 `DELETE /quality/{id}`、`POST /quality/batch-delete`、`POST /quality/delete-all`）、`data` 18→**19**、`spatial` 5→**6**（补 `GET /spatial/crs/catalog`）、`data-standards-v2` 54→**56**（新增 `graph.py` 子模块 2 端点，子模块 10→**11**）、路由模块 12→**13**；② 物理表 32→**31**、映射模型类 34→**32**；③ 服务模块顶层 26→**28**（补 `export_service.py` / `obj_parser.py` / `data_format_helpers.py`）、`core/` 15→**12**；④ §6 脚本补 `import_reference_standards.py` / `smoke_convert.py` / `install_postgres.ps1` / `start_redis.bat`；⑤ `quality_reports.score_topology` 描述「拓扑(及时性)」→「拓扑」（与代码 `topology` 一致）；⑥ §10 docs 树补 `adr/`、`README.md`、`docker|deploy/README.md`、`coordinate-transform-implementation.md`、`review_2026-11-17_oss_benchmark.md`、`superpowers/`（specs+plans），archive 30→**38**；⑦ §13 测试清单改为「**88** 个 `test_*.py`」摘要（原清单停在 v2.22.3）。同批复核 `README.md`（端点矩阵改为「常用端点节选 + 指向 §4 全量 149」，修正批量路径 `/batch/convert`、补质检删除/方案/CAD/CRS 目录/知识图谱端点；版本记录补至 2.24.0 并修复指向已归档文件的失效链接；`及时性`→`拓扑`；旧表名 `spatial_features` 等表述校正）、`CONTEXT.md`、`docs/README.md`。  
 > **最后更新**: 2026-10-19 · **仓库整洁化（文档归并 + 第三方二进制跟踪策略统一）**：① 精简 `CONTEXT.md`（去除与本文档重复内容）；新增 `docs/README.md`（docs 总索引）、`docs/docker/README.md`、`docs/deploy/README.md`（部署运维索引）。② `.gitignore` 规范化（新增 `*.log` 忽略运行日志；修复一次 UTF-16 混编损坏）。③ **第三方二进制跟踪策略统一**：将 `Redis8/` 运行时二进制（`*.exe`/`*.dll`，~37MB）**移出版本控制**并纳入 `.gitignore`，与既有 `tools/libredwg/`「第三方二进制运行时不入库」策略一致（依据 `docs/stage_report_2026-09-01.md` §3.2 option b）；仅保留 `Redis8/` 的 `*.conf`/`README*.md`/`start.bat` 与 `tools/README.md` 入库；二者二进制仍留本地，并由 `deploy/offline/`（`build_bundle.ps1` 自 `Redis8/`+`tools/libredwg/` 收集）与 Docker 镜像供给。
 > **最后更新**: 2026-10-19 · **v2.24.0 运维交付（Docker 操作手册 + 发布编排）**：新增《Docker 部署·使用·调试操作手册》（`docs/docker_ops_manual_v2_24_0.md`，覆盖架构/镜像获取三路径/配置/三种部署模式/日常运维/排障速查/数据备份恢复/升级回滚/安全/附录）+ 新增发布编排 `docker-compose.release.yml`（基于已发布镜像 `image:` 起服，内置 Nginx/TLS/secrets/端口收敛/migrate Job，`REGISTRY`/`NAMESPACE`/`TAG` 三变量切换仓库，支持离线 `save`/`load`）。
 > **最后更新**: 2026-10-16 · **v2.24.0 CI 双架构镜像构建与发布**：新增/完善 GitHub Actions 流水线——`docker-publish.yml` 用**原生 runner**（`linux/amd64`→`ubuntu-latest`、`linux/arm64`→`ubuntu-24.04-arm`）构建 5 个镜像（vcs-api/worker/beat/flower/nginx）并 `imagetools create` 合并为 **multi-arch manifest** 推送 Docker Hub；矩阵 = 2 runner × 5 镜像 = 10 build + merge-manifest。构建期修复：`libmdbodbc1`→`odbc-mdbtools`（驱动路径动态探测）、LibreDWG `configure --disable-python`（builder 补 `python3`）、curl 下载 `--retry*`；`ci.yml` 的 `prod-config` 纳入新增脚本 `bash -n`。首轮全绿（Run 38900892791，11/11）。详见 `docs/revision_v2_24_0.md` §9。
@@ -56,26 +57,27 @@
 ```
 空间质检/
 ├── app/
-│   ├── api/v1/              # 12 个路由模块 (~147 端点, 装饰器静态计数 + 1 WebSocket)
+│   ├── api/v1/              # 13 个路由模块 (148 HTTP 端点 + 1 WebSocket = 149, 装饰器静态计数)
 │   │   ├── router.py        # 路由聚合入口
 │   │   ├── convert.py       # 格式转换 + 任务管理 (7 endpoints) — v2.14 批量硬删除
 │   │   ├── admin.py         # API Key/分组管理 (12 endpoints)
 │   │   ├── batch.py         # 批量转换 (5 endpoints)
-│   │   ├── quality.py       # 质检报告 (7 endpoints)
+│   │   ├── quality.py       # 质检报告 (10 endpoints：检查/详情/HTML/JSON/列表/导出 + 删除/批量删除/清空)
 │   │   ├── quality_rules.py # 质检规则 CRUD (5 endpoints)
 │   │   ├── quality_plans.py # 质检方案 CRUD (6 endpoints) — v2.10
-│   │   ├── data.py          # 数据存储 v2.4 (18 endpoints)
+│   │   ├── data.py          # 数据存储 v2.4 (19 endpoints)
 │   │   ├── data_standards.py # 数据标准 v1 (5 endpoints) — P5g 100%
-│   │   ├── data_standard_v2/  # 数据标准 v2 包 (54 endpoints, 10 子模块)
-│   │   │   ├── __init__.py    # 路由聚合 (54 routes, 按注册序导入)
+│   │   ├── data_standard_v2/  # 数据标准 v2 包 (56 endpoints, 11 子模块)
+│   │   │   ├── __init__.py    # 路由聚合 (56 routes, 按注册序导入)
 │   │   │   ├── _common.py     # 共享工具函数/常量/重载
 │   │   │   ├── standards.py   # 标准 CRUD (6 routes)
 │   │   │   ├── layers.py      # 层组 CRUD + move/copy (7 routes)
 │   │   │   ├── tables.py      # 数据表 CRUD + attach/detach (8 routes)
 │   │   │   ├── fields.py      # 字段 CRUD + reorder (5 routes)
-│   │   │   ├── dictionaries.py # 字典 CRUD + 条目 + share (10 routes)
+│   │   │   ├── dictionaries.py # 字典 CRUD + 条目 + share (11 routes)
 │   │   │   ├── field_links.py # 字段-字典关联 CRUD (4 routes)
 │   │   │   ├── versions.py    # 版本对比/回滚/publish (5 routes)
+│   │   │   ├── graph.py       # 知识图谱纯视图 (2 routes) — v2.22.3 / ADR-0003
 │   │   │   └── import_export.py # 导入/导出/模板 (8 routes) — P5h 100%
 │   │   ├── cad/              # CAD 检查 (4 endpoints: info/layers/entities/preview) — v2.18
 │   │   │   ├── __init__.py   # 路由聚合 (4 routes, 按注册序导入)
@@ -84,10 +86,10 @@
 │   │   │   ├── layers.py     # 图层清单 GET /cad/{id}/layers
 │   │   │   ├── entities.py   # 实体分页 GET /cad/{id}/entities
 │   │   │   └── preview.py    # 预览图 GET /cad/{id}/preview (svg/png)
-│   │   ├── spatial.py       # 空间操作 (5 endpoints) — v2.11 transform_results
+│   │   ├── spatial.py       # 空间操作 (6 endpoints：crs/catalog + transform/结果列表/下载/删除 + repair) — v2.11 transform_results
 │   │   ├── source_data.py   # 源数据管理 (13 endpoints) — P5f 100%
 │   │   └── ws.py            # WebSocket 实时推送 (1 endpoint)
-│   ├── services/            # 31 个服务模块 (顶层 26 + quality 子包 5)
+│   ├── services/            # 33 个服务模块 (顶层 28 + quality 子包 5)
 │   │   ├── quality/         # 质检子包 (5 files)
 │   │   │   ├── rule_engine.py    # 规则执行引擎
 │   │   │   ├── rule_generator.py # 规则自动生成 — P5i 服务级 100%
@@ -95,6 +97,7 @@
 │   │   │   ├── reporter.py       # 报告生成
 │   │   │   └── models.py         # 质检数据模型
 │   │   ├── format_detection.py   # 格式自动检测
+│   │   ├── data_format_helpers.py # data.py 拆出的纯函数域 (v2.22.0 Lane①: VECTOR_EXTENSIONS/MIME_MAP/扩展名与矢量判定)
 │   │   ├── geometry_repair.py    # 几何修复
 │   │   ├── crs_transform.py      # 坐标系变换
 │   │   ├── custom_crs.py         # 自定义坐标系 SRID 注册 (v2.10.5)
@@ -108,8 +111,10 @@
 │   │   ├── archive_extractor.py  # 压缩包解压
 │   │   ├── quality_checker.py    # 质检入口
 │   │   ├── quality_exporter.py   # 质检报告导出
+│   │   ├── export_service.py     # 转换结果/要素数据导出 (v2.19: GeoJSON/SHP/GPKG/MDB/CSV/GDB, fiona 实时)
 │   │   ├── script_generation.py  # ogr2ogr 脚本生成
 │   │   ├── data_standard_parser.py # 数据标准解析
+│   │   ├── obj_parser.py         # OBJ 3D 模型解析
 │   │   ├── progress_tracker.py   # 进度追踪
 │   │   ├── dwg_converter.py      # DWG→DXF 转换 (LibreDWG dwg2dxf 集成) — P5j 服务级 100%
 │   │   ├── esri_shapebin.py      # PGeo SHAPE BLOB 解码器 (v2.12.1, 类型/flag 校验 + 环方向)
@@ -119,9 +124,9 @@
 │   │   ├── cad_cache.py          # CAD 快照缓存 (v2.18: 上传时解析落库 + 预览文件)
 │   │   ├── cad_preview.py        # CAD 预览渲染 (v2.18: SVG/PNG 自绘, 不依赖 matplotlib)
 │   │   └── transform_engine.py   # 统一坐标变换引擎 (v2.13, ResolvedCRS + 域校验 + 失败统计)
-│   ├── models/              # 34 个模型类 (映射 32 张表)
+│   ├── models/              # 32 个模型类 (映射 31 张表)
 │   ├── schemas/             # Pydantic 请求/响应模型
-│   ├── core/                # 15 个核心模块
+│   ├── core/                # 12 个核心模块
 │   │   ├── auth_context.py  # 认证上下文
 │   │   ├── security.py      # 安全工具
 │   │   ├── cache.py         # 缓存管理
@@ -165,7 +170,7 @@
 │   ├── build_bundle.ps1     # 联网机离线资源包生成器（写 manifest.json）
 │   ├── deploy_offline.bat   # 离线部署入口（UAC 自提升, --from/--dry-run）
 │   └── README.md            # 部署/交付/排障说明（中文）
-├── docs/                    # 设计文档（revision_history + adr/ADR-0001 + review_v2.16.0 + archive/）
+├── docs/                    # 设计文档（README 索引 + revision_history + revision_v2_*.md + adr/ADR-0001..0003 + docker|deploy/README + superpowers/{specs,plans} + archive/）
 ├── data/                    # 运行时数据 (uploads/outputs/quality_reports/previews)
 ├── docker/                  # 容器构建资产 (v2.24.0)
 │   ├── entrypoint.sh        # 通用入口：派生 DATABASE_URL + 装载 secrets + 建数据目录
@@ -191,7 +196,7 @@
 
 ---
 
-## 3. 数据库表结构 (32 应用物理表)
+## 3. 数据库表结构 (31 应用物理表)
 
 ### 3.1 认证与权限
 
@@ -548,7 +553,8 @@
 | score_accuracy | Float | DEFAULT 0.0 | 准确性 |
 | score_consistency | Float | DEFAULT 0.0 | 一致性 |
 | score_uniqueness | Float | DEFAULT 0.0 | 唯一性 |
-| score_topology | Float | DEFAULT 0.0 | 拓扑(及时性) |
+| score_topology | Float | DEFAULT 0.0 | 拓扑 |
+| score_overall | Float | NULLABLE (v2.20) | 综合分（后端按 `quality_checker.WEIGHTS` 计算后落库；ORM 映射补齐） |
 | completeness_score | Float | DEFAULT 1.0 | 完整性得分(旧) |
 | missing_fields / null_value_counts | JSON | | 缺失统计 |
 | critical_fields_status | JSON | | 关键字段状态 |
@@ -674,7 +680,7 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 
 ---
 
-## 4. API 端点清单 (~147 endpoints, 装饰器静态计数)
+## 4. API 端点清单 (148 HTTP + 1 WebSocket = 149, 装饰器静态计数)
 
 ### 4.1 格式转换 `/api/v1/convert` (7)
 | 方法 | 路径 | 说明 |
@@ -712,7 +718,7 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 | DELETE | `/batch/{batch_id}` | 取消批量任务 |
 | GET | `/batch/{batch_id}/jobs` | 列出子任务 |
 
-### 4.4 质检报告 `/api/v1/quality` (7)
+### 4.4 质检报告 `/api/v1/quality` (10)
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | POST | `/quality/check` | 对已存储文件质检(五维评分) |
@@ -722,6 +728,9 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 | GET | `/quality/{report_id}/json` | JSON 报告下载 |
 | GET | `/quality` | 列出报告(分页) |
 | GET | `/quality/{report_id}/export` | 导出违规(GeoJSON/Excel) |
+| DELETE | `/quality/{report_id}` | 删除单份报告 |
+| POST | `/quality/batch-delete` | 批量删除报告（`report_ids: list` Form） |
+| POST | `/quality/delete-all` | 清空当前 API Key 权限范围内的全部报告 |
 
 > v2.10.5: 报告类响应（CheckResponse/Brief/Detail）统一新增 `checked_layers` 字段——本次质检圈定的图层清单（NULL=全部图层）。
 
@@ -755,7 +764,7 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 > 设计要点：CAD 快照在**上传提交时**一次性解析缓存（`cad_cache.cache_cad_snapshot`）——因 v2.14 后 `file_data` 被清空（下载返回 410），路由层只读 `stored_files.cad_metadata` 与 `data/previews/`，不解析字节。DWG 先经 `dwg_converter` 转 DXF 再解析，LibreDWG 缺失时跳过缓存不报错。非 dxf/dwg 文件返回 400；文件不存在/无权限 404；未缓存 421。
 > 实体缓存上限 `MAX_CACHED_ENTITIES=2000`（超限只收摘要不存实体明细）；预览渲染用自绘 Pillow（ezdxf 1.4.4 无 PillowBackend，不依赖 matplotlib）。
 
-### 4.6 数据存储 `/api/v1/data` (18)
+### 4.6 数据存储 `/api/v1/data` (19)
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | POST | `/data/upload` | 上传文件(自动检测+解压+关联标准) |
@@ -787,7 +796,7 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 | GET | `/data-standards/{standard_id}` | 标准详情 |
 | DELETE | `/data-standards/{standard_id}` | 删除标准(级联) |
 
-### 4.8 数据标准 v2 `/api/v1/data-standards-v2` (40+)
+### 4.8 数据标准 v2 `/api/v1/data-standards-v2` (56, 11 子模块)
 
 **标准 CRUD**
 | 方法 | 路径 | 说明 |
@@ -879,16 +888,17 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 
 > ✅ **v2.22.3 已闭环**：v2.22.2 留档的两条缺口（`import` 3 端点不建 `StandardFieldDictLink`、导出无关联列）均已修复。Excel「字段定义」新增第 10 列「字典编码」、JSON 字段对象新增 `dict_codes`、**CSV 归档含 `字典`/`字典项` 角色 + `字典编码` 列**；`mode=update/upsert` 仍走 `_common.py:315-322` **先删全部再重建**，但模板携带绑定故往返无损。详见 `docs/revision_v2_22_3.md`。
 
-### 4.9 空间操作 `/api/v1/spatial` (5) — v2.11 扩展
+### 4.9 空间操作 `/api/v1/spatial` (6) — v2.11 扩展
 | 方法 | 路径 | 说明 |
 |------|------|------|
+| GET | `/spatial/crs/catalog` | 坐标系目录（PostGIS `spatial_ref_sys` 常用中国 CRS + 自定义 SRID 汇总，按分类分组供前端 `<optgroup>` 渲染；v2.13 起） |
 | POST | `/spatial/{file_id}/transform` | CRS 坐标变换（**v2.11 结果写入 transform_results 表，不再原地修改要素**；**v2.13 接入统一变换引擎**，启用 `resolve_transform_crs` 解析，支持 `Custom:` 前缀/纯数字/中文别名/WKT/proj4，响应新增 `skipped`/`failed`/`warnings` 统计与坐标域校验告警） （bugfix09）转换结果写入时附目标 crs 声明（RFC7946 缺眡即 WGS84） |
 | GET | `/spatial/transform-results` | 坐标转换结果列表（分页、按文件筛选） |
 | GET | `/spatial/transform-results/{result_id}/download` | 下载转换结果，`format` 三选一 geojson/shp/gpkg（默认 geojson）。下载时对历史结果自动补/纠正目标 CRS（标准 EPSG 用 EPSG URN，自定义 SRID ≥910000 用 VCS-CUSTOM，避免无效 EPSG URN）；shp 打包 zip 且 `.prj` 取 `spatial_ref_sys.srtext` 完整保留自定义投影（shanghaicity 等） |
 | DELETE | `/spatial/transform-results/{result_id}` | 删除转换结果 |
 | POST | `/spatial/{file_id}/repair` | 几何修复 |
 
-### 4.10 源数据 `/api/v1/source-data` (12)
+### 4.10 源数据 `/api/v1/source-data` (13)
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/source-tables` | 列出源表 |
@@ -928,6 +938,7 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 ### 5.2 核心服务 `services/`
 | 模块 | 职责 |
 |------|------|
+| `data_format_helpers.py` (v2.22.0) | **纯函数域**（data.py 拆分 Lane①）— `VECTOR_EXTENSIONS`/`MIME_MAP`/`_guess_mime`/`_is_vector_file` 等零 DB、零路由依赖的格式判定与 MIME 映射，供 data.py 与测试直接引用 |
 | `format_detection.py` | 格式自动检测 — GDB/SHP/GeoJSON/KML/DXF/DWG/DGN/MDB 识别（MDB 通过 Magic Bytes `Standard Jet DB` + 扩展名识别，分类为空间格式；DWG 要素解析经 dwg_converter 转换，DGN V7 直接解析、V8 缺 ODA 驱动时优雅降级；**v2.13-bugfix SHP CRS 检测：`_extract_crs` 依赖同目录同名 `.prj`，ZIP 解压链路由 `data.py._detect_and_populate` 的 `companion_contents` 参数把 `.dbf/.shx/.prj/.cpg` 等一并写入临时目录，避免 `.prj` 缺失致 `detected_crs=None` → SRID 回退 4326**） |
 | `geometry_repair.py` | 几何修复 — buffer(0) + make_valid |
 | `crs_transform.py` | 坐标系变换 — pyproj 投影转换 |
@@ -977,9 +988,13 @@ KeyGroup ──1:N── ApiKey ──1:N── BatchJob ──1:N── Convers
 | `repair_feature_srid.py` (v2.10.5) | 存量要素 SRID 修复 — 对比源文件 CRS 与要素实际 SRID，重标误标数据 + 补全元数据 + 注册自定义坐标系；默认 dry-run，`--apply` 执行，`--file-id` 过滤 | 数据修复 |
 | `backfill_layer_stats.py` (v2.10.5) | 「图层 × 几何类型」统计存量回填 — 从三分区表聚合重建 stored_file_layers + 文件级三维计数；幂等可重复执行；默认 dry-run，`--apply` 执行，`--file-id` 过滤 | 数据回填 |
 | `create_test_db.py` (2026-09-01) | 测试库初始化 — 幂等创建 `vcs_test` + 启用 PostGIS（asyncpg + sync URL，`--url` 可覆盖） | 测试环境准备 |
+| `smoke_convert.py` | **全链路冒烟** — 上传→转换→轮询→断言终态→清理，覆盖 FastAPI+DB+Redis+Celery 真实部署路径（CI `smoke` job 与发版前手工冒烟共用）；参数 `--base`/`--admin-key`（或 `VCS_SMOKE_BASE`/`VCS_SMOKE_ADMIN_KEY`）；已知环境缺失（如无 ogr2ogr）按「链路已打通」处理 | 部署后 / 发版前冒烟 |
 | `smoke_imp_exp_ui.py` (v2.22.3) | 数据标准导入/导出弹窗真实 DOM 冒烟 — Playwright + Chromium 以 `file://` 加载 `index.html`，**无需后端**；31 例校验单框三段、格式按钮高亮、`accept`/`multiple` 随格式切换、JSON 框与 dropzone 互斥、**CSV 导出已启用（ZIP 文案 + tooltip 说明归档含 `_manifest.json` 与字典绑定）**、无 `pageerror` | 前端回归（改动 `index.html`/`app.js` 后必跑） |
 | `verify_csv_archive.py` (v2.22.3) | CSV 归档往返**人工校验**脚本 — 独立库 `vcs_verify`（自动建/删 + 启用 PostGIS，**不碰 `vcs`/`vcs_test`**，可反复跑）；打印 ZIP 全部成员（BOM 状态 + 解码后内容）与回导后的层组/字段/字典/绑定，用于肉眼确认交付物形态；测试跑的是断言，这个跑的是「给人看」 | 人工验收 |
 | `mutation_check.py` (v2.22.3) | **变异测试** harness — 对 `import_export.py` 的关键契约逐条注入语义变异（必需角色 400、名称不覆盖、空字典存活、重复编码 diagnostics、未知字典告警、BOM 剥离、legacy 降级、`standard` 角色错位/不消费、重复层组码跳过等共 11 条），跑 `tests/test_imp_exp_dict_roundtrip.py` 验证「测试真的会红」；每次运行先验基线 PASS、逐条变异、结束自动还原并复验基线。当前 **11/11 全部捕获，0 存活** | 回归深度验证（改 `import_export.py` 后必跑） |
+| `import_reference_standards.py` (v2.22.3) | **参照标准导入** — 把「一厅八室」5 份真实 JSON 标准导入运行中的服务（`mode=upsert` 幂等），供知识图谱真实数据验证；`--start-server --key` 可自起服务后导入；逐份打印表/字段/字典计数与 warnings，任一失败退出码 1 | 开发库/演示环境准备 |
+| `install_postgres.ps1` | Windows PostgreSQL 16.4 静默安装辅助（下载 + 静默安装）；**离线交付请优先用 `deploy/` 子系统**（PG 15.15 + PostGIS 3.6.1 版本矩阵） | 本地环境搭建 |
+| `start_redis.bat` | Windows Redis 启动脚本 — 优先走已安装服务（开机自启），否则前台启动 `redis-server.exe`（默认目录 `C:\Program Files\Redis`） | 本地开发启动 Redis |
 | `deploy/build_bundle.ps1` (v2.23.0) | **联网机离线资源包生成器** — 收集 Python 3.13.3 / PG 15.15 / PostGIS 3.6.1 / VC++2019 / ACE2016 安装包、复制 `Redis8/` 与 `tools/libredwg/` 二进制、`pip download` 全量 wheel（`--only-binary=:all:`，`-SkipWheels` 可跳过）、复制种子 JSON，最后为 `offline/` 下每个文件写 SHA-256 + 体量到 `manifest.json`（幂等可重复跑） | 交付前在联网机执行一次 |
 | `deploy/deploy_offline.bat` (v2.23.0) | **离线部署入口** — 检测到非管理员时 UAC 自提升（`Start-Process -Verb RunAs`）；转调 `deploy\scripts\deploy.ps1`；支持 `--from N`（幂等续跑，如 `--from 40` 重建 venv / `--from 50` 重建库）与 `--dry-run`（只校验不真装）；退出码透传（0=SUCCESS） | 目标机安装/续跑/干跑 |
 | `deploy/scripts/*.ps1` (v2.23.0) | **十二阶段部署脚本** — `00_preflight`(manifest SHA-256 全量校验+管理员)/`10_install_python`/`20_install_postgres`/`21_install_postgis`/`22_install_ace`(**非关键** WARN 不中断)/`25_install_vcredist`(**非关键**)/`30_setup_redis`/`40_setup_venv`(离线 wheel 安装)/`50_init_database`(建库+PostGIS+alembic head)/`60_seed_and_key`(写 .env + ADMIN_INIT_KEY + 种子导入, 凭证落 `deploy\.install_state.json`)/`90_start_services`(uvicorn 45679 + celery + flower 5555)/`99_verify`(健康检查+打印凭证)；`deploy.ps1` 编排器（`--from/--only/--dry-run`，失败分级，日志落 `deploy/logs/`） | 目标机部署 |
@@ -1075,32 +1090,41 @@ SANDBOX_LIMIT=1000
 > `docs/` 采用**精简主目录 + archive 归档**结构。  
 > 历史详细文档已归档至 `docs/archive/`，主目录仅保留汇总和最终交付物。
 
-### 主目录结构（2026-09-01 清理后 · 2026-09-29 复核）
+### 主目录结构（2026-09-01 清理 · 2026-10-19 归并 · 2026-12-14 复核）
 
 ```
 docs/
-├── revision_history.md      # 版本修订记录汇总（最新追加在最前）
-├── revision_v2_19_[0-6].md  # v2.19.x 修订记录（7 个）
-├── revision_v2_20_0.md      # v2.20.0 修订记录
-├── revision_v2_21_0.md      # v2.21.0 修订记录
-├── revision_v2_22_0.md      # v2.22.0 修订记录
-├── revision_v2_22_1.md      # v2.22.1 修订记录
-├── revision_v2_22_3.md      # v2.22.3 修订记录（CSV 导出补齐 + 字段-字典绑定模板往返）
-├── revision_v2_22_2.md      # v2.22.2 修订记录（导入/导出/模板单框三段重构 + 字典绑定链路留档）
-├── review_v2.16.0.md        # v2.16.0 审查报告
-├── qc_redesign_v5.html      # 最终质检页设计原型（v2.6 实现依据）
-├── stage_report_2026-09-01.md # 项目审查报告 + 清理日志 + 优化建议（2026-09-01）
-├── docker_ops_manual_v2_24_0.md # Docker 部署·使用·调试操作手册（v2.24.0）
-└── archive/                  # 历史归档（30 个文件）
-    ├── revision_v2_*.md      # 各版本详细修订记录（12 个，均为 v2.22.0 之前）
-    ├── technical_spec_*.md   # 技术方案（4 个）
-    ├── test_manual_*.md      # 测试手册（8 个）
-    ├── plan_v2_8.md          # 版本规划
-    ├── proposal_*.md         # 功能提案
-    ├── *-refactor-plan.md    # 重构方案（2 个）
-    ├── data-ingestion.md     # 数据入库方案
-    ├── environment-notes.md  # 环境说明
-    └── legacy_root/          # 2026-09-01 由根目录归档的旧版文档（8 个）
+├── README.md                              # docs 总索引（分类导航，2026-10-19 新增）
+├── revision_history.md                    # 版本修订记录汇总（最新追加在最前）
+├── revision_v2_19_[0-6].md                # v2.19.x 修订记录（7 个）
+├── revision_v2_20_0.md                    # v2.20.0 修订记录
+├── revision_v2_21_0.md                    # v2.21.0 修订记录
+├── revision_v2_22_[0-3].md                # v2.22.0/1/2/3 修订记录（4 个）
+├── revision_v2_23_0.md                    # v2.23.0 Windows 离线一键部署子系统
+├── revision_v2_24_0.md                    # v2.24.0 Docker 生产加固 + CI 双架构发布
+├── review_v2.16.0.md                      # v2.16.0 代码评审报告
+├── review_2026-11-17_oss_benchmark.md     # 同类项目对标与调优路线图（2026-11-17，提案，未改代码）
+├── coordinate-transform-implementation.md # 坐标转换系统技术方案（2026-11-30）
+├── docker_ops_manual_v2_24_0.md           # Docker 部署·使用·调试操作手册（v2.24.0）
+├── stage_report_2026-09-01.md             # 项目审查报告 + 清理日志 + 优化建议
+├── qc_redesign_v5.html                    # 最终质检页设计原型（v2.6 实现依据）
+├── adr/                                   # 架构决策记录（3 个）
+│   ├── ADR-0001-route-split-needs-tests-first.md
+│   ├── ADR-0002-service-layer-transaction-boundary.md
+│   └── ADR-0003-knowledge-graph-pure-view.md
+├── docker/README.md                       # Docker 资产索引（2026-10-19）
+├── deploy/README.md                       # 部署资产索引（Windows 离线子系统 / Linux 脚本 / 一键重启）
+├── superpowers/                           # 工程执行材料（计划/设计，非发版记录）
+│   ├── specs/                             # 设计文档：CAD 增强 / 离线 Windows 部署 / Docker 生产加固 / 质检评分口径 v3（待实施）
+│   └── plans/                             # 实施计划：MDB 支持 / CAD 增强 / 离线部署 / Docker 加固 / 质检评分 v3
+└── archive/                               # 历史归档（30 个文件 + legacy_root/ 8 个 = 38）
+    ├── revision_v2_*.md                   # 早期版本修订记录（12 个，均早于 v2.22.0）
+    ├── technical_spec_*.md                # 技术方案（4 个）
+    ├── test_manual_*.md                   # 测试手册（8 个）
+    ├── plan_v2_8.md / proposal_dictionary_hierarchy.md
+    ├── *-refactor-plan.md                 # 重构方案（upload-refactor / quality-check-refactor）
+    ├── data-ingestion.md / environment-notes.md
+    └── legacy_root/                       # 2026-09-01 由根目录归档的旧版文档（8 个）
         ├── overview.md  DEMO.html  VCS_项目进度汇报.html
         ├── VCS_技术方案.md  VCS_数据标准存储重构方案.md  VCS_质检工作台优化方案.md
         └── VCS_项目修订全纪录.md  VCS_优化实施记录.md
@@ -1108,10 +1132,10 @@ docs/
 
 > **v2.24.0 续**：主目录 revision 文档新增 `revision_v2_23_0.md`、`revision_v2_24_0.md`；并新增运维文档 `docker_ops_manual_v2_24_0.md`（Docker 部署·使用·调试操作手册）。
 >
-> **v2.22.3 续**：主目录 revision 文档新增 `revision_v2_22_3.md`，主目录 v2.19.0 起的修订记录现为 **16 个**；`archive/` 仍为 30 个文件（`archive/revision_v2_*` 的 12 个全部早于 v2.22.0，未变）。
+> **2026-12-14 复核**：补 `README.md`（docs 索引）、`adr/`、`docker/README.md`、`deploy/README.md`、`superpowers/`、`coordinate-transform-implementation.md`、`review_2026-11-17_oss_benchmark.md`；主目录 v2.19.0 起的修订记录为 **15 个**（revision_v2_21_0.md 等 + v2.23/v2.24）；`archive/` 实为 **38 个文件**（原写 30 未计 `legacy_root/` 的 8 个）。
 >
 > **v2.22.2 复核修正**：原清单称 revision 文档「均归档至 `archive/`（12 个）」且版本停在 v2.15.0，与实际不符 ——
-> v2.19.0 起的修订记录（15 个）均留在**主目录**，`archive/revision_v2_*` 的 12 个全部早于 v2.22.0。归档数为 30（原写 38）。
+> v2.19.0 起的修订记录均留在**主目录**，`archive/revision_v2_*` 的 12 个全部早于 v2.22.0。
 
 ### 文档规则
 
@@ -1246,31 +1270,24 @@ vcs_net (bridge)
 ### 测试结构
 
 ```
-tests/
-├── conftest.py                       # 共享测试基础设施（engine/test_db/client/api_key_header）
-├── test_api.py                       # API 集成测试 + 服务单元测试（vcs_test 库，34 用例）
-├── test_format_detection_mdb.py      # MDB 格式检测单元测试
-├── test_mdb_processor.py             # MDB processor 单元测试
-├── test_upload_mdb.py                # MDB 上传流程测试
-├── test_crs_detection_zip.py         # ZIP CRS 探测
-├── test_esri_shapebin.py             # PGeo SHAPE BLOB 解码器
-├── test_feature_store_transform.py   # 要素存储变换
-├── test_format_normalization.py      # 几何类型归一化单元测试
-├── test_transfer_engine.py / test_export_service.py / test_transform_result_crs.py  # 变换/导出
-├── test_cad_parser.py                # CAD 解析服务（v2.18: 图层/实体/文本/元数据，19 用例；v2.22.1: +5 分支覆盖）
-├── test_cad_preview.py               # CAD 预览渲染（v2.18: SVG/PNG/缩略图/fallback，19 用例；v2.22.1: +12 降级/bbox/渲染分支）
-├── test_cad_cache.py                 # CAD 快照缓存（v2.22.1: 13 用例 — 异步入口/构建链路/预览生成 覆盖 cad_cache 70%→100%）
-├── test_cad_routes.py                # CAD 路由集成（v2.18: info/layers/entities/preview + 400/404/421，14 用例，session 级 fixture 规避 5/min 上传限流；v2.22.1 批五: TestCADBranchCoverage +4 → 18 用例）
-├── test_export_service_branches.py   # export_service 低频分支收口（v2.22.1 批五: 20 用例 — _build_gdb_schema 跨行 int64/bool→str/MDB 合并类型升级/Jet4 模板链等，使 export_service 34 miss → 0）
-├── test_data_cad_cache_fail.py       # CAD 快照缓存失败吞异常分支（v2.22.1 批五: 1 用例 — data.py 上传流 cache_cad_snapshot 异常不阻断）
-├── test_feature_store_guards.py      # load_file_features_geojson 守卫分支（v2.22.1 批五: 3 用例 — ST_AsText 空值跳过/empty 几何跳过/正常路径，全库最后 2 miss 清零）
-├── test_imp_exp_dict_roundtrip.py    # 字段-字典绑定模板往返（v2.22.3: 21 用例 — Excel 第 10 列/JSON dict_codes/CSV ZIP 导出/往返保绑定/质检联动）
-├── test_frontend_imp_exp_ui.py       # 导入导出弹窗内容契约（v2.22.2: 30 用例 — 含 node --check 语法关卡、孤儿/重复 DOM id、CSV 导出已启用）
-├── fixtures/cad/                     # CAD 测试夹具（v2.18: simple.dxf/complex.dxf + 生成脚本；v2.18.1: 新增真实 DWG real_sample.dwg 回归锚）
-└── integration/
-    ├── test_mdb_integration.py       # MDB 集成（无测试文件时自动跳过）
-    └── (fixtures/mdb/ 测试数据目录)
+tests/                                 # 88 个 test_*.py（pytest；库 vcs_test + PostGIS，create_all 建表）
+├── conftest.py                        # 共享基础设施（engine / test_db / client / api_key_header）
+├── test_api.py                        # 早期 API 集成 + 服务单测主干（P5 前）
+├── test_*_p5*/p6*/p7c.py              # P5–P7c 覆盖率收口批次（服务/路由/尾部模块）
+├── test_cad_{parser,preview,cache,routes,real_dwg}.py  # CAD（v2.18）+ fixtures/cad/ 真实 DWG 夹具
+├── test_mdb_{processor,integration}.py / test_upload_mdb.py / test_esri_shapebin.py  # MDB / PGeo
+├── test_odbc_platform.py / test_export_mdb_platform.py / test_dwg_converter.py       # 平台无关化（v2.24.0）
+├── test_data_*, test_feature_store_*, test_spatial_*, test_transform_*               # 上传/存储/空间/变换
+├── test_quality_*, test_rule_*, test_attribute_*, test_topology_checker.py           # 质检引擎
+├── test_import_*(5 个), test_csv_upload_edge_cases.py, test_excel_codeless_dict.py   # 导入/往返（v2.22.x）
+├── test_version_snapshot_fidelity.py, test_imp_exp_dict_roundtrip.py                  # 版本快照/绑定往返
+├── test_standard_graph_view.py, test_graph_reference_oracle.py, test_frontend_graph_ui.py  # 知识图谱（v2.22.3）
+├── test_frontend_imp_exp_ui.py        # 前端内容契约（含 node --check 语法关卡）
+├── test_ws_flow.py / test_ws_guard.py # WebSocket 流程与守卫（fake WS，隔离 DB/Redis）
+└── integration/                       # 需真实样例文件的集成测试（无夹具自动 skip）
 ```
+
+> 2026-12-14 复核：原清单仅列 ~20 个文件（停在 v2.22.3），实际 **88 个 `test_*.py`**；完整列表见 `tests/`，运行 `pytest --collect-only -q` 可核对。
 
 `tests/conftest.py`（2026-09-01 新增）承载共享 `_test_engine`/`_TestSession`/`override_get_db`/
 `test_db`/`client`/`api_key_header`：`test_db`（session 级，非 autouse）在 yield 前设置
@@ -1633,7 +1650,7 @@ DEBUG: "true"
 
 | 债务 | 描述 | 路线 |
 |------|------|------|
-| 巨型路由文件 | ~~`api/v1/data_standard_v2.py`(3645 行)`~~ → **已拆包** `api/v1/data_standard_v2/` (10 子模块)；`api/v1/data.py`(2357 行) | ~~先补路由级测试~~ → data_standard_v2 已按子模块拆分并绿测试通过；`data.py` 需先建 GDAL 沙箱夹具再拆 upload 小节 |
+| 巨型路由文件 | ~~`api/v1/data_standard_v2.py`(3645 行)`~~ → **已拆包** `api/v1/data_standard_v2/` (11 子模块，含 v2.22.3 `graph.py`)；`api/v1/data.py`(2534 行) | ~~先补路由级测试~~ → data_standard_v2 已按子模块拆分并绿测试通过；`data.py` 需先建 GDAL 沙箱夹具再拆 upload 小节 |
 | 路由级覆盖空白 | ~~`data_standard_v2.py` 已 32%~~ → **已完成拆包**（子模块各 24%-57%）；~~`data.py` 18%~~ → **98%（P5k 完成：P5c 测量修正后 59% → P5k-1 72% → P5k-2 82% → P5k-3 98%，剩 20 行全部留档）**；~~`quality.py` 27%~~ → **99%（P5c，剩 3 行不可达留档）**；~~`batch.py` 30%~~ → **100%（P5d）**；~~`spatial.py` 29%~~ → **100%（P5e）**；~~`source_data.py` 27%~~ → **100%（P5f）**；~~`data_standards.py` 30%~~ → **100%（P5g）**；~~`import_export.py` 38%~~ → **100%（P5h）**；~~`rule_generator.py` 18%~~ → **100%（P5i）**；~~`attribute_checker.py` 28%~~ → **100%（P5i）**；~~`dwg_converter.py` 0%~~ → **100%（P5j，monkeypatch subprocess/tempfile 全分支，12 例）**；~~`gdb_processor.py` 27%~~ → **100%（P5l）**；~~`spatial_loader.py` 33%~~ → **100%（P5l）**；~~`feature_store.py` 53%~~ → **100%（P5m）**；~~`attribute_processing.py` 38%~~ → **100%（P5n）**；~~`crs_transform.py` 52%~~ → **100%（P5o）**；~~`core/cache.py` 46%~~ → **100%（P5p，含 redis 缺失注解崩溃修复）**；~~`quality_plans.py` 44%~~ → **100%（P5q）**；~~`admin.py` 39%~~ → **100%（P5r）** | ~~data_standard_v2 按子模块拆分~~ → **P1 完成**；P5i 已收服务级：`rule_generator.py`+`attribute_checker.py` 100%；P5j 已收 `dwg_converter.py` 100%；**P5k 全部完成**（P5k-1 chunk/merge/cancel → P5k-2 CRUD/quality → P5k-3 GDB/SHP/MDB 加载链路，共 85 例，`data.py` 98%、20 行全留档，**795 passed / 84.07%**）；**P5l 已收服务本体 ×2**：`gdb_processor.py`+`spatial_loader.py` 双双 **100%**（71 例纯服务直调冷启动、fake fiona + 哨兵几何类全分支，**866 passed / 85.99%**）；**P5m 已收 `feature_store.py` 100%**（33 例，**899 passed / 86.91%**）；**P5n 已收 `attribute_processing.py` 100%**（25 例真实 DBF/CSV/GeoJSON 字节，**924 passed / 87.84%**）；**P5o 已收 `crs_transform.py` 100%**（22 例，**946 passed / 88.13%**）；**P5p 已收 `core/cache.py` 100%**（14 例，**960 passed / 88.40%**）；**P5q 已收 `quality_plans.py` 100%**（14 例真实 PostGIS integration，**974 passed / 88.85%**）；**P5r 已收 `admin.py` 100%**（28 例管理后台全端点，**1002 passed / 89.61%**）——**P5 全目标完成：服务级 8 服务 + core/cache + 路由 2 全 100%**（覆盖目标清单全清零）；`data.py` 拆分决策留待下阶段评估（upload/merge 各 ~1300 行仍是大文件，但已全分支 98%，拆分风险低收益低，暂缓）；**P6 已收 13 服务/模型 100%**（P6a quality_checker → P6b custom_crs → P6c transform_engine → P6d format_detection → P6e 小尾巴轮 archive_extractor/data_standard_parser/esri_shapebin/export_service/mdb_processor/progress_tracker/script_generation/structure_analyzer/reporter/beat_schedule/3 模型，**1296 passed / 94.60%**） |
 | 半迁移残留（source_data 字典/关联） | v2.1「迁移后将被 StandardDictionary 替代」遗留 3 处：① 字典端点旧模型（本轮已迁 `StandardDictionary`）；② ~~`FieldDictLink.dict_id` FK 由 `source_dictionaries.id` 改指 `standard_dictionaries.id`~~ → **v2.17.1 已闭合**：新增迁移 `0012_field_dict_links_fk`（实查 pg_constraint 约束名、幂等），空库全链验证 upgrade/downgrade/重入通过；生产库升级执行 `alembic upgrade head` 即可；③ `DELETE /field-dict-links/{link_id}` 同名路由被 v2 遮蔽（历史行为，测试已固化） | 生产库执行 `alembic upgrade head`（将应用 0012）；后续可清理旧 `SourceDictionary` 模型与旧表 `source_dictionaries`（前端 v2 字典流已走 v2 接口） |
 | `DataStandard.sheet_count` 列缺失恢复 | P5g 修复前 `POST /data-standards/import` 必 500（模型无该列）；已补 `sheet_count: Integer NOT NULL DEFAULT 0` | 生产库升级时执行 `ALTER TABLE data_standards ADD COLUMN sheet_count integer NOT NULL DEFAULT 0`（vcs_test 由 create_all 重建已生效） |
