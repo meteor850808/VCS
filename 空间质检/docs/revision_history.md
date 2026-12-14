@@ -1,8 +1,57 @@
 # VCS 空间质检 — 版本修订记录汇总
 
 > **维护规则**: 每次发版追加新版本段落，不修改旧段落。  
-> **最后更新**: 2026-10-13  
-> **当前版本**: v2.24.0
+> **最后更新**: 2026-11-18  
+> **当前版本**: v2.25.2
+
+---
+
+## v2.25.2 批 · N+1 批量化与可测基准 (2026-11-18)
+
+**变更**: 路线 B（规模化性能）垂直切片；详见 `docs/revision_v2_25_2.md`。**无 API 契约 / 表结构语义 / 评分口径变更**。
+- **批量几何读取**：`feature_store._iter_geometry_rows` / `_geojson_from_geometry_row` 共享批量 helper——跨三张要素分区表每表 1 条 SELECT，几何计算列（`ST_AsGeoJSON` / `ST_AsText`）下推进批量查询，DB 往返从「每要素 1 次」降为「每表 1 次」、与要素数无关；raw geometry 不加 `ST_Transform`（未知 SRID 的 `ST_AsGeoJSON` 在 PostGIS 3.6 报错），必要时 `ST_AsText` 回退
+- **只读 + 写回两条路径收敛**：`load_file_features_geojson`（导出）与 `transform_engine.transform_db_features`（变换）复用批量 helper；写回路径 `transform_features_by_file` / `repair_features_by_file` 同步批量化，返回 dict 键与旧实现一致，行为等价由 `tests/test_n1_batch.py` 钉死（空/NULL 几何、逐要素 SRID、GeoJSON 等价性）
+- **Transformer 缓存**：`transform_engine._get_transformer` 以 `@lru_cache(maxsize=16)` 按 (源, 目标) CRS 缓存 pyproj Transformer，`transform_geometry` 签名与行为不变
+- **六场景基准**：新增 `scripts/bench_n1.py`（insert / export / page / quality / transform / repair），独立 AsyncEngine + `validate_target_db` 强制隔离库 `vcs_bench`，每场景 3 次取中位数，结果 JSON 入库 `docs/benchmarks/YYYY-MM-DD-n1.json`；1k 冒烟 `docs/benchmarks/2026-11-17-n1.json`（transform 0.0499s / export 0.0165s / repair 0.0234s），用法见 `docs/benchmarks/README.md`
+- **裁决**：`transform` 基准场景用只读 `transform_db_features`（`transform_features_by_file` 无生产调用者，CRS 解析移出计时循环），非遗漏
+- **验收**：全量 **1915 passed / 9 skipped / 1 failed**；唯一 failed `test_submit_conversion` 为 Redis 未启动的既有环境缺口（启动 Redis 后单跑 1 passed，见 v2.22.0 条），与 N+1 无关；ADR-0002 守卫 **31 passed**，`app/services/` 全目录 `.commit()` 0 命中
+- **终审**：整分支 Ready to merge = Yes，无 Critical / Important，9 项 deferred-minor 均 safely deferrable
+- **发版收尾**：此前 Task 5 把设计 AC7「版本号不变，随下次发版 bump」窄化为「本次不 bump + 不做 BASELINE 完整清单」，本版一并修正——补齐 BASELINE §2/§10/§13 与 docs 索引，正式 bump 六个版本位点（v2.25.1 → v2.25.2）、新建 `docs/revision_v2_25_2.md`
+
+---
+
+## v2.25.1 批 · 归属列语义落地 + 迁移链对齐模型 (2026-11-12)
+
+**变更**: 补丁版，无新增业务功能；详见 `docs/revision_v2_25_1.md`。
+- **归属列语义（ADR-0006）**：写入一律用 `AuthContext.owner_id`（超管落 NULL，普通 Key 落真实 ID），读取用 `scope_clause()` / `owns()`；`app/api/v1` 下 34 处归属写入收敛；6 个超管写端点修复前 500、修复后 201 且归属为 NULL
+- **静态守卫**：`tests/test_super_admin_ownership_p8.py` 扫描 `app/` 全目录（约 126 文件），禁令牌 `{api_key.id, auth.id}`，唯一豁免 `app/core/auth_context.py`，先用 `tokenize` 屏蔽字符串再匹配，扫描面下限 100 文件
+- **迁移 0015**：`quality_rules.api_key_id` 放宽为可空（超管规则是真实状态）
+- **迁移 0016**：补 6 个缺失列（`stored_files.layer_name`、`quality_reports.score_overall`、`standard_versions.{version_number,snapshot_data,diff_data,is_rollback}`）；三张要素表 `properties` 转 JSONB；`stored_files.detected_crs` 放宽到 `VARCHAR(2048)`
+- **迁移 0017**：补 17 个外键（10 个 `api_key_id`、7 个父子引用）；放宽 3 个归属列；孤立归属归一为 NULL；按 `(conrelid, conkey) → (confrelid, confkey)` 判重，幂等
+- **迁移 0018**：62 列注释、8 列 `json→jsonb`、`score_overall` 收窄 `numeric(5,4)`（±9.9999 预检）、37 列收紧 NOT NULL（NULL 预检）、16 删 + 21 建索引、`key_groups.name` 收敛为唯一索引、`uq_qds_api_date` 约束改名、删 3 张要素父表 `stored_file_id` 外键；降级尽力而为且不可完全还原
+- **模型侧**：`score_overall` 与 `quality_daily_snapshots` 四列改 `Numeric(5,4,asdecimal=False)`（注解是 float，读回必须 float）；`stored_file_id` / `standard_versions.standard_id` 补 `index=True`；显式声明 `idx_qds_date`；`alembic/env.py` 排除 `spatial_ref_sys` / `spatial_features` 与分区子表
+- **`score_overall` 口径裁决**：0–1 是真口径，保留 `Numeric(5,4)`；错的是测试 mock（`tests/test_data_crud_quality.py` 由 0–100 改 0–1，`overall=0.8575`）
+- **验收**：全量 **1886 passed / 9 skipped**、覆盖率 **99.90%**；`alembic check` 在 `vcs_db` 与链库均 `0018 (head)` 且无新操作；空库全链 `0001→0018` 通过；生产库升级前后行数零差异，写路径冒烟 `SMOKE_OK`
+- **发布链**：monorepo `8e8862e` → 端口 `edac977` → PR #7 → rebase-merge `f9ea3f8`；9 个改动文件 blob 逐一比对 0 差异
+- **本批同时校正历史偏差**：`BASELINE.md` §15 与 `app/main.py` / `deploy_linux.sh` / `restart.bat` / `revision_history.md` 头部此前仍停在 2.24.0 / v2.23.0
+- **遗留**：`scripts/migrate_auth_patterns.py:81-82` 仍教写 `auth.id`（不在 `app/` 下，守卫覆盖不到）
+- **后续收敛（2026-11-13，版本号不变）**：上面两条遗留已处理——① `docs/README.md` / `docs/docker/README.md` / `docs/deploy/README.md` 端口到 root，并修掉子索引少一层 `../` 的既有路径 bug（`docs/revision_v2_25_1.md` §10）；② `scripts/migrate_auth_patterns.py` 加「已执行完毕」声明、删死路径、改正 Pattern 3 注释（原文教写 `auth.id`，与 ADR-0006 相反）
+- **文档体系整理 + 守卫精度（2026-11-13，版本号不变）**：`BASELINE` §2 目录树 / §10 docs 体系 / §15 发版清单 / 顶部历史累计串的陈旧项收敛；`docs/README.md` 补齐 17 个 revision、`qc_redesign_v5.html`、`superpowers/`、archive 计数；`CLAUDE.md` §2–§4 同步；静态守卫 `TestNoVirtualKeyIdWrites` 由子串匹配改 AST 扫描（`oauth.id` 误报、`auth .id` / `Auth.id` / 跨行链 / `getattr(auth,"id")` 漏拦归零）；新增 2 条 docs 结构守卫（`docs/revision_v2_25_1.md` §11）
+- **N+1 批量化 + 基准（2026-11-17，版本号不变）**：本批为性能改造，**无 API / 表结构 / 评分口径变更，版本号不变，随下次发版统一 bump**。① 基准：新增 `scripts/bench_n1.py` 六场景（insert / export / page / quality / transform / repair）N+1 基准，每场景 3 次取中位数；独立 AsyncEngine + `validate_target_db` 强制 `vcs_bench` 隔离库（幂等建库/建扩展），结果以 JSON 入库 `docs/benchmarks/2026-11-17-n1.json`（1k 冒烟），用法/字段/前后对比见 `docs/benchmarks/README.md`。② 只读 N+1：`feature_store._iter_geometry_rows` / `_geojson_from_geometry_row` 共享批量几何读取 helper（跨三分区表每表 1 条 SELECT、几何计算列下推），`load_file_features_geojson` 与 `transform_engine.transform_db_features` 收敛复用，DB 往返与要素数无关。③ 写回 N+1：`feature_store.transform_features_by_file` / `repair_features_by_file` 同步批量化。④ Transformer 缓存：`transform_engine._get_transformer` 以 `@lru_cache(maxsize=16)` 按 (源, 目标) CRS 缓存 pyproj Transformer，避免逐要素重复构造。`transform_geometry` 签名与行为、两处写回返回 dict 键、六场景 CLI 名均不变；空/NULL 几何、逐要素 SRID、GeoJSON 等价性由 Task 2/3 测试钉死。⑤ 服务层零 `commit()` 守卫（ADR-0002）保持：`app/services/` 全目录 `.commit()` 0 命中；`-k "guard or transaction or commit"` **31 passed**。全量回归 **1915 passed / 9 skipped / 1 failed**；唯一失败 `tests/test_api.py::TestConversion::test_submit_conversion` 为既有环境缺口（Redis 未启动 → 降级路径 `pending != running`，见本文件 v2.22.0 条；启动 Redis 后单跑该例 1 passed），与 Tasks 1–4 无关；`data_standard_template.xlsx` / LibreDWG 两个既有缺口未再现。
+
+---
+
+## v2.25.0 批 · 五维评分口径 v3（要素级派生） (2026-11-10)
+
+**变更**: 评分口径改造，详见 `docs/revision_v2_25_0.md`。
+- **口径**：维度分由「条目通过率」改为要素级派生比率 `1 - Σfailed/Σtotal_checked`，归集关系收敛到 `quality_checker.DIMENSION_RULES`；条目通过率降为诊断字段 `rule_pass_rate`
+- **诊断分层**：`DIAGNOSTIC_RULES` = 31010007/08/09 + T06–T10，照常执行、进违规清单，不进任何维度分
+- **未评价语义**：未评价维度写 NULL 并从权重分母剔除，全未评价则综合分 NULL、判定 `not_evaluated`；阈值收敛到 `config.scoring_pass_threshold`/`scoring_warn_threshold`（0.85/0.60）
+- **分母补齐**：A1 分母=标准要求图层数，A2/A3 每图层 1 单位，T01 分母=参与检查要素总数，T11 上限 5000 且超限标 `denominator_scope="truncated"`
+- **迁移 0014**：新增 `scoring_profile`/`score_evaluated`/`evaluation_errors` 三列，五个 `score_*` 列放宽为可空；脱管库用幂等直连脚本 `scripts/apply_0014.py`
+- **展示与回滚**：前端 `scoreView`/`dimCard` 统一渲染，HTML 报告与 Excel 导出读 `score_overall` + `verdict`；回滚开关 `SCORING_PROFILE=v2`
+- **不可比声明**：历史报告不重算，v3 与 v2 分数不可并列比较
+- 全量回归 **1833 passed / 4 skipped**（1 failed + 4 errors 为既有环境缺口：`data_standard_template.xlsx` 未入库、LibreDWG 未安装）
 
 ---
 

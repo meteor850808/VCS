@@ -59,6 +59,10 @@ _SAMPLE_RESULT = {
     },
     "total_violations": 0,
     "violation_samples": [],
+    # P1 新增契约键：feature_count 是要素数（不是 attr_summary.total），
+    # violation_count 是不通过条目数
+    "feature_count": 5,
+    "violation_count": 0,
 }
 
 
@@ -100,6 +104,10 @@ class TestQualityCheckStored:
         assert body["file_name"] == "路网.geojson"
         assert body["total_violations"] == 0
         assert body["scores"]["completeness"] == 1.0
+        # P1：派生字段随响应返回
+        assert body["verdict"] == "pass"
+        assert body["scoring_profile"] == "v2"
+        assert body["violation_count"] == 0
 
         # 校验写入了 QualityReport
         row = await db_session.get(QualityReport, body["report_id"])
@@ -170,7 +178,8 @@ class TestQualityCheckUpload:
 
         with patch(
             "app.api.v1.quality.run_quality_check",
-            new=AsyncMock(return_value=_SAMPLE_RESULT),
+            # 上传分支的临时 StoredFile 没有要素计数 → feature_count=0
+            new=AsyncMock(return_value={**_SAMPLE_RESULT, "feature_count": 0}),
         ):
             resp = await client.post(
                 "/api/v1/quality/check/upload",
@@ -188,6 +197,7 @@ class TestQualityCheckUpload:
         assert body["file_name"] == "道路.shp"
         assert body["total_features"] == 0
         assert body["score_completeness"] == 1.0
+        assert body["verdict"] == "pass"
 
     async def test_upload_fallback_legacy(self, client, db_session):
         """未指定标准 → 回退旧 check_quality 同步接口 → 200。
@@ -329,6 +339,9 @@ class TestQualityDetail:
         assert body["severity_dist"] == {"error": 1, "warning": 1}
         # v2.20 权重契约：score_overall 由后端按 WEIGHTS 计算（0.9×.25+.85×.25+.8×.20+.75×.15+.7×.15）
         assert body["score_overall"] == pytest.approx(0.815)
+        # Task 5：详情走 _resolve_overall + derive_verdict
+        assert body["verdict"] == "warn"
+        assert body["scoring_profile"] == "v2"
         samples = body["violation_samples"]
         # 属性样本：int → feature_index，其它 → sample
         attr_smpl = [s for s in samples if s["rule_code"] == "attr_1"]
@@ -336,6 +349,48 @@ class TestQualityDetail:
         assert any(s["sample"] == "缺失" for s in attr_smpl)
         topo_smpl = [s for s in samples if s["rule_code"].startswith("32")]
         assert any(s["feature_index"] == 3 for s in topo_smpl)
+
+    async def test_detail_keeps_not_evaluated_when_rule_errored(self, client, db_session):
+        """B1：库里有 evaluation_errors 时，读路径必须仍判 not_evaluated。
+
+        写入端是 `derive_verdict(overall, evaluation_errors)`；读路径若只传 overall，
+        含异常规则的报告刷新一次就会从 `not_evaluated` 变成 `pass`，把不可信的分数
+        当成合格展示。
+        """
+        raw, key = await _create_key(db_session, "qc_err")
+        report = QualityReport(
+            api_key_id=key.id,
+            file_name="err.geojson",
+            detected_format="stored_file",
+            total_features=5,
+            total_fields=0,
+            completeness_score=None,          # v3 未评价
+            score_completeness=0.99,
+            score_overall=0.99,
+            scoring_profile="v3",
+            score_evaluated={"completeness": True},
+            evaluation_errors=[
+                {"rule_code": "T03", "rule_name": "极大面", "message": "boom"}
+            ],
+        )
+        db_session.add(report)
+        await db_session.flush()
+        await db_session.commit()
+
+        resp = await client.get(
+            f"/api/v1/quality/{report.id}", headers={"X-API-Key": raw}
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["score_overall"] == pytest.approx(0.99)
+        assert body["verdict"] == "not_evaluated"          # 不得因分数高而降级为 pass
+        assert body["evaluation_errors"][0]["rule_code"] == "T03"
+        assert body["completeness_score"] is None          # B2：NULL 不得被读成 0.0
+
+        # 列表走同一入口，必须给出一致的判定
+        lst = await client.get("/api/v1/quality", headers={"X-API-Key": raw})
+        item = [r for r in lst.json() if r["id"] == report.id][0]
+        assert item["verdict"] == "not_evaluated"
 
     async def test_get_report_detail_not_found(self, client, db_session):
         raw, key = await _create_key(db_session, "qc_detail_404")
@@ -504,6 +559,11 @@ class TestQualityList:
         first = data[0]
         assert first["score_completeness"] == 0.9
         assert first["issues_count"] == 2  # attr 1 + topo 1
+        # P1/Task5：列表读路径统一（v2 历史行兜底重算 overall，verdict 派生）
+        assert first["violation_count"] == 2
+        assert first["score_overall"] == pytest.approx(0.815)
+        assert first["verdict"] == "warn"
+        assert first["scoring_profile"] == "v2"
 
     async def test_list_reports_pagination(self, client, db_session):
         raw, key = await _create_key(db_session, "qc_list_pg")

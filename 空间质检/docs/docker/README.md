@@ -1,18 +1,21 @@
 # Docker 相关文件索引
 
 > 本目录仅做索引说明，实际 Docker 构建与编排文件均保留在项目根目录及 `docker/` 子目录中，不做移动，以保持现有脚本与引用路径稳定。
+> 本文件位于 `docs/docker/`，故指向**仓库根**的文件需 `../../`，指向 **`docs/`** 的文件需 `../`。
 
 ## 根目录（顶层编排与镜像定义）
 
 | 文件 | 说明 |
 |---|---|
-| `../Dockerfile` | 多阶段构建（含 LibreDWG 源码构建阶段，用于 API/Worker/Beat/Flower 等镜像构建） |
-| `../docker-compose.yml` | 基线容器编排（开发/基础环境） |
-| `../docker-compose.prod.yml` | 生产覆盖层（Nginx 反代、自签 TLS、Docker secrets、资源限制、日志等） |
-| `../docker-compose.release.yml` | 发布编排（基于已发布镜像 `image:` 启动，内置 Nginx/TLS/secrets/端口收敛/migrate Job，支持 `REGISTRY/NAMESPACE/TAG` 三变量切换与离线 `save/load`） |
-| `../.env.prod.example` | 生产环境 `.env` 模板（v2.24.0） |
+| `../../Dockerfile` | 多阶段构建（含 LibreDWG 源码构建阶段，用于 API/Worker/Beat/Flower 等镜像构建） |
+| `../../docker-compose.yml` | 基线容器编排（开发/基础环境） |
+| `../../docker-compose.prod.yml` | 生产覆盖层（Nginx 反代、自签 TLS、Docker secrets、资源限制、日志等） |
+| `../../docker-compose.release.yml` | 发布编排（基于已发布镜像 `image:` 启动，内置 Nginx/TLS/secrets/端口收敛/migrate Job，支持 `REGISTRY/NAMESPACE/TAG` 三变量切换与离线 `save/load`） |
+| `../../.env.prod.example` | 生产环境 `.env` 模板（v2.24.0） |
 
 ## `docker/` 目录资产
+
+> 下表路径**相对仓库根的 `docker/` 目录**（即实际位置为 `docker/<名称>`）。
 
 | 文件/目录 | 说明 |
 |---|---|

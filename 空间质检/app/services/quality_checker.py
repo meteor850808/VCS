@@ -22,6 +22,7 @@ from app.services.topology_checker import (
     TopologyCheckResult,
     run_topology_checks,
 )
+from app.config import settings
 from app.core.constants import CRITICAL_FIELDS
 
 logger = logging.getLogger(__name__)
@@ -33,20 +34,62 @@ logger = logging.getLogger(__name__)
 
 WEIGHTS = {
     "completeness": 0.25,  # 必填项完整率
-    "accuracy": 0.25,      # 值域/类型正确率
+    "accuracy": 0.25,      # 属性值域正确率
     "consistency": 0.20,   # 属性结构一致性
     "uniqueness": 0.15,    # 主键唯一性
     "topology": 0.15,      # 拓扑合规率
 }
 
+# ── v3 口径：规则 → 维度归集（键集必须与 WEIGHTS 一致）──────────────────────
+# 维度分 = 1 - Σfailed/Σtotal_checked（要素级），不是条目通过率。
+DIMENSION_RULES: dict[str, frozenset[str]] = {
+    "completeness": frozenset({"31010004"}),
+    "accuracy": frozenset({"31010005"}),
+    "consistency": frozenset({"31010001", "31010002", "31010003"}),
+    "uniqueness": frozenset({"31010006"}),
+    "topology": frozenset({"T01", "T02", "T03", "T04", "T05", "T11", "T12", "T13"}),
+}
+
+# 照常执行、只作诊断的规则：不进任何维度分，但会进 violation 清单
+DIAGNOSTIC_RULES: frozenset[str] = frozenset({
+    # A7 必要图层不为空 / A8 字段值小数位 / A9 字段长度限制
+    "31010007", "31010008", "31010009",
+    # 面重叠 / 点重叠 / 线重叠 / 面裂隙 / 线连通性（单位与分母不同，不进拓扑分）
+    "T06", "T07", "T08", "T09", "T10",
+})
+
+
+# ── 判定（阈值唯一来源：app.config.settings）─────────────────────────────────
+
+def derive_verdict(
+    overall: float | None,
+    evaluation_errors: list[dict] | None = None,
+) -> str:
+    """由综合分派生判定。阈值来自 settings，不在本函数内写字面量。
+
+    Args:
+        overall: 综合分（0..1）。None 表示本轮没有任何维度被评价。
+        evaluation_errors: 规则执行异常清单；非空即视为结果不可信。
+
+    Returns:
+        "pass" | "warn" | "fail" | "not_evaluated"
+    """
+    if overall is None or evaluation_errors:
+        return "not_evaluated"
+    if overall >= settings.scoring_pass_threshold:
+        return "pass"
+    if overall >= settings.scoring_warn_threshold:
+        return "warn"
+    return "fail"
+
 
 # ── 评分计算 ─────────────────────────────────────────────────────────────────
 
-def compute_scores(
+def compute_scores_v2(
     attr_results: list[AttrCheckResult],
     topo_results: list[TopologyCheckResult],
 ) -> dict[str, float]:
-    """根据检查结果计算五维评分。
+    """v2 口径：条目通过率（历史实现，原样保留供回滚与对照）。
 
     Returns:
         {completeness, accuracy, consistency, uniqueness, topology, overall}
@@ -91,6 +134,79 @@ def compute_scores(
     }
 
 
+def compute_scores_v3(
+    attr_results: list[AttrCheckResult],
+    topo_results: list[TopologyCheckResult],
+) -> dict:
+    """v3 口径：要素级派生比率（唯一源），条目通过率降为诊断字段。
+
+    每维取该维规则集合内 `status in ("pass", "fail")` 且 `total_checked > 0`
+    的结果，按 `1 - Σfailed/Σtotal_checked` 求值；无有效分母即「未评价」
+    （None），不按 0 分计入。综合分只在已评价维度上重新归一化权重。
+
+    Returns:
+        {5 维: float | None, "overall": float | None, "evaluated": dict[str, bool],
+         "rule_pass_rate": float, "evaluation_errors": list[dict], "profile": "v3"}
+    """
+    results = list(attr_results) + list(topo_results)
+
+    # 规则执行异常（status="error"）→ 该报告整体不可信，判定降为 not_evaluated
+    evaluation_errors = [
+        {"rule_code": r.rule_code, "rule_name": r.rule_name, "message": r.message}
+        for r in results if r.status == "error"
+    ]
+
+    scores: dict[str, float | None] = {}
+    evaluated: dict[str, bool] = {}
+    for dim, codes in DIMENSION_RULES.items():
+        relevant = [
+            r for r in results
+            if r.rule_code in codes and r.status in ("pass", "fail") and r.total_checked > 0
+        ]
+        if not relevant:
+            scores[dim] = None
+            evaluated[dim] = False
+            continue
+        failed = sum(r.failed_count for r in relevant)
+        total = sum(r.total_checked for r in relevant)
+        scores[dim] = round(min(1.0, max(0.0, 1 - failed / total)), 4)
+        evaluated[dim] = True
+
+    active = [d for d in DIMENSION_RULES if evaluated[d]]
+    if active:
+        weight_sum = sum(WEIGHTS[d] for d in active)
+        overall = round(
+            sum(scores[d] * WEIGHTS[d] for d in active) / weight_sum, 4
+        )
+    else:
+        overall = None
+
+    # 条目通过率（诊断）：只看状态，与要素量无关
+    entry_passed = sum(1 for r in results if r.status == "pass")
+    entry_failed = sum(1 for r in results if r.status == "fail")
+    denominator = entry_passed + entry_failed
+    rule_pass_rate = round(entry_passed / denominator, 4) if denominator else 1.0
+
+    return {
+        **scores,
+        "overall": overall,
+        "evaluated": evaluated,
+        "rule_pass_rate": rule_pass_rate,
+        "evaluation_errors": evaluation_errors,
+        "profile": "v3",
+    }
+
+
+def compute_scores(
+    attr_results: list[AttrCheckResult],
+    topo_results: list[TopologyCheckResult],
+) -> dict:
+    """按 `settings.scoring_profile` 分发（v2 回滚开关 / v3 默认）。"""
+    if settings.scoring_profile == "v3":
+        return compute_scores_v3(attr_results, topo_results)
+    return compute_scores_v2(attr_results, topo_results)
+
+
 # ── 主入口 ───────────────────────────────────────────────────────────────────
 
 async def run_quality_check(
@@ -124,8 +240,10 @@ async def run_quality_check(
             "topo_results": [...],
             "topo_summary": {...},
             "scores": {...},
-            "total_violations": int,
+            "total_violations": int,      # 失败要素数之和
             "violation_samples": [...],
+            "feature_count": int,         # 文件要素数（stored_files.feature_count）
+            "violation_count": int,       # 不通过条目数（status == "fail" 的条目）
         }
     """
     # ── Phase 0.5: 无图形要素守卫 ─────────────────────────────────
@@ -142,15 +260,34 @@ async def run_quality_check(
             "by_severity": {"error": 0, "warning": 0},
             "message": "文件无图形要素（feature_count=0），质检无法执行",
         }
+        if settings.scoring_profile == "v3":
+            # v3：没有可检要素 = 一维都没评价。不能伪造 0 分（也不能像 v2 那样
+            # 满分通过）；判定由 derive_verdict(None) 落到 not_evaluated。
+            scores = {
+                "completeness": None, "accuracy": None, "consistency": None,
+                "uniqueness": None, "topology": None, "overall": None,
+                "evaluated": {d: False for d in WEIGHTS},
+                "rule_pass_rate": 1.0,      # 无条目可计，按「无失败」的约定
+                "evaluation_errors": [],
+                "profile": "v3",
+            }
+        else:
+            # v2 回滚口径：保持既有行为（空结果 = 0 分，判 fail）
+            scores = {
+                "completeness": 0.0, "accuracy": 0.0, "consistency": 0.0,
+                "uniqueness": 0.0, "topology": 0.0, "overall": 0.0,
+                "profile": "v2",
+            }
         return {
             "attr_results": [],
             "attr_summary": dict(_empty),
             "topo_results": [],
             "topo_summary": dict(_empty),
-            "scores": {"completeness": 0.0, "accuracy": 0.0, "consistency": 0.0,
-                       "uniqueness": 0.0, "topology": 0.0, "overall": 0.0},
+            "scores": scores,
             "total_violations": 0,
             "violation_samples": [],
+            "feature_count": 0,
+            "violation_count": 0,
         }
 
     # ── Phase 1: 属性结构检查 ────────────────────────────────────────
@@ -213,6 +350,11 @@ async def run_quality_check(
         r.failed_count for r in topo_results if r.status == "fail"
     )
 
+    # 不通过条目数（v3 口径：与 total_violations 的「失败要素数之和」不同）
+    violation_count = sum(
+        1 for r in list(attr_results) + list(topo_results) if r.status == "fail"
+    )
+
     return {
         "attr_results": [_check_to_dict(r) for r in attr_results],
         "attr_summary": attr_summary,
@@ -221,6 +363,9 @@ async def run_quality_check(
         "scores": scores,
         "total_violations": total_violations,
         "violation_samples": violation_samples,
+        # 要素数取自 stored_files.feature_count（Phase 0.5 已查），不是检查项数
+        "feature_count": int(_fc or 0),
+        "violation_count": violation_count,
     }
 
 
@@ -235,6 +380,7 @@ def _check_to_dict(r: AttrCheckResult) -> dict:
         "layer": r.layer,
         "failed_count": r.failed_count,
         "total_checked": r.total_checked,
+        "denominator_scope": r.denominator_scope,
         "expected": r.expected,
         "actual": r.actual,
         "message": r.message,
@@ -250,6 +396,7 @@ def _topo_to_dict(r: TopologyCheckResult) -> dict:
         "severity": r.severity,
         "failed_count": r.failed_count,
         "total_checked": r.total_checked,
+        "denominator_scope": r.denominator_scope,
         "message": r.message,
         "feature_indices": r.feature_indices[:50],
         "pairs": r.pairs[:50],

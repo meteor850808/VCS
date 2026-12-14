@@ -629,9 +629,9 @@ curl -X POST -H "X-API-Key: vcs_xxx" http://127.0.0.1:45679/api/v1/quality-rules
 │   ├── services/                   (28) 业务服务 + quality/ 子包（5）
 │   ├── frontend/                   SPA（index.html / app.js / test.html / vendor/）
 │   └── workers/                    Celery（celery_app / tasks / batch_tasks / beat_schedule）
-├── alembic/versions/               数据库迁移（最新 0013_cad_enhancement，共 13 个）
+├── alembic/versions/               数据库迁移（最新 0018_model_schema_alignment，主版本 0001–0018）
 ├── scripts/                        (20) 初始化/迁移/修复/冒烟/变异测试等
-├── tests/                          88 个 test_*.py + fixtures/ + e2e/ + integration/
+├── tests/                          100 个 test_*.py + fixtures/ + e2e/ + integration/
 ├── deploy/                         Windows 离线一键部署子系统（v2.23）
 ├── docker/                         Dockerfile/compose/nginx/entrypoint（v2.24 生产加固）
 ├── docs/                           BASELINE/设计文档/ADR/revision/archive
@@ -772,10 +772,13 @@ pytest tests/ -v
 
 > 下表为**重点版本摘要**；逐版本完整明细见 [`docs/revision_history.md`](docs/revision_history.md) 与 `docs/revision_vX_Y.md`。
 
-**当前版本**: 2.24.0 — Docker 生产加固（内网 Linux 单机可交付）
+**当前版本**: 2.25.2 — N+1 批量化 + 可测基准（含 v2.25.0 评分口径 v3 要素级派生）
 
 | 版本 | 日期 | 变更 |
 |------|------|------|
+| **2.25.2** | **2026-11-18** | **几何读取 N+1 批量化（跨三张要素分区表每表 1 次 SELECT，DB 往返与要素数无关）+ pyproj Transformer 按 CRS 对缓存 + 六场景 N+1 基准脚本 `scripts/bench_n1.py`（无 API / 表结构 / 评分口径变更）** |
+| **2.25.1** | 2026-11-12 | 归属列统一写 `AuthContext.owner_id`（超管归属落 NULL，消除外部键冲突）+ 迁移 `0015`–`0018` 把迁移链/生产库/ORM 三方对齐（无新增业务功能） |
+| **2.25.0** | **2026-11-10** | **五维评分口径 v3：维度分改要素级派生 `1 - Σfailed/Σtotal`，未评价维度剔出加权并按 `WEIGHTS` 归一化；T06–T10 与 31010007/8/9 降为诊断项不计分；`verdict` 后端单点派生；迁移 `0014` 新增 `scoring_profile`/`score_evaluated`/`evaluation_errors` 并放宽五维列为可空（v3 与 v2 分数不可直接比较）** |
 | **2.24.0** | **2026-10-13** | **Docker 生产加固：Nginx 反代 + 自签 TLS、Docker secrets、entrypoint 派生连接串、镜像内构建 LibreDWG + mdbtools（Linux DWG/MDB 可用）、Flower/Beat 修复、CI 双架构镜像构建发布 + Makefile 发布脚本** |
 | **2.23.0** | **2026-10-09** | **Windows 离线一键部署子系统 `deploy/`：联网机构建离线资源包（manifest SHA-256）+ 目标机十二阶段安装（PG 15.15 / PostGIS 3.6.1 / Redis / venv / 迁移 / 凭证落盘）** |
 | **2.22.0–2.22.3** | 2026-09-22~29 | data.py 纯函数收口 + 孤儿模块清除 + pytest 基建现代化 + 导入/导出/模板单框三段重构 + CSV 无损归档往返 + 字段-字典绑定模板往返；全代码库 100% 覆盖 |

@@ -46,6 +46,7 @@ from app.schemas.quality import (
 )
 from app.services.quality_checker import run_quality_check, check_quality
 from app.services.quality_checker import WEIGHTS  # 五维权重唯一权威来源
+from app.services.quality_checker import derive_verdict  # 判定唯一来源
 from app.services.quality_checker import generate_html_report, generate_json_report  # noqa: F401
 from app.services.topology_checker import TopologyConfig
 from app.services.quality_exporter import export_violations_geojson, export_violations_excel
@@ -70,6 +71,49 @@ def _overall_from_scores(
         + topology * WEIGHTS["topology"],
         4,
     )
+
+
+def _resolve_overall(report) -> float | None:
+    """统一读路径：库里的综合分优先，历史 v2 行兜底重算，v3 无分值返回 None。
+
+    - `score_overall` 非空 → 直接用（四舍五入 4 位）
+    - `score_overall` 为空且 `scoring_profile` 是 "v2" 且五列至少有一个非空
+      → 用五列按 WEIGHTS 兜底（v2.5 起写入的 v2 行五列齐全）
+    - 其它（v3 全维度未评价 / 五列全空的兼容分支 / 异常）→ None，
+      让调用方显示「未评价」而不是伪造 0%
+    """
+    if report.score_overall is not None:
+        return round(report.score_overall, 4)
+    dims = (
+        report.score_completeness, report.score_accuracy,
+        report.score_consistency, report.score_uniqueness, report.score_topology,
+    )
+    if getattr(report, "scoring_profile", "v2") == "v2" and any(d is not None for d in dims):
+        return _overall_from_scores(*(d if d is not None else 0.0 for d in dims))
+    return None
+
+
+def _verdict_of(report) -> str:
+    """统一判定读路径：必须带上库里的 `evaluation_errors`。
+
+    写入端用 `derive_verdict(overall, evaluation_errors)` 判过；读路径若只传
+    overall，含异常规则的报告会从 `not_evaluated` 变成 `pass`/`warn`/`fail`，
+    把不可信的分数当成合格展示。
+    """
+    return derive_verdict(
+        _resolve_overall(report),
+        getattr(report, "evaluation_errors", None) or [],
+    )
+
+
+def _verdict_color(verdict: str) -> str:
+    """判定 → 颜色（阈值映射集中在本函数，HTML/其它渲染不得复写字面量）。"""
+    return {
+        "pass": "#27ae60",
+        "warn": "#f39c12",
+        "fail": "#e74c3c",
+        "not_evaluated": "#7f8c8d",
+    }.get(verdict, "#7f8c8d")
 
 
 # ── 质检执行 ────────────────────────────────────────────────────────────────
@@ -119,7 +163,7 @@ async def quality_check_stored_file(
             cnt = (await db.execute(
                 select(func.count()).select_from(model).where(
                     model.stored_file_id == file_id,
-                    model.api_key_id == api_key.id,
+                    api_key.scope_clause(model),
                 )
             )).scalar() or 0
             actual += cnt
@@ -163,7 +207,7 @@ async def quality_check_stored_file(
 
     # 立即缓存 api_key_id：run_quality_check 运行期间 topology_checker 可能
     # 触发 db.rollback()，导致 session 内所有 ORM 对象过期 → MissingGreenlet
-    api_key_id = api_key.id
+    api_key_id = api_key.owner_id
 
     # 执行质检
     check_result = await run_quality_check(
@@ -216,6 +260,10 @@ async def quality_check_stored_file(
         score_uniqueness=scores["uniqueness"],
         score_topology=scores["topology"],
         score_overall=scores["overall"],
+        # v3 口径元数据
+        scoring_profile=scores.get("profile", "v2"),
+        score_evaluated=scores.get("evaluated"),
+        evaluation_errors=scores.get("evaluation_errors") or None,
         html_report_path=html_path,
         json_report_path=json_path,
     )
@@ -234,11 +282,25 @@ async def quality_check_stored_file(
         attr_summary=CheckSummary(**check_result["attr_summary"]),
         topo_results=[TopoCheckItemResult(**r) for r in check_result["topo_results"]],
         topo_summary=CheckSummary(**check_result["topo_summary"]),
-        scores=DimensionScores(**scores),
+        scores=DimensionScores(
+            completeness=scores["completeness"],
+            accuracy=scores["accuracy"],
+            consistency=scores["consistency"],
+            uniqueness=scores["uniqueness"],
+            topology=scores["topology"],
+            overall=scores["overall"],
+            evaluated=scores.get("evaluated", {}),
+            rule_pass_rate=scores.get("rule_pass_rate", 1.0),
+        ),
         total_violations=check_result["total_violations"],
         violation_samples=[ViolationSample(**s) for s in check_result["violation_samples"]],
         checked_layers=report.checked_layers,
         created_at=report.created_at,
+        # v3 派生字段
+        verdict=derive_verdict(scores["overall"], scores.get("evaluation_errors")),
+        scoring_profile=scores.get("profile", "v2"),
+        violation_count=check_result["violation_count"],
+        evaluation_errors=scores.get("evaluation_errors") or [],
     )
 
 
@@ -274,7 +336,7 @@ async def quality_check_upload(
 
     # 立即缓存 api_key_id：run_quality_check 运行期间 topology_checker 可能
     # 触发 db.rollback()，导致 session 内所有 ORM 对象过期 → MissingGreenlet
-    api_key_id = api_key.id
+    api_key_id = api_key.owner_id
 
     # 优先使用新 orchestrator（如果指定了标准）
     if data_standard_id:
@@ -282,7 +344,7 @@ async def quality_check_upload(
         tmp_sf_id = str(uuid.uuid4())
         tmp_sf = StoredFile(
             id=tmp_sf_id,
-            api_key_id=api_key.id,
+            api_key_id=api_key.owner_id,
             original_name=file.filename,
             layer_name=Path(file.filename).stem,
             content_type=file.content_type or "application/octet-stream",
@@ -318,7 +380,7 @@ async def quality_check_upload(
                 api_key_id=api_key_id,
                 file_name=file.filename,
                 detected_format="upload",
-                total_features=check_result["attr_summary"].get("total", 0),
+                total_features=check_result["feature_count"],
                 total_fields=0,
                 completeness_score=scores["completeness"],
                 constraint_violations=check_result["attr_results"],
@@ -333,6 +395,10 @@ async def quality_check_upload(
                 score_uniqueness=scores["uniqueness"],
                 score_topology=scores["topology"],
                 score_overall=scores["overall"],
+                # v3 口径元数据
+                scoring_profile=scores.get("profile", "v2"),
+                score_evaluated=scores.get("evaluated"),
+                evaluation_errors=scores.get("evaluation_errors") or None,
             )
             db.add(report)
             await db.commit()
@@ -359,6 +425,11 @@ async def quality_check_upload(
                 score_overall=report.score_overall,
                 checked_layers=report.checked_layers,
                 created_at=report.created_at,
+                # v3 派生字段
+                verdict=derive_verdict(scores["overall"], scores.get("evaluation_errors")),
+                scoring_profile=scores.get("profile", "v2"),
+                violation_count=check_result["violation_count"],
+                evaluation_errors=scores.get("evaluation_errors") or [],
             )
 
         except Exception as e:
@@ -370,7 +441,7 @@ async def quality_check_upload(
     from app.core.db_utils import load_standard_fields
     standard_fields = None
     if data_standard_id:
-        standard_fields = await load_standard_fields(db, data_standard_id, api_key.id)
+        standard_fields = await load_standard_fields(db, data_standard_id, api_key.owner_id)
         if standard_fields is None:
             raise HTTPException(status_code=404, detail="数据标准不存在")
 
@@ -397,7 +468,7 @@ async def quality_check_upload(
 
     report = QualityReport(
         id=report_id,
-        api_key_id=api_key.id,
+        api_key_id=api_key.owner_id,
         file_name=file.filename,
         detected_format=result.detected_format,
         total_features=result.total_features,
@@ -416,6 +487,8 @@ async def quality_check_upload(
         data_standard_id=result.data_standard_id,
         html_report_path=html_path,
         json_report_path=json_path,
+        # 旧同步接口不产五维分，口径按 v2 如实标注；五列全空 → 读路径返回 None
+        scoring_profile="v2",
     )
     db.add(report)
     await db.commit()
@@ -438,7 +511,9 @@ async def quality_check_upload(
         json_report_path=report.json_report_path,
         checked_layers=report.checked_layers,
         created_at=report.created_at,
-        score_overall=report.score_overall or 0.0,  # 旧接口无五维分数列
+        # 旧接口无五维分数列：综合分与判定如实为「未评价」，不伪造 0 分
+        score_overall=report.score_overall,
+        verdict=_verdict_of(report),
     )
 
 
@@ -509,6 +584,8 @@ async def get_quality_report(
             sev = r.get("severity", "warning")
             severity_dist[sev] = severity_dist.get(sev, 0) + 1
 
+    overall = _resolve_overall(report)
+
     return QualityReportDetail(
         id=report.id,
         job_id=report.job_id,
@@ -529,11 +606,11 @@ async def get_quality_report(
         stored_file_id=report.stored_file_id,
         attribute_summary=report.attribute_summary,
         topology_summary=report.topology_summary,
-        score_completeness=report.score_completeness or 0.0,
-        score_accuracy=report.score_accuracy or 0.0,
-        score_consistency=report.score_consistency or 0.0,
-        score_uniqueness=report.score_uniqueness or 0.0,
-        score_topology=report.score_topology or 0.0,
+        score_completeness=report.score_completeness,
+        score_accuracy=report.score_accuracy,
+        score_consistency=report.score_consistency,
+        score_uniqueness=report.score_uniqueness,
+        score_topology=report.score_topology,
         html_report_path=report.html_report_path,
         json_report_path=report.json_report_path,
         checked_layers=report.checked_layers,
@@ -543,13 +620,13 @@ async def get_quality_report(
         total_violations=total_violations,
         violation_samples=[ViolationSample(**s) for s in violation_samples],
         severity_dist=severity_dist,
-        score_overall=_overall_from_scores(
-            report.score_completeness or 0.0,
-            report.score_accuracy or 0.0,
-            report.score_consistency or 0.0,
-            report.score_uniqueness or 0.0,
-            report.score_topology or 0.0,
-        ) if report.score_overall is None else round(report.score_overall, 4),
+        score_overall=overall,
+        # 判定必须带上库里的 evaluation_errors（写入端就是按它判的）
+        verdict=_verdict_of(report),
+        scoring_profile=getattr(report, "scoring_profile", "v2"),
+        # 0014 迁移是读这两列的硬前置（列已映射，未迁移会直接报缺列）
+        evaluated=getattr(report, "score_evaluated", None) or {},
+        evaluation_errors=getattr(report, "evaluation_errors", None) or [],
     )
 
 
@@ -570,41 +647,49 @@ async def get_quality_report_html(
         raise HTTPException(status_code=404, detail="报告不存在")
 
     # 从数据库数据即时生成 HTML 报告（不依赖磁盘文件）
-    overall = _overall_from_scores(
-        report.score_completeness or 0,
-        report.score_accuracy or 0,
-        report.score_consistency or 0,
-        report.score_uniqueness or 0,
-        report.score_topology or 0,
-    ) * 100
-
-    def _sc(v):
-        if v >= 85: return "#27ae60"
-        if v >= 60: return "#f39c12"
-        return "#e74c3c"
+    overall = _resolve_overall(report)          # float | None，0..1 量纲
+    verdict = _verdict_of(report)
+    evaluated_map = getattr(report, "score_evaluated", None) or {}
 
     # 【S5】SVG 环形仪表（内联，零 CDN）
-    def _donut(pct: float, color: str, size: int = 84) -> str:
+    def _donut(pct: float, color: str, size: int = 84, text: str | None = None) -> str:
         r = (size - 12) / 2
         c = 2 * 3.14159265 * r
         filled = max(0, min(100, pct)) / 100 * c
+        label = text if text is not None else f"{pct:.0f}%"
         return (
             f'<svg width="{size}" height="{size}" viewBox="0 0 {size} {size}" style="transform:rotate(-90deg)">'
             f'<circle cx="{size/2}" cy="{size/2}" r="{r}" fill="none" stroke="#eef1f5" stroke-width="9"/>'
             f'<circle cx="{size/2}" cy="{size/2}" r="{r}" fill="none" stroke="{color}" stroke-width="9" '
             f'stroke-linecap="round" stroke-dasharray="{filled:.1f} {c:.1f}"/>'
             f'<text x="{size/2}" y="{size/2+5}" fill="{color}" font-size="{size*0.24}" font-weight="700" '
-            f'text-anchor="middle" transform="rotate(90 {size/2} {size/2})">{pct:.0f}%</text></svg>'
+            f'text-anchor="middle" transform="rotate(90 {size/2} {size/2})">{label}</text></svg>'
         )
 
-    def _dim_card(key: str, label: str, val: float) -> str:
+    def _dim_card(key: str, label: str, val: float | None) -> str:
+        """单维度卡；未评价（值缺失或 evaluated=False）显示「— / 未评价」，不显示 0%。"""
+        if val is None or evaluated_map.get(key) is False:
+            grey = _verdict_color("not_evaluated")
+            return (
+                f'<div class="dim"><div>{_donut(0, grey, text="—")}</div>'
+                f'<div class="dim-lbl">{label}</div>'
+                f'<div class="dim-val" style="color:{grey}">未评价</div></div>'
+            )
         pct = val * 100
-        color = _sc(pct)
+        color = _verdict_color(derive_verdict(val))
         return (
             f'<div class="dim"><div>{_donut(pct, color)}</div>'
             f'<div class="dim-lbl">{label}</div>'
             f'<div class="dim-val" style="color:{color}">{pct:.0f}%</div></div>'
         )
+
+    overall_color = _verdict_color(verdict)
+    if overall is None:
+        overall_donut = _donut(0, overall_color, text="—")
+        overall_val = "未评价"
+    else:
+        overall_donut = _donut(overall * 100, overall_color)
+        overall_val = f"{overall * 100:.0f}"
 
     # 【S5】严重度分布
     attr_list = report.constraint_violations or []
@@ -701,12 +786,12 @@ th {{ background: #f8f9fa; font-weight: 600; }}
 <h1>📊 质量检查报告</h1>
 <div class="meta">文件: {report.file_name} ｜ 要素数: {report.total_features} ｜ 违规总数: {total_failed} ｜ 生成时间: {str(report.created_at)[:19]}</div>
 <div class="scores">
-  <div class="dim"><div>{_donut(overall, _sc(overall))}</div><div class="dim-lbl">综合评分</div><div class="dim-val" style="color:{_sc(overall)}">{overall:.0f}</div></div>
-  {_dim_card('completeness','完整性', report.score_completeness or 0)}
-  {_dim_card('accuracy','准确性', report.score_accuracy or 0)}
-  {_dim_card('consistency','一致性', report.score_consistency or 0)}
-  {_dim_card('uniqueness','唯一性', report.score_uniqueness or 0)}
-  {_dim_card('topology','拓扑', report.score_topology or 0)}
+  <div class="dim"><div>{overall_donut}</div><div class="dim-lbl">综合评分</div><div class="dim-val" style="color:{overall_color}">{overall_val}</div></div>
+  {_dim_card('completeness','完整性', report.score_completeness)}
+  {_dim_card('accuracy','准确性', report.score_accuracy)}
+  {_dim_card('consistency','一致性', report.score_consistency)}
+  {_dim_card('uniqueness','唯一性', report.score_uniqueness)}
+  {_dim_card('topology','拓扑', report.score_topology)}
 </div>
 <h3>严重度分布</h3>
 <div class="sev-box">{sev_html}</div>
@@ -760,22 +845,35 @@ async def list_quality_reports(
     )
     result = await db.execute(query)
     reports = result.scalars().all()
-    return [
-        QualityReportBrief(
+
+    def _brief(r: QualityReport) -> QualityReportBrief:
+        # 不通过条目数（旧 issues_count 语义是「结果条目数」，会把 pass 条目也算进去）
+        violation_count = sum(
+            1
+            for item in list(r.constraint_violations or []) + list(r.topology_violations or [])
+            if isinstance(item, dict) and item.get("status") == "fail"
+        )
+        overall = _resolve_overall(r)
+        return QualityReportBrief(
             id=r.id,
             file_name=r.file_name,
             detected_format=r.detected_format,
             completeness_score=r.completeness_score,
             total_features=r.total_features,
             total_fields=r.total_fields,
-            issues_count=len(r.constraint_violations or []) + len(r.topology_violations or []),
+            issues_count=violation_count,  # deprecated 字段，保留兼容：与 violation_count 同值
             created_at=r.created_at,
-            # v2.5 五维评分
-            score_completeness=r.score_completeness or 0.0,
-            score_accuracy=r.score_accuracy or 0.0,
-            score_consistency=r.score_consistency or 0.0,
-            score_uniqueness=r.score_uniqueness or 0.0,
-            score_topology=r.score_topology or 0.0,
+            # v2.5 五维评分（v3 未评价的维度为 NULL，不得就地转成 0.0）
+            score_completeness=r.score_completeness,
+            score_accuracy=r.score_accuracy,
+            score_consistency=r.score_consistency,
+            score_uniqueness=r.score_uniqueness,
+            score_topology=r.score_topology,
+            # v3 口径元数据
+            score_overall=overall,
+            verdict=_verdict_of(r),
+            scoring_profile=getattr(r, "scoring_profile", "v2"),
+            violation_count=violation_count,
             # 违规明细
             constraint_violations=r.constraint_violations,
             topology_violations=r.topology_violations,
@@ -787,8 +885,8 @@ async def list_quality_reports(
             stored_file_id=r.stored_file_id,
             data_standard_id=r.data_standard_id,
         )
-        for r in reports
-    ]
+
+    return [_brief(r) for r in reports]
 
 
 # ── GET /quality/{report_id}/export ──────────────────────────────────────────

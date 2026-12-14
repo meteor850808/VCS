@@ -67,6 +67,8 @@ class TopologyCheckResult:
     subtype: str = ""       # max_area / min_area / etc.
     failed_count: int = 0
     total_checked: int = 0
+    # v3：分母口径。full=全量检查；truncated=分母被截断（见 _make_result）
+    denominator_scope: str = "full"
     message: str = ""
     feature_indices: list[int] = field(default_factory=list)
     pairs: list[tuple[int, int]] = field(default_factory=list)
@@ -384,7 +386,10 @@ async def run_topology_checks(
     # ── T1: 空几何 ────────────────────────────────────────────────────
     if "empty_geometry" in active_rules:
         total_empty = 0
+        # 分母 = 参与检查的要素总数（各几何类型之和，与 counts 同一查询口径）
+        total_rows = 0
         for gtype in check_models:
+            total_rows += counts.get(gtype, 0)
             model = MODEL_MAP[gtype]
             q = select(func.count()).select_from(model).where(
                 model.stored_file_id == stored_file_id,
@@ -396,7 +401,8 @@ async def run_topology_checks(
             total_empty += empty_count
         results.append(_make_result(
             "empty_geometry", status="fail" if total_empty > 0 else "pass",
-            failed_count=total_empty, message=f"发现 {total_empty} 条空几何" if total_empty else "无空几何",
+            failed_count=total_empty, total_checked=total_rows,
+            message=f"发现 {total_empty} 条空几何" if total_empty else "无空几何",
         ))
 
     # ── T2: 自相交 (shapely 混合) ────────────────────────────────────
@@ -779,6 +785,9 @@ async def run_topology_checks(
         if layer_filter:
             q = q.where(_lc(PolygonFeature))
         rows = (await db.execute(q)).all()
+        analyzed = len(rows[:5000])  # 限制分析量
+        # 总行数超过上限时分母被截断，失败率不能直接外推为要素级比例
+        scope = "truncated" if len(rows) > 5000 else "full"
         irregular_count = 0
         irregular_indices = []
         for r in rows[:5000]:  # 限制分析量
@@ -809,14 +818,16 @@ async def run_topology_checks(
             results.append(_make_result(
                 "irregular_polygon", status="fail",
                 failed_count=irregular_count,
-                total_checked=min(len(rows), 5000),
+                total_checked=analyzed,
+                denominator_scope=scope,
                 message=f"发现 {irregular_count} 个不规则面 (边数<{min_sides} 或凸度<{conv_thresh})",
                 feature_indices=irregular_indices[:500],
             ))
         else:
             results.append(_make_result(
                 "irregular_polygon", status="pass",
-                total_checked=min(len(rows), 5000),
+                total_checked=analyzed,
+                denominator_scope=scope,
                 message=f"无不规则面 (最少边数: {min_sides}, 凸度阈值: {conv_thresh})",
             ))
 
@@ -890,9 +901,14 @@ def _make_result(
     message: str = "",
     feature_indices: list[int] | None = None,
     pairs: list[tuple[int, int]] | None = None,
+    denominator_scope: str = "full",
     **kwargs,
 ) -> TopologyCheckResult:
-    """快捷构造 TopologyCheckResult。"""
+    """快捷构造 TopologyCheckResult。
+
+    `denominator_scope` 必须是显式形参：若靠 `**kwargs` 传，它会被塞进
+    `detail` 字典而不是字段，v3 的要素级派生就读不到分母口径。
+    """
     code, name, severity = ALL_RULES.get(rule_code, ("T??", rule_code, "warning"))
     return TopologyCheckResult(
         rule_code=code,
@@ -901,6 +917,7 @@ def _make_result(
         severity=severity if status == "fail" else "info",
         failed_count=failed_count,
         total_checked=total_checked,
+        denominator_scope=denominator_scope,
         message=message,
         feature_indices=feature_indices or [],
         pairs=pairs or [],

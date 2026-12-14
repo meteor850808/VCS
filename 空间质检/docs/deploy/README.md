@@ -1,17 +1,21 @@
 # 部署（Deploy）文件索引
 
 > 本目录仅做索引说明，实际部署脚本与离线资源包均保留在项目 `deploy/` 目录中，不做移动，以保持现有脚本与一键部署流程稳定。
+> 本文件位于 `docs/deploy/`，故指向**仓库根**的文件需 `../../`，指向 **`docs/`** 的文件需 `../`。
+> Windows 离线部署的**运维手册**（交付、安装、排障、凭证）见 [`../../deploy/README.md`](../../deploy/README.md)，本文件只做文件索引。
 
 ## 根目录一键部署入口
 
 | 文件 | 说明 |
 |---|---|
-| `../deploy_windows.bat` | Windows 部署脚本（v2.23.0 起薄封装，转调 `deploy\deploy_offline.bat`） |
-| `../deploy_linux.sh` | Linux 部署脚本 |
-| `../restart.bat` | Windows 一键重启脚本 |
-| `../restart.sh` | Linux 一键重启脚本 |
+| `../../deploy_windows.bat` | Windows 部署脚本（v2.23.0 起薄封装，转调 `deploy\deploy_offline.bat`） |
+| `../../deploy_linux.sh` | Linux 部署脚本 |
+| `../../restart.bat` | Windows 一键重启脚本 |
+| `../../restart.sh` | Linux 一键重启脚本 |
 
 ## `deploy/` 目录（Windows 离线一键部署子系统 v2.23.0）
+
+> 下表路径**相对仓库根的 `deploy/` 目录**（即实际位置为 `deploy/<名称>`）。
 
 ### 入口与编排
 
@@ -62,7 +66,7 @@
 
 ## 相关文档
 
-- [Windows 离线一键部署子系统说明](README.md)（位于 `deploy/README.md`）
+- [Windows 离线一键部署子系统说明](../../deploy/README.md)（位于仓库根 `deploy/README.md`）
 - [v2.23.0 修订记录](../revision_v2_23_0.md) —— Windows 离线一键部署子系统完整设计与实现
 - [项目基准线](../../BASELINE.md) —— 部署子系统章节
 - [Docker 运维手册](../docker_ops_manual_v2_24_0.md) —— 容器化部署路径

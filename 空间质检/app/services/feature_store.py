@@ -7,6 +7,7 @@ v2.10 变更（分区化）：
 - 移除 max_features 截断（流式全量入库）
 """
 
+import json
 import logging
 import uuid
 from typing import AsyncIterator
@@ -16,6 +17,7 @@ logger = logging.getLogger(__name__)
 from geoalchemy2 import functions as geo_func
 from geoalchemy2 import WKTElement
 from shapely import wkt as shp_wkt
+from shapely.geometry import mapping as _shp_mapping
 from sqlalchemy import select, func, text, union_all, literal_column, case, delete, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -403,18 +405,18 @@ async def transform_features_by_file(
     failed = 0
 
     for tbl in ALL_FEATURE_TABLES:
+        # N+1 → 每表 1 次：几何计算列下推进首条批量 SELECT，随实体行一起取回。
+        # target_srid 固定，无需 ST_SRID；原始 geometry 不做 ST_Transform。
         rows = await db.execute(
-            select(tbl).where(
-                tbl.stored_file_id == stored_file_id,
-            )
+            select(
+                tbl,
+                geo_func.ST_AsText(tbl.geometry).label("_wkt"),
+            ).where(tbl.stored_file_id == stored_file_id)
         )
-        features = rows.scalars().all()
-        for feat in features:
+        for row in rows.all():
+            feat = row[0]
+            wkt_str = row._wkt
             total += 1
-            wkt_row = await db.execute(
-                select(geo_func.ST_AsText(feat.geometry)).where(tbl.id == feat.id)
-            )
-            wkt_str = wkt_row.scalar()
             if not wkt_str:
                 continue
             geom = shp_wkt.loads(wkt_str)
@@ -451,22 +453,21 @@ async def repair_features_by_file(
     fixed = 0
 
     for tbl in ALL_FEATURE_TABLES:
+        # N+1 → 每表 1 次：ST_AsText / ST_SRID 随实体行一起取回。
+        # 几何列无 SRID typmod，必须逐行读 ST_SRID，不假设统一 SRID；
+        # 原始 geometry 不做 ST_Transform。
         rows = await db.execute(
-            select(tbl).where(
-                tbl.stored_file_id == stored_file_id,
-            )
+            select(
+                tbl,
+                geo_func.ST_AsText(tbl.geometry).label("_wkt"),
+                geo_func.ST_SRID(tbl.geometry).label("_srid"),
+            ).where(tbl.stored_file_id == stored_file_id)
         )
-        features = rows.scalars().all()
-        for feat in features:
+        for row in rows.all():
+            feat = row[0]
+            wkt_str = row._wkt
+            feat_srid = row._srid or 4326
             total += 1
-            wkt_row = await db.execute(
-                select(
-                    geo_func.ST_AsText(feat.geometry),
-                    geo_func.ST_SRID(feat.geometry),
-                ).where(tbl.id == feat.id)
-            )
-            row = wkt_row.one()
-            wkt_str, feat_srid = row[0], row[1] or 4326
             if not wkt_str:
                 continue
             geom = shp_wkt.loads(wkt_str)
@@ -486,6 +487,80 @@ async def repair_features_by_file(
     return {"repaired": fixed, "total": total}
 
 
+# ── 只读路径的批量几何读取（N+1 → 每表 1 次 DB 往返）────────────────────────
+
+# 计算列格式开关：True = ST_AsGeoJSON 直出；False = ST_AsText + shapely 管线。
+# 等价性裁决（tests/test_n1_batch.py::TestGeojsonWktEquivalence，PostGIS 3.6 实测）：
+# ST_AsGeoJSON 虽与旧 ST_AsText → shapely.wkt.loads → mapping 在普通几何上等价，
+# 但对 spatial_ref_sys 中不存在的 SRID（如自定义 9999 / 918985）会直接报错
+# "SRID x unknown in spatial_ref_sys table"；旧路径的 ST_AsText 对同一几何正常输出。
+# 为保持行为等价，故取 False：几何计算列改用 ST_AsText，helper 内复用旧 shapely
+# 管线（_geojson_from_geometry_row），仍是「每表 1 次查询」，不恢复 N+1。
+# 将来若 PostGIS 修复该限制，改此单一开关即可切回 ST_AsGeoJSON 直出。
+_GEOM_COLUMN_AS_GEOJSON = False
+
+
+async def _iter_geometry_rows(db, stored_file_id, *, as_geojson: bool = True):
+    """跨三张分区表各发 1 条 SELECT，批量取出要素行 + 几何计算列。
+
+    旧的两条只读路径（导出 / 变换）先 `select(tbl)` 取全行，再对**每个要素**
+    发一条 `ST_AsText(geometry)`——即 N+1。此 helper 把几何计算列下推进首条
+    批量 SELECT，使 DB 往返降为「每表 1 次」，与要素数无关。
+
+    `as_geojson=True` 用 `ST_AsGeoJSON(geometry).label("_geojson")`；
+    `False` 用 `ST_AsText(geometry).label("_wkt")`（等价性回退）。
+
+    几何列**无 SRID typmod**，且这两条路径历史上都原样输出入库几何
+    （导出文档亦明确「不做坐标系变换」），因此这里**不使用 ST_Transform**。
+    预览接口的 SRID=4326 归一（:352-357）属于无关路径，勿套用。
+    """
+    for tbl in ALL_FEATURE_TABLES:
+        geom_col = (
+            geo_func.ST_AsGeoJSON(tbl.geometry).label("_geojson")
+            if as_geojson
+            else geo_func.ST_AsText(tbl.geometry).label("_wkt")
+        )
+        q = select(
+            tbl.id,
+            tbl.feature_index,
+            tbl.layer_name,
+            tbl.properties,
+            geom_col,
+        ).where(tbl.stored_file_id == stored_file_id)
+        rows = (await db.execute(q)).all()
+        for row in rows:
+            yield tbl, row
+
+
+def _geojson_from_geometry_row(row, *, as_geojson: bool = True):
+    """把 `_iter_geometry_rows` 的计算列统一转成 GeoJSON geometry dict。
+
+    收敛导出 / 变换两条只读路径共用的「几何列 → GeoJSON」管道。
+    计算列为空（NULL 几何）或几何为空时返回 None，调用方按旧语义跳过。
+    """
+    if as_geojson:
+        raw = row._geojson
+        if not raw:
+            return None
+        geom = json.loads(raw)
+        # ST_AsGeoJSON 的空几何形如 {"type":"Point","coordinates":[]}；
+        # GeometryCollection 的载体键是 geometries 而非 coordinates。
+        if geom.get("type") == "GeometryCollection":
+            if not geom.get("geometries"):
+                return None
+        elif not geom.get("coordinates"):
+            return None
+        return geom
+
+    raw = row._wkt
+    if not raw:
+        return None
+    geom = shp_wkt.loads(raw)
+    if geom.is_empty:
+        return None
+    return _shp_mapping(geom)
+
+
 async def load_file_features_geojson(
     db: AsyncSession, stored_file_id: str,
 ) -> list[dict]:
@@ -496,29 +571,17 @@ async def load_file_features_geojson(
     每条 Feature 的 properties 会补 `layer_name`（供 MDB 分层/展示），
     `_feature_table` 标记来源表。
     """
-    from shapely.geometry import mapping as _shp_mapping
-
     features: list[dict] = []
-    for tbl in ALL_FEATURE_TABLES:
-        rows = await db.execute(
-            select(tbl).where(tbl.stored_file_id == stored_file_id)
-        )
-        for feat in rows.scalars().all():
-            wkt_str = (
-                await db.execute(
-                    select(geo_func.ST_AsText(feat.geometry)).where(tbl.id == feat.id)
-                )
-            ).scalar()
-            if not wkt_str:
-                continue
-            geom = shp_wkt.loads(wkt_str)
-            if geom.is_empty:
-                continue
-            props = dict(feat.properties or {})
-            props.setdefault("layer_name", feat.layer_name or "")
-            features.append({
-                "type": "Feature",
-                "geometry": _shp_mapping(geom),
-                "properties": props,
-            })
+    as_geojson = _GEOM_COLUMN_AS_GEOJSON
+    async for _tbl, row in _iter_geometry_rows(db, stored_file_id, as_geojson=as_geojson):
+        geom = _geojson_from_geometry_row(row, as_geojson=as_geojson)
+        if geom is None:
+            continue
+        props = dict(row.properties or {})
+        props.setdefault("layer_name", row.layer_name or "")
+        features.append({
+            "type": "Feature",
+            "geometry": geom,
+            "properties": props,
+        })
     return features

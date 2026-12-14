@@ -23,12 +23,13 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 import pyproj
 
 logger = logging.getLogger(__name__)
 
-from sqlalchemy import select, text
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.custom_crs import SridResolution, resolve_ingest_srid_async
@@ -320,6 +321,15 @@ def _transform_coord_tree(geojson: dict, transformer) -> None:
 
 # ── 单要素变换（含校验）─────────────────────────────────────────────────────
 
+@lru_cache(maxsize=16)
+def _get_transformer(src_crs: str, dst_crs: str) -> pyproj.Transformer:
+    """按 (源, 目标) CRS 字符串缓存 Transformer，避免逐要素重复构造。
+
+    key 仅用两个字符串（`pyproj_crs`），不含可变对象；`always_xy=True` 固定不变。
+    """
+    return pyproj.Transformer.from_crs(src_crs, dst_crs, always_xy=True)
+
+
 def transform_geometry(geojson: dict, src: "ResolvedCRS", dst: "ResolvedCRS",
                        warnings: list[str] | None = None) -> dict | None:
     """对单个 GeoJSON geometry 做坐标变换，并在变换前后做坐标域校验。
@@ -358,9 +368,7 @@ def transform_geometry(geojson: dict, src: "ResolvedCRS", dst: "ResolvedCRS",
                     f"±180/±90，疑为投影坐标误标源 CRS"
                 )
 
-    transformer = pyproj.Transformer.from_crs(
-        src.pyproj_crs, dst.pyproj_crs, always_xy=True,
-    )
+    transformer = _get_transformer(src.pyproj_crs, dst.pyproj_crs)
 
     # 深拷贝后原地变换（避免污染调用方对象）
     import copy
@@ -484,53 +492,44 @@ async def transform_db_features(
     Returns:
         (features_geojson, stats) — features 均为成功变换的 Feature。
     """
-    from app.models.spatial_feature import ALL_FEATURE_TABLES
-    from geoalchemy2.functions import ST_AsText as ST_AsText_func
-    from shapely import wkt as shp_wkt
-    from shapely.geometry import mapping
+    # 惰性导入避免循环依赖：feature_store 在函数内反向 import transform_engine。
+    from app.services.feature_store import (
+        _GEOM_COLUMN_AS_GEOJSON,
+        _geojson_from_geometry_row,
+        _iter_geometry_rows,
+    )
 
     stats = TransformStats()
     features_geojson: list[dict] = []
     warnings: list[str] = []
+    as_geojson = _GEOM_COLUMN_AS_GEOJSON
 
-    for tbl in ALL_FEATURE_TABLES:
-        rows = await db.execute(
-            select(tbl).where(tbl.stored_file_id == file_id)
-        )
-        feats = rows.scalars().all()
-        for feat in feats:
-            stats.total += 1
-            wkt_row = await db.execute(
-                select(ST_AsText_func(feat.geometry)).where(tbl.id == feat.id)
-            )
-            wkt_str = wkt_row.scalar()
-            if not wkt_str:
+    # 复用导出的批量 helper：每表 1 条 SELECT，几何计算列随首查询返回，
+    # 彻底移除旧的「逐要素 ST_AsText」二次查询（N+1）。几何计算列在 DB 侧
+    # 直接对原始 geometry 求值，不做 ST_Transform——与旧路径输出一致。
+    async for tbl, row in _iter_geometry_rows(db, file_id, as_geojson=as_geojson):
+        stats.total += 1
+        try:
+            geojson_geom = _geojson_from_geometry_row(row, as_geojson=as_geojson)
+            if geojson_geom is None:  # NULL 几何 / 空几何 → 同旧 wkt_str 空 / is_empty
                 stats.skipped += 1
                 continue
-            geom = shp_wkt.loads(wkt_str)
-            if geom.is_empty:
-                stats.skipped += 1
-                continue
-            try:
-                geojson_geom = mapping(geom)
-                new_geom = transform_geometry(
-                    geojson_geom, src, dst, warnings=warnings
-                )
-                if new_geom is None:
-                    stats.failed += 1
-                    continue
-                props = (feat.properties or {})
-                if include_table_name:
-                    props = {**props, "_feature_table": tbl.__tablename__}
-                features_geojson.append({
-                    "type": "Feature",
-                    "geometry": new_geom,
-                    "properties": props,
-                })
-                stats.transformed += 1
-            except Exception as e:
-                logger.warning("feature coordinate transform failed: %s", e)
+            new_geom = transform_geometry(geojson_geom, src, dst, warnings=warnings)
+            if new_geom is None:
                 stats.failed += 1
+                continue
+            props = (row.properties or {})
+            if include_table_name:
+                props = {**props, "_feature_table": tbl.__tablename__}
+            features_geojson.append({
+                "type": "Feature",
+                "geometry": new_geom,
+                "properties": props,
+            })
+            stats.transformed += 1
+        except Exception as e:
+            logger.warning("feature coordinate transform failed: %s", e)
+            stats.failed += 1
 
     stats.warnings = warnings
     return features_geojson, stats
